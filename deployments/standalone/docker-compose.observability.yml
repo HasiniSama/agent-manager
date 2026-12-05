@@ -18,7 +18,8 @@
 # observability module installed: `make up-observability` installs it),
 # observability-credential mints observability-query's workload credential;
 # then observability-query starts, fetches amp-api's public keys into the keys
-# file over its heartbeat session and turns healthy once it holds them; then
+# file over its heartbeat session and turns healthy once it holds them (or a
+# key set that verifies no token, while amp-api says the module is off); then
 # the collector starts. observability-query reaches amp-api's internal port
 # over TLS.
 
@@ -114,9 +115,11 @@ services:
   # internal port with its credential, and after each heartbeat fetches
   # amp-api's public keys into the keys file, which only it writes; it serves
   # at once from a keys file it wrote before, and with none it waits for
-  # amp-api's keys before it listens. It also leases span deletes and reports
-  # the store's health. The only holder of the store's reader and cleaner
-  # logins; it never mounts amp-api's data.
+  # amp-api's keys before it listens. While amp-api says the module is off or
+  # doesn't know its credential, it writes a key set that verifies no token
+  # there, so the collector refuses every agent key. It also leases span
+  # deletes and reports the store's health. The only holder of the store's
+  # reader and cleaner logins; it never mounts amp-api's data.
   observability-query:
     <<: *observability-image
     user: *query-user

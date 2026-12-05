@@ -60,9 +60,12 @@ const usage = `Usage: %[1]s [--config amp.yaml] <command>
   %[1]s module list                                  list the modules compiled into this binary
   %[1]s module install <name> [--with-deps]          install a module (and the providers it needs)
   %[1]s module enable <name>
-  %[1]s module disable <name>
+  %[1]s module disable <name>                        deactivate a module; its data is kept. For observability,
+                                                     span ingest stops within about 20 seconds; stored spans are kept
   %[1]s module uninstall <name> [--purge]            deactivate a module; its data is kept, or with
-                                                     --purge emptied (tables, secrets, workload credentials)
+                                                     --purge emptied (tables, secrets, workload credentials). For
+                                                     observability, span ingest stops within about 20 seconds; stored
+                                                     spans stay until the trace store's TTL removes them, even with --purge
   %[1]s module credential <name> <workload> [--subject S] [--out FILE]
                                                      mint a credential for a module's service workload; it is
                                                      printed once, or written to FILE (kept if FILE exists)
