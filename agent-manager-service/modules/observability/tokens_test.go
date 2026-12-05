@@ -93,10 +93,13 @@ func TestObsprotoNamesTheCoresWorkloadTokens(t *testing.T) {
 	}
 }
 
-// TestObsprotoNamesTheCoresRefusedCredential: observability-query tells a
-// refused credential by the error code the core's heartbeat answers with.
-func TestObsprotoNamesTheCoresRefusedCredential(t *testing.T) {
+// TestObsprotoNamesTheCoresRefusals: observability-query tells a refused
+// credential and an inactive module by the error codes the core answers with.
+func TestObsprotoNamesTheCoresRefusals(t *testing.T) {
 	if obsproto.CredentialRefused != modhost.ErrInvalidCredential {
 		t.Errorf("obsproto.CredentialRefused = %q, the core's = %q", obsproto.CredentialRefused, modhost.ErrInvalidCredential)
+	}
+	if obsproto.ModuleInactive != modhost.ErrModuleInactive {
+		t.Errorf("obsproto.ModuleInactive = %q, the core's = %q", obsproto.ModuleInactive, modhost.ErrModuleInactive)
 	}
 }

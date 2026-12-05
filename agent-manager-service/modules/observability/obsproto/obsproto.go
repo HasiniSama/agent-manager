@@ -34,6 +34,10 @@ const Module = "observability"
 // doesn't hold: unknown, revoked, or for a workload no longer declared.
 const CredentialRefused = "invalid_credential"
 
+// ModuleInactive is the core's heartbeat and internal-route error while the
+// module is disabled, uninstalled or failed to activate.
+const ModuleInactive = "module_inactive"
+
 // Scopes of the tokens the core issues for the module.
 const (
 	// ScopeTracesRead is a read token's: it reads one agent's traces from

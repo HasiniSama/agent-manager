@@ -49,9 +49,9 @@ const notBeforeSkew = time.Minute
 var errToken = errors.New("invalid token")
 
 // Keys are the public keys in the keys file observability-query keeps from
-// the core's: loaded at start, then replaced by each good key set fetched. A
-// token's key is looked up in memory only, so an unknown kid never makes the
-// service read or fetch.
+// the core's: loaded at start, then replaced by each good key set fetched, or
+// by the disabled key set. A token's key is looked up in memory only, so an
+// unknown kid never makes the service read or fetch.
 type Keys struct {
 	path  string
 	ready chan struct{}
@@ -59,7 +59,8 @@ type Keys struct {
 
 	mu   sync.RWMutex
 	keys map[string]*rsa.PublicKey
-	// checked is when the keys were last loaded or fetched good.
+	// checked is when the keys were last loaded or fetched good; the
+	// disabled key set doesn't change it.
 	checked time.Time
 }
 
@@ -87,10 +88,13 @@ func LoadKeys(path string) (*Keys, error) {
 // Ready is closed once the keys hold a good set.
 func (k *Keys) Ready() <-chan struct{} { return k.ready }
 
-// set makes keys the keys in use, good as of at.
+// set makes keys the keys in use, good as of at; a zero at keeps the last.
 func (k *Keys) set(keys map[string]*rsa.PublicKey, at time.Time) {
 	k.mu.Lock()
-	k.keys, k.checked = keys, at
+	k.keys = keys
+	if !at.IsZero() {
+		k.checked = at
+	}
 	k.mu.Unlock()
 	k.once.Do(func() { close(k.ready) })
 }

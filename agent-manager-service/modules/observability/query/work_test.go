@@ -50,6 +50,8 @@ type fakeCore struct {
 	beatStatus int
 	beatError  string
 	callStatus int
+	// callError is the error code an internal route's refusal carries.
+	callError  string
 	heartbeats []map[string]string
 	auth       []string
 	leases     []obsproto.LeaseResponse
@@ -91,10 +93,13 @@ func newFakeCore(t *testing.T) (*fakeCore, *Session, *bytes.Buffer) {
 		return func(w http.ResponseWriter, r *http.Request) {
 			f.mu.Lock()
 			f.auth = append(f.auth, r.Header.Get("Authorization"))
-			status := f.callStatus
+			status, code := f.callStatus, f.callError
 			f.mu.Unlock()
 			if status != http.StatusOK {
 				w.WriteHeader(status)
+				if code != "" {
+					_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
+				}
 				return
 			}
 			handle(w, r)
@@ -283,6 +288,27 @@ func TestBackoffGrowsToTheCap(t *testing.T) {
 	for n, max := range map[int]time.Duration{1: minRetry, 2: 2 * minRetry, 3: 4 * minRetry, 20: maxRetry} {
 		if d := backoff(n); d < max/2 || d > max {
 			t.Errorf("backoff(%d) = %s, want between %s and %s", n, d, max/2, max)
+		}
+	}
+}
+
+// TestRetryWaitsAHeartbeatAtMostWhileOff: a heartbeat refused because the
+// module is off or the credential unknown is retried within a heartbeat
+// however long it lasts; any other failure backs off to the cap.
+func TestRetryWaitsAHeartbeatAtMostWhileOff(t *testing.T) {
+	for _, code := range []string{obsproto.ModuleInactive, obsproto.CredentialRefused} {
+		if d := retryAfter(20, &refusal{code: code}); d > heartbeatInterval {
+			t.Errorf("%s: retryAfter(20) = %s, want at most %s", code, d, heartbeatInterval)
+		}
+		if d := retryAfter(1, &refusal{code: code}); d > minRetry {
+			t.Errorf("%s: retryAfter(1) = %s, want the first backoff", code, d)
+		}
+	}
+	for name, err := range map[string]error{
+		"invalid_token": &refusal{code: "invalid_token"}, "no code": &refusal{}, "an error answer": errors.New("the core answered 500"),
+	} {
+		if d := retryAfter(20, err); d < maxRetry/2 {
+			t.Errorf("%s: retryAfter(20) = %s, want the backoff's cap", name, d)
 		}
 	}
 }
