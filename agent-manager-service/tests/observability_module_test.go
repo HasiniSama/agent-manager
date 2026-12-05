@@ -587,7 +587,8 @@ func TestObservabilityQueryKeysFollowTheModule(t *testing.T) {
 	assert.ElementsMatch(t, coreKeys, inFile())
 
 	failing.Store(true)
-	require.Eventually(t, func() bool { return failed.Load() >= 2 }, 2*within, 50*time.Millisecond, "two heartbeats answered 500")
+	// The third 500 is asked for only once the second has been handled.
+	require.Eventually(t, func() bool { return failed.Load() >= 3 }, 3*within, 50*time.Millisecond, "three heartbeats answered 500")
 	assert.ElementsMatch(t, coreKeys, inFile(), "the keys while amp-api answers 500")
 	assert.Equal(t, http.StatusOK, read())
 	failing.Store(false)
