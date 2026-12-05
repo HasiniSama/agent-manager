@@ -59,14 +59,14 @@ type Keys struct {
 
 	mu   sync.RWMutex
 	keys map[string]*rsa.PublicKey
-	// checked is when the keys were last loaded or fetched good; the
-	// disabled key set doesn't change it.
+	// checked is when the keys were last loaded or fetched good, or made
+	// before either; the disabled key set doesn't change it.
 	checked time.Time
 }
 
 // NewKeys holds no key until a good key set is fetched into the file at path.
 func NewKeys(path string) *Keys {
-	return &Keys{path: path, ready: make(chan struct{})}
+	return &Keys{path: path, ready: make(chan struct{}), checked: time.Now()}
 }
 
 // LoadKeys reads the keys file at path; it fails when the file is missing or

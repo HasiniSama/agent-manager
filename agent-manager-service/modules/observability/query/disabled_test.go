@@ -290,8 +290,8 @@ func TestDisabledKeySetHoldsOnlyAPublicKey(t *testing.T) {
 
 // TestStartWritesTheDisabledKeySetAfterTwoRefusals: with no keys file, two
 // refused heartbeats write the disabled key set, mode 0644, and Start
-// returns it, so the service listens; the module back on brings the core's
-// keys.
+// returns it, so the service listens, reporting the keys' age from start; the
+// module back on brings the core's keys.
 func TestStartWritesTheDisabledKeySetAfterTwoRefusals(t *testing.T) {
 	core := querytest.NewSigner(t, "k1")
 	f, s, logs := keysSession(t)
@@ -301,6 +301,7 @@ func TestStartWritesTheDisabledKeySetAfterTwoRefusals(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "jwks.json")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	started := time.Now()
 	done := make(chan *Keys, 1)
 	go func() {
 		keys, _ := s.Start(ctx, path)
@@ -317,6 +318,9 @@ func TestStartWritesTheDisabledKeySetAfterTwoRefusals(t *testing.T) {
 	}
 	if _, ok := keys.key(disabledKid); !ok {
 		t.Error("the keys in use aren't the disabled key set")
+	}
+	if age := NewReporter(s, "memory", nil, keys, s.log).report(ctx).KeysFileAgeSeconds; age > int64(time.Since(started).Seconds())+1 {
+		t.Errorf("the report's keys age = %d s, want no more than since start", age)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
 		t.Fatalf("keys file: %v, %v; want mode 0644", info, err)
