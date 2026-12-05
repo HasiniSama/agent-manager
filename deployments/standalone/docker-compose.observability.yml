@@ -19,8 +19,8 @@
 # observability-credential mints observability-query's workload credential;
 # then observability-query starts, fetches amp-api's public keys into the keys
 # file over its heartbeat session and turns healthy once it holds them (or a
-# key set that verifies no token, while amp-api says the module is off); then
-# the collector starts. observability-query reaches amp-api's internal port
+# key set that verifies no token, while amp-api says the module is off or
+# doesn't know its credential); then the collector starts. observability-query reaches amp-api's internal port
 # over TLS.
 
 x-observability-image: &observability-image

@@ -41,8 +41,9 @@
 #   - with amp-api stopped, the read token still reads; with
 #     observability-query stopped, the module is degraded;
 #   - with the module disabled, the collector refuses the agent key within 30
-#     seconds and observability-query the read token; enabled again, the key
-#     is accepted and its span stored;
+#     seconds and observability-query a read token that read just before;
+#     enabled again, the key is accepted and its span stored, and the token
+#     reads;
 #   - no store password, credential or read token is in any container's logs.
 # --key-checks also checks the keys (about 3 minutes; it stops and recreates
 # amp-api, and restores its signing keys at the end): an unknown kid makes no
@@ -567,14 +568,17 @@ check health-ok-with-query-back ok "$(status_becomes ok)"
 # --- Module disabled: ingest stops -------------------------------------------------------
 # observability-query writes a key set that verifies no token after two
 # refused heartbeats, and amp-api's keys back once the module is enabled.
+read_token "$DIR/read-off.jwt" && bearer "$DIR/read-off.jwt" "$DIR/read-off.h"
+check read-token-reads-before-disable 200 "$(read_query "$DIR/read-off.h" "$LIST")"
 echo "== disabling the observability module"
 docker exec "$API_C" "${AMP_CLI[@]}" module disable observability >/dev/null && DISABLED=yes
 check disabled-agent-key-refused yes "$(refuses)"
-check disabled-read-token-refused 401 "$(read_query "$DIR/read.h" "$LIST")"
+check disabled-read-token-refused 401 "$(read_query "$DIR/read-off.h" "$LIST")"
 docker exec "$API_C" "${AMP_CLI[@]}" module enable observability >/dev/null && DISABLED=no
 ENABLED=$(openssl rand -hex 16)
 check enabled-agent-key-accepted yes "$(accepts_again "$ENABLED")"
 check enabled-span-stored yes "$(stored "$ENABLED")"
+check enabled-read-token-reads 200 "$(read_query "$DIR/read-off.h" "$LIST")"
 
 if [ "$KEY_CHECKS" = yes ]; then
   # --- An unknown kid fetches nothing --------------------------------------------------
