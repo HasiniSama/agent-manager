@@ -20,6 +20,7 @@ import type { GatewayTokenInfo } from "@agent-management-platform/types";
 
 const RELEASE_BASE_URL = "https://github.com/wso2/api-platform/releases/download/ai-gateway";
 const ENV_FILE = "api-platform.env";
+const WORKLOAD_CREDENTIAL_FILE = "workload-credential";
 
 /** Config carries the gateway version with or without the leading "v". */
 const bareVersion = (version: string): string => version.replace(/^v/, "");
@@ -44,6 +45,14 @@ ENVFILE`,
     start: "docker compose up",
   };
 }
+
+/**
+ * Writes the workload credential to the file a workload-mode controller reads it from, created
+ * afresh readable by its owner only (umask 077): an existing file, whatever its mode, goes first.
+ */
+export const workloadCredentialCommand = (credential: string): string =>
+  `(umask 077; rm -f ${WORKLOAD_CREDENTIAL_FILE}; ` +
+  `printf '%s\\n' '${credential}' > ${WORKLOAD_CREDENTIAL_FILE})`;
 
 export function cpHostFromUrl(url: string): string {
   return url.trim().replace(/^https?:\/\//, "");

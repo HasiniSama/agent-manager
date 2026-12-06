@@ -29,6 +29,7 @@ import (
 	"github.com/gorilla/websocket"
 	"gorm.io/gorm"
 
+	"github.com/wso2/agent-manager/agent-manager-service/modkit"
 	"github.com/wso2/agent-manager/agent-manager-service/modules/aigateway/eventhub"
 	"github.com/wso2/agent-manager/agent-manager-service/modules/aigateway/gwsvc"
 	ws "github.com/wso2/agent-manager/agent-manager-service/modules/aigateway/websocket"
@@ -116,19 +117,10 @@ func (c *websocketController) Connect(w http.ResponseWriter, r *http.Request) {
 
 	clientIP := getClientIP(r)
 
-	// Extract and validate API key from header
-	apiKey := r.Header.Get("api-key")
-	if apiKey == "" {
-		log.Warn("WebSocket connection attempt without API key", "ip", clientIP)
-		http.Error(w, "API key is required. Provide 'api-key' header.", http.StatusUnauthorized)
-		return
-	}
-
-	// Authenticate gateway using API key
-	gateway, err := c.gatewayService.VerifyToken(ctx, apiKey)
-	if err != nil {
-		log.Warn("WebSocket authentication failed", "ip", clientIP, "error", err)
-		http.Error(w, "Invalid or expired API key", http.StatusUnauthorized)
+	// The gateway, from its workload token or its api-key. A workload's socket
+	// carries no api-key.
+	gateway, apiKey, ok := callerGateway(w, r, c.gatewayService, "websocket-connect")
+	if !ok {
 		return
 	}
 
@@ -171,6 +163,9 @@ func (c *websocketController) Connect(w http.ResponseWriter, r *http.Request) {
 
 	// Register connection with manager
 	connection, err := c.manager.Register(gatewayID, transport, apiKey)
+	if err == nil {
+		defer closeAtExpiry(ctx, c.manager, connection)()
+	}
 	if err != nil {
 		log.Error("Connection registration failed",
 			"gatewayID", gatewayID, "gatewayName", gatewayName,
@@ -258,6 +253,24 @@ func (c *websocketController) Connect(w http.ResponseWriter, r *http.Request) {
 			"gatewayID", gatewayID, "gatewayName", gatewayName,
 			"ouID", ouID, "error", err)
 	}
+}
+
+// closeAtExpiry closes a workload's socket when the token that opened it
+// expires, so a controller whose credential was revoked, and gets no new
+// token, is not kept connected. It closes with 1000: a controller in good
+// standing reconnects with its current token (4001 would make it stand by).
+// It returns what stops the timer; an api-key socket gets none.
+func closeAtExpiry(ctx context.Context, manager *ws.Manager, conn *ws.Connection) (stop func()) {
+	wl, ok := modkit.WorkloadFrom(ctx)
+	if !ok || wl.ExpiresAt.IsZero() {
+		return func() {}
+	}
+	timer := time.AfterFunc(time.Until(wl.ExpiresAt), func() {
+		slog.Info("Closing gateway connection: the workload token that opened it expired",
+			"gatewayID", conn.GatewayID, "connectionID", conn.ConnectionID)
+		manager.Unregister(conn.GatewayID, conn.ConnectionID)
+	})
+	return func() { timer.Stop() }
 }
 
 // readLoop reads messages from the WebSocket connection.
