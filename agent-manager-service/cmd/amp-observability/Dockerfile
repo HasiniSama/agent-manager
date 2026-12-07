@@ -1,4 +1,4 @@
-# The observability data plane: `amp-observability init | migrate | serve`.
+# The observability data plane: `amp-observability init | sql | migrate | serve`.
 # Built from agent-manager-service/ (`make image-observability`); it holds no
 # part of amp and needs nothing from amp's image.
 
