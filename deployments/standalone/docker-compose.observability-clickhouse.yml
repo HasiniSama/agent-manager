@@ -1,5 +1,5 @@
 # The bundled ClickHouse, for development only: `make up-observability` and
-# `make dev-up-observability` add it to docker-compose.observability.yml
+# `make dev-up-observability` add it to docker-compose.yml
 # unless .env names your own ClickHouse or they run with STORE=own. The
 # release bundle leaves it out; real installs use their own ClickHouse.
 #

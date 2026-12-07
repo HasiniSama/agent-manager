@@ -1,9 +1,9 @@
 # AMP Lite without Kubernetes: `docker compose up` from this directory.
 # Agent Manager's settings are in amp.yaml; .env is optional and only changes
-# images, host ports and ThunderID's network name. Secrets are generated on
-# first start and kept in the amp-secrets volume; the one other containers
-# read (the admin password) is copied to amp-shared-secrets, the only secrets
-# volume those containers mount. Each service publishes its
+# images, host ports, ThunderID's network name and observability. Secrets are
+# generated on first start and kept in the amp-secrets volume; the one other
+# containers read (the admin password) is copied to amp-shared-secrets, the
+# only secrets volume those containers mount. Each service publishes its
 # own port; there is no ingress controller or reverse proxy. Browsers use the
 # public names (*.localhost resolves to 127.0.0.1); containers dial the
 # service names, and ThunderID's public URL stays the token issuer everywhere.
@@ -16,6 +16,11 @@
 # APIs from amp-api.
 
 name: amp-lite
+
+# The observability data plane, in the observability profile: off unless .env
+# sets your ClickHouse's URL.
+include:
+  - docker-compose.observability.yml
 
 x-thunder: &thunder
   image: ${THUNDER_IMAGE:-ghcr.io/thunder-id/thunderid:1.0.2}
@@ -148,6 +153,11 @@ services:
       CONSOLE_FEATURE_FLAG_ENABLE_PROFILE_MANAGEMENT: "true"
       CONSOLE_FEATURE_FLAG_ENABLE_USER_MANAGEMENT: "true"
       CONSOLE_FEATURE_FLAG_ENABLE_SELF_HOSTED_GATEWAYS: "true"
+      # Where agents send spans and where the console reads them. No value
+      # here: amp-api gets each only when .env or the shell sets it, so
+      # amp.yaml and the module's defaults work otherwise.
+      MODULE_OBSERVABILITY_OTLP_ENDPOINT:
+      MODULE_OBSERVABILITY_QUERY_URL:
     volumes:
       - ./amp.yaml:/etc/amp/amp.yaml:ro
       - amp-data:/var/lib/agent-manager
@@ -162,7 +172,9 @@ services:
       test: ["CMD", "amp", "health"]
       interval: 3s
       retries: 60
-    networks: [amp]
+    # The observability ones are always here, so turning observability on
+    # never recreates amp-api.
+    networks: [amp, observability-core, observability-refresher]
     restart: unless-stopped
 
   # --- AI Gateway -----------------------------------------------------------------

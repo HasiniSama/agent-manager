@@ -5,8 +5,11 @@
 # queues a deleted agent's span deletes, and never opens the trace store. For
 # development, `make up-observability` and `make dev-up-observability` add
 # docker-compose.observability-clickhouse.yml, a bundled ClickHouse, unless
-# .env names your own or they run with STORE=own. Everything here is in the
-# observability profile.
+# .env names your own or they run with STORE=own.
+#
+# docker-compose.yml includes this file, so don't add it with -f. Everything
+# here is in the observability profile, which .env turns on when it sets your
+# ClickHouse's URL.
 #
 # observability-init runs `amp-observability init`, which writes each
 # reader's files into a folder of its own; each folder is a volume that only
@@ -43,8 +46,9 @@ services:
       MODULE_OBSERVABILITY_REFRESHER_JWKS_URL: http://amp-api:8080/auth/external/jwks.json
       MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL: https://amp-api:9243/api/internal/v1/workloads/heartbeat
       MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE: /amp/credential/observability-query
-      # The console as `make up` serves it, and as `make console` does.
-      MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS: http://localhost:${AMP_API_PORT:-9000},http://localhost:${CONSOLE_PORT:-3000}
+      # The console as `make up` serves it, and as `make console` does, unless
+      # .env names your own.
+      MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS: ${MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS:-http://localhost:${AMP_API_PORT:-9000},http://localhost:${CONSOLE_PORT:-3000}}
     volumes:
       - observability-query-files:/out/query
       - observability-migrate-files:/out/migrate
@@ -73,14 +77,6 @@ services:
       observability-init:
         condition: service_completed_successfully
     networks: [observability-migrate]
-
-  # Tells agents where to send spans and the console where observability-query
-  # is.
-  amp-api:
-    environment:
-      MODULE_OBSERVABILITY_OTLP_ENDPOINT: http://localhost:${AMP_OTLP_PORT:-4318}
-      MODULE_OBSERVABILITY_QUERY_URL: http://localhost:${AMP_QUERY_PORT:-9098}
-    networks: [observability-core, observability-refresher]
 
   # Mints observability-query's workload credential into a volume only
   # observability-query reads, 0600 and owned by 1000, the user both run as.

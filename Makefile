@@ -77,22 +77,26 @@ include tools.mk
 # swaps the API image for a hot-reloading source build and leaves the console
 # to `make console`.
 STACK_DIR   := deployments/standalone
+# So a ClickHouse URL in .env starts the observability data plane in the
+# -observability targets only.
+export COMPOSE_PROFILES :=
 COMPOSE     := docker compose --project-directory $(STACK_DIR) -f $(STACK_DIR)/docker-compose.yml -f $(STACK_DIR)/docker-compose.build.yml
 DEV_COMPOSE := $(COMPOSE) -f $(STACK_DIR)/docker-compose.dev.yml
 # amp-core: the core binary without modules (no AI Gateway), as its own
 # Compose project so its data never mixes with the full stack's. It uses the
 # same ports, so run one of the two at a time.
 CORE_COMPOSE := $(COMPOSE) -f $(STACK_DIR)/docker-compose.core.yml -p amp-lite-core
-# The observability data plane (docker-compose.observability.yml, in the
-# observability profile, with docker-compose.observability-build.yml, which
-# builds its image from the checkout), with the bundled ClickHouse
+# The observability data plane (docker-compose.observability.yml, which
+# docker-compose.yml includes, in the observability profile), with
+# docker-compose.observability-build.yml, which builds its image from the
+# checkout, and the bundled ClickHouse
 # (docker-compose.observability-clickhouse.yml, development only) unless .env
 # or the environment names your own ClickHouse. Only the -observability
 # targets start it. The dev overlay comes last so its images win.
 # The URL as Compose reads it: the environment wins over .env even when
 # empty, and .env may say `export NAME = value` or `NAME: value`.
 OBS_STORE_URL   := $(strip $(if $(filter undefined,$(origin MODULE_OBSERVABILITY_CLICKHOUSE_URL)),$(shell sed -n "s/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}MODULE_OBSERVABILITY_CLICKHOUSE_URL[[:space:]]*[=:][[:space:]]*[\"']*\([^\"'[:space:]]*\).*/\2/p" $(STACK_DIR)/.env 2>/dev/null | tail -1),$(MODULE_OBSERVABILITY_CLICKHOUSE_URL)))
-OBS_PLANE_FILES := -f $(STACK_DIR)/docker-compose.observability.yml -f $(STACK_DIR)/docker-compose.observability-build.yml
+OBS_PLANE_FILES := -f $(STACK_DIR)/docker-compose.observability-build.yml
 OBS_ALL_FILES   := $(OBS_PLANE_FILES) -f $(STACK_DIR)/docker-compose.observability-clickhouse.yml
 OBS_FILE        := $(if $(OBS_STORE_URL),$(OBS_PLANE_FILES),$(OBS_ALL_FILES))
 OBS_PROFILES    := --profile observability
