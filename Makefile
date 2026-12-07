@@ -189,8 +189,7 @@ smoke-observability:
 # ClickHouse's admin.
 observability-store-setup:
 	$(check-store)
-	@$(OBS_COMPOSE) run --rm observability-init >/dev/null
-	@$(OBS_COMPOSE) run --rm --entrypoint cat observability-init /out/store/setup.sql
+	@$(OBS_COMPOSE) run --rm observability-init sql
 
 # Setup individual components
 setup-colima:

@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -43,6 +44,8 @@ const usage = `usage: amp-observability <command> [--config FILE]
 
 Commands:
   init DIR   write the data plane's files into DIR, one folder per reader
+  sql [DIR]  do the same (DIR is /out unless given), then print the SQL that
+             creates the logins on your own trace store
   migrate    apply the trace store's schema
   serve      run observability-query, which serves traces to read tokens
 
@@ -53,6 +56,9 @@ Passwords never go in the settings file.
 
 // migrateTimeout bounds one migration.
 const migrateTimeout = 5 * time.Minute
+
+// outDir is sql's DIR unless given: where the Compose stack mounts the files.
+var outDir = "/out"
 
 // errUsage is a command line amp-observability doesn't take.
 var errUsage = errors.New("usage")
@@ -107,7 +113,25 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return initDir(fs.Arg(0), config)
+		_, err = initDir(fs.Arg(0), config)
+		return err
+	case "sql":
+		dir := outDir
+		if fs.NArg() > 0 {
+			dir = fs.Arg(0)
+		}
+		if fs.NArg() > 1 || dir == "" {
+			return errUsage
+		}
+		config, err := loadSettings(*configFile, settings())
+		if err != nil {
+			return err
+		}
+		s, err := initDir(dir, config)
+		if err != nil {
+			return err
+		}
+		return printSetup(stdout, dir, s)
 	case "migrate":
 		if fs.NArg() != 0 {
 			return errUsage
@@ -149,22 +173,22 @@ func parseArgs(fs *flag.FlagSet, args []string) error {
 }
 
 // initDir writes the configured store's files into dir.
-func initDir(dir string, config func(string) string) error {
+func initDir(dir string, config func(string) string) (obsinit.Store, error) {
+	var s obsinit.Store
 	b := backends.Pick(config)
 	if b == nil {
-		return fmt.Errorf("observability: no trace store configured: set %s", backends.Keys())
+		return s, fmt.Errorf("observability: no trace store configured: set %s", backends.Keys())
 	}
 	if w := unencrypted(b, config); w != "" {
 		warn(w)
 	}
 	owners, err := fileOwners(config)
 	if err != nil {
-		return err
+		return s, err
 	}
-	var s obsinit.Store
 	if b.Init != nil {
 		if s, err = b.Init(config); err != nil {
-			return err
+			return s, err
 		}
 	}
 	if s.Settings == nil {
@@ -185,16 +209,29 @@ func initDir(dir string, config func(string) string) error {
 	}
 	if s.Exporter != nil {
 		if err := checkKeysURL(cfg.KeysURL); err != nil {
-			return err
+			return s, err
 		}
 		if u, _ := url.Parse(cfg.KeysURL); u.Scheme == "http" {
 			warn("the key set is fetched unencrypted (" + backends.EnvName("refresher.jwks-url") + " is http); use https beyond a private network")
 		}
 	}
 	if err := obsinit.Write(cfg, dir); err != nil {
+		return s, fmt.Errorf("observability: %w", err)
+	}
+	return s, nil
+}
+
+// printSetup prints the setup SQL initDir wrote into dir for s.
+func printSetup(stdout io.Writer, dir string, s obsinit.Store) error {
+	if s.SetupFile == nil {
+		return errors.New("observability: this trace store has no setup SQL to print")
+	}
+	sql, err := os.ReadFile(filepath.Join(dir, obsinit.StoreDir, s.SetupFile.Name)) //nolint:gosec // the operator names the folder
+	if err != nil {
 		return fmt.Errorf("observability: %w", err)
 	}
-	return nil
+	_, err = stdout.Write(sql)
+	return err
 }
 
 // checkKeysURL refuses a key set URL that is not absolute http(s), or that

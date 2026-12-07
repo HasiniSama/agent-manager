@@ -31,6 +31,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/obsinit"
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/store/backends"
 )
 
@@ -140,7 +141,7 @@ func TestFlagsGoEitherSideOfTheDir(t *testing.T) {
 
 func TestRunUsage(t *testing.T) {
 	clearSettings(t)
-	for _, args := range [][]string{nil, {"nosuch"}, {"migrate", "extra"}, {"migrate", "--nosuch"}} {
+	for _, args := range [][]string{nil, {"nosuch"}, {"migrate", "extra"}, {"migrate", "--nosuch"}, {"sql", "a", "b"}, {"sql", ""}} {
 		if err := run(context.Background(), args, &bytes.Buffer{}); !errors.Is(err, errUsage) {
 			t.Errorf("run(%q) = %v, want usage", args, err)
 		}
@@ -235,7 +236,7 @@ func TestInitWritesClickHousesLoginsAndTheSchemaStepsSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"query/reader-password", "query/cleaner-password", "migrate/migrator-password", "collector/writer-password"} {
+	for _, f := range passwordFiles {
 		b, err := os.ReadFile(filepath.Join(dir, f))
 		if err != nil || len(b) != 64 {
 			t.Fatalf("%s: %d bytes, %v; want a generated password", f, len(b), err)
@@ -275,6 +276,70 @@ func TestInitWritesClickHousesLoginsAndTheSchemaStepsSettings(t *testing.T) {
 		if got := config(key); got != want {
 			t.Errorf("schema step's %s = %q, want %q", key, got, want)
 		}
+	}
+}
+
+// passwordFiles are the passwords init generates for ClickHouse.
+var passwordFiles = []string{"query/reader-password", "query/cleaner-password", "migrate/migrator-password", "collector/writer-password"}
+
+// TestSQLPrintsTheSetupSQLAlone: sql writes init's files and prints exactly
+// the setup SQL, the same on every run, with no password in it.
+func TestSQLPrintsTheSetupSQLAlone(t *testing.T) {
+	clearSettings(t)
+	setClickHouse(t)
+	dir := t.TempDir()
+	old := outDir
+	outDir = dir
+	t.Cleanup(func() { outDir = old })
+
+	warnings := captureStderr(t)
+	var first bytes.Buffer
+	if err := run(context.Background(), []string{"sql"}, &first); err != nil {
+		t.Fatal(err)
+	}
+	setup, err := os.ReadFile(filepath.Join(dir, "store", "setup.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(setup) == 0 || !bytes.Equal(first.Bytes(), setup) {
+		t.Errorf("sql printed:\n%s\nwant exactly setup.sql:\n%s", first.Bytes(), setup)
+	}
+	if !strings.Contains(warnings.String(), unencryptedStore) {
+		t.Errorf("stderr = %q, want the http store's warning", warnings.String())
+	}
+	for _, f := range passwordFiles {
+		b, err := os.ReadFile(filepath.Join(dir, f))
+		if err != nil || len(b) == 0 {
+			t.Fatalf("%s: %v; want a generated password", f, err)
+		}
+		if bytes.Contains(first.Bytes(), b) {
+			t.Errorf("sql printed %s", f)
+		}
+	}
+
+	var again bytes.Buffer
+	if err := run(context.Background(), []string{"sql", dir}, &again); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(again.Bytes(), first.Bytes()) {
+		t.Error("a second run printed different SQL")
+	}
+}
+
+func TestSQLRefusals(t *testing.T) {
+	clearSettings(t)
+	var out bytes.Buffer
+	dir := t.TempDir()
+	initErr := run(context.Background(), []string{"init", dir}, &bytes.Buffer{})
+	err := run(context.Background(), []string{"sql", dir}, &out)
+	if err == nil || initErr == nil || err.Error() != initErr.Error() {
+		t.Errorf("sql with no store = %v, want init's error %v", err, initErr)
+	}
+	if err := printSetup(&out, dir, obsinit.Store{}); err == nil || !strings.Contains(err.Error(), "no setup SQL") {
+		t.Errorf("a store with no setup file = %v, want a refusal", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q, want nothing", out.String())
 	}
 }
 
