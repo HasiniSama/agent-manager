@@ -241,3 +241,26 @@ func TestCredentialInstallKeepsACredential(t *testing.T) {
 	assert.Equal(t, before, after)
 	assert.Equal(t, modhost.StateDisabled, moduleState(h))
 }
+
+// TestCredentialInstallAfterADatabaseReset: with a credential left from before
+// the database was reset, --install installs the module again and replaces the
+// credential; without it, neither happens.
+func TestCredentialInstallAfterADatabaseReset(t *testing.T) {
+	loadConfig(t, "")
+	ctx := context.Background()
+	out := filepath.Join(t.TempDir(), "credential")
+	require.NoError(t, credential(ctx, newCredHost(t), "t-cred", "svc", moduleArgs{out: out, install: true}))
+	before, err := os.ReadFile(out)
+	require.NoError(t, err)
+
+	reset := newCredHost(t)
+	require.ErrorContains(t, credential(ctx, reset, "t-cred", "svc", moduleArgs{out: out}), "t-cred is available, not active")
+	require.NoError(t, credential(ctx, reset, "t-cred", "svc", moduleArgs{out: out, install: true}))
+	after, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.NotEqual(t, before, after)
+	assert.Equal(t, modhost.StateActive, moduleState(reset))
+	kept, err := keptCredential(ctx, reset, "t-cred", "svc", out)
+	require.NoError(t, err)
+	assert.True(t, kept, "the new credential is the reset database's")
+}
