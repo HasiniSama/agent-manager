@@ -282,8 +282,7 @@ func TestInitWritesClickHousesLoginsAndTheSchemaStepsSettings(t *testing.T) {
 // passwordFiles are the passwords init generates for ClickHouse.
 var passwordFiles = []string{"query/reader-password", "query/cleaner-password", "migrate/migrator-password", "collector/writer-password"}
 
-// TestSQLPrintsTheSetupSQLAlone: sql writes init's files and prints exactly
-// the setup SQL, the same on every run, with no password in it.
+// TestSQLPrintsTheSetupSQLAlone: every run prints exactly the same setup SQL, with no password in it.
 func TestSQLPrintsTheSetupSQLAlone(t *testing.T) {
 	clearSettings(t)
 	setClickHouse(t)

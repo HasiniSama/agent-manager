@@ -64,8 +64,7 @@ func credHost(t *testing.T) *modhost.Host {
 	return h
 }
 
-// newCredHost is a host on a fresh SQLite database with credModule never
-// installed.
+// newCredHost is credHost with credModule never installed.
 func newCredHost(t *testing.T) *modhost.Host {
 	t.Helper()
 	// Not t.TempDir: the host's pollers may still touch the database as the
@@ -122,8 +121,7 @@ func TestKeptCredentialIsOnlyOneTheDatabaseHolds(t *testing.T) {
 	assert.False(t, kept, "a revoked credential")
 }
 
-// loadConfig loads the settings afresh, whatever an earlier test left, with
-// modules as the declared modules list.
+// loadConfig loads fresh settings with modules as the modules list.
 func loadConfig(t *testing.T, modules string) {
 	t.Helper()
 	firstRunEnv(t, "file")
@@ -157,9 +155,7 @@ func captureStderr(t *testing.T, fn func()) string {
 	return string(out)
 }
 
-// TestCredentialInstall: --install installs a module only when it was never
-// installed or was purged and no modules list is declared, and without it
-// nothing is installed.
+// TestCredentialInstall: --install installs only a module never installed, with no modules list declared.
 func TestCredentialInstall(t *testing.T) {
 	ctx := context.Background()
 	install := func(t *testing.T, h *modhost.Host) {
@@ -222,8 +218,7 @@ func TestCredentialInstall(t *testing.T) {
 	}
 }
 
-// TestCredentialInstallKeepsACredential: a kept credential leaves a module
-// someone disabled as it is.
+// TestCredentialInstallKeepsACredential: with a kept credential, a disabled module stays disabled.
 func TestCredentialInstallKeepsACredential(t *testing.T) {
 	loadConfig(t, "")
 	ctx := context.Background()
@@ -242,9 +237,7 @@ func TestCredentialInstallKeepsACredential(t *testing.T) {
 	assert.Equal(t, modhost.StateDisabled, moduleState(h))
 }
 
-// TestCredentialInstallAfterADatabaseReset: with a credential left from before
-// the database was reset, --install installs the module again and replaces the
-// credential; without it, neither happens.
+// TestCredentialInstallAfterADatabaseReset: --install reinstalls the module and replaces the old credential.
 func TestCredentialInstallAfterADatabaseReset(t *testing.T) {
 	loadConfig(t, "")
 	ctx := context.Background()

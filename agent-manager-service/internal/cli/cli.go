@@ -434,8 +434,7 @@ func credential(ctx context.Context, h *modhost.Host, module, workload string, a
 	return nil
 }
 
-// installNew installs a module that was never installed, or was purged,
-// unless a modules list is declared.
+// installNew installs a module that was never installed, unless a modules list is declared.
 func installNew(ctx context.Context, h *modhost.Host, module string) error {
 	mods, err := config.GetModules()
 	if err != nil || mods.Declared {
