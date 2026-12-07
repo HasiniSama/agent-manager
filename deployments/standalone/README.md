@@ -16,11 +16,11 @@ Startup, in order:
 3. `amp-api` (`amp serve`) migrates the core's and every module's tables on SQLite (on PostgreSQL it checks the schema instead), starts the module host, and, with file sign-in, gives the trial organization (`DEFAULT_ORG_*`) its `default` environment if needed. The `ai-gateway` module, which `amp` installs at first boot, then registers the default gateway (`MODULE_AI_GATEWAY_DEFAULT_GATEWAY_*`) with the token from step 1 ([how the default gateway registers itself](../../docs/amp-lite/ai-gateway.md#how-the-default-gateway-registers-itself)).
 4. `gateway-controller` connects to `amp-api` with that token and receives its APIs.
 
-The stack runs no trace store, and the gateway serves no `/otel` trace-ingest API. `make up-observability` adds the observability data plane with a bundled ClickHouse for development, and real installs add it for their own ClickHouse: see [Traces](#traces).
+The stack runs no trace store, and the gateway serves no `/otel` trace-ingest API. Your ClickHouse's URL in `.env` adds the observability data plane, and `make up-observability` adds it with a bundled ClickHouse for development: see [Traces](#traces).
 
 ## Run
 
-From a release bundle (this folder, unpacked), the images are already pinned in `.env.example`. Each release attaches the bundle as a `.tar.gz` and as a `.zip`; on Linux and macOS:
+The stack needs Docker Compose v2.20.3 or later. From a release bundle (this folder, unpacked), the images are already pinned in `.env.example`. Each release attaches the bundle as a `.tar.gz` and as a `.zip`; on Linux and macOS:
 
 ```bash
 cp .env.example .env
@@ -36,7 +36,7 @@ docker compose up -d --wait
 
 To run the stack on images you build yourself, for example on a Red Hat UBI base, set `AMP_API_IMAGE` (and any of `GATEWAY_CONTROLLER_IMAGE`, `GATEWAY_RUNTIME_IMAGE`, `THUNDER_IMAGE`) in `.env`. [image/](image) has the Dockerfile that builds the `amp` image from a release's `amp` binary, and what any `amp` image must provide.
 
-Agent Manager's settings are in [`amp.yaml`](amp.yaml), mounted into `amp-init` and `amp-api`. `.env` is optional: it changes only what Compose itself needs (images, host ports, ThunderID's network name), and every value has a default. The API port and ThunderID's host and port appear in both files, so change them together. Every key `amp.yaml` takes is in the [configuration reference](../../docs/amp-lite/configuration.md); a value can be a `${env:...}` or `${file:...}` reference.
+Agent Manager's settings are in [`amp.yaml`](amp.yaml), mounted into `amp-init` and `amp-api`. `.env` is optional: it turns on [observability](#traces) and changes what Compose itself needs (images, host ports, ThunderID's network name), and every value has a default. The API port and ThunderID's host and port appear in both files, so change them together. Every key `amp.yaml` takes is in the [configuration reference](../../docs/amp-lite/configuration.md); a value can be a `${env:...}` or `${file:...}` reference.
 
 From a source checkout, `make up` at the repository root builds the Agent Manager images and starts the whole stack; `make dev-up` instead runs the API from source under air (hot reload, via `docker-compose.dev.yml`, built without the embedded console) and the console with `make console` on :3000 (Vite, hot reload). `make help` lists the rest (`down`, `logs`, `reset`, `thunder-reset`, …). Without make, run this from `deployments/standalone`:
 
@@ -125,16 +125,16 @@ docker compose -p amp-lite-core -f docker-compose.yml -f docker-compose.build.ym
 
 ### Traces
 
-`make up-observability` (or `make dev-up-observability`) starts the stack with the observability data plane from `docker-compose.observability.yml`, and the bundled ClickHouse, for development only, from `docker-compose.observability-clickhouse.yml`, in the `observability` profile, and installs the observability module. When `.env` sets `MODULE_OBSERVABILITY_CLICKHOUSE_URL`, they use that ClickHouse instead. Agents send spans over OTLP/HTTP to the OTel collector at `http://localhost:4318` (`AMP_OTLP_PORT`), with their agent key as `Authorization: Bearer`, and the console and `amctl` read them from observability-query at `http://localhost:9098` (`AMP_QUERY_PORT`) with read tokens; both are published on 127.0.0.1 only, and `amp-api` is in neither path. `make smoke-observability` checks it. `make down` and `make reset` stop it with the rest. Without make, from this folder:
+To store traces in your own ClickHouse, put its URL in `.env`, run the setup SQL on it once, and start the stack as usual. [Set up observability](../../docs/amp-lite/observability-setup.md) has the steps.
+
+For development, `make up-observability` (or `make dev-up-observability`) starts the stack with the observability data plane and a bundled ClickHouse, or your own when `.env` sets `MODULE_OBSERVABILITY_CLICKHOUSE_URL`. `make smoke-observability` checks it, and `make down` and `make reset` stop it with the rest. Without make, from this folder:
 
 ```bash
-obs=(-f docker-compose.yml -f docker-compose.build.yml -f docker-compose.observability.yml -f docker-compose.observability-build.yml -f docker-compose.observability-clickhouse.yml --profile observability)
-docker compose "${obs[@]}" up -d --build --wait amp-api
-docker compose "${obs[@]}" exec amp-api amp module install observability
+obs=(-f docker-compose.yml -f docker-compose.build.yml -f docker-compose.observability-build.yml -f docker-compose.observability-clickhouse.yml --profile observability)
 docker compose "${obs[@]}" up -d --build --wait
 ```
 
-Real installs use their own ClickHouse, declared once in `.env` (`MODULE_OBSERVABILITY_CLICKHOUSE_URL`, `COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml` and `COMPOSE_PROFILES=observability`), with the module installed and the setup SQL `observability-init` prints applied once; then `docker compose up -d --wait`. [Traces](../../docs/amp-lite/observability.md) has the steps, and covers reading traces, read tokens, how the collector checks keys, rotating the signing key and turning it off.
+Either way, the observability module is installed on the first start. Agents send spans over OTLP/HTTP to the OTel collector at `http://localhost:4318` (`AMP_OTLP_PORT`), with their agent key as `Authorization: Bearer`, and the console and `amctl` read them from observability-query at `http://localhost:9098` (`AMP_QUERY_PORT`) with read tokens; both are published on 127.0.0.1 only, and `amp-api` is in neither path. [Traces](../../docs/amp-lite/observability.md) covers reading traces, read tokens, how the collector checks keys, rotating the signing key and turning it off.
 
 ### PostgreSQL
 
@@ -158,8 +158,8 @@ make down / make reset     # the same, with the observability data plane too
 
 - `amp.yaml` — Agent Manager's settings, read by `amp-init` and `amp-api`.
 - `db/postgres/schema.sql` — the PostgreSQL tables, generated by `make schema`; [db/postgres/README.md](db/postgres/README.md) explains how to apply it.
-- `docker-compose.observability.yml` — the observability data plane: the OTel collector, observability-query, the key refresher and the trace schema step, for your own ClickHouse (`MODULE_OBSERVABILITY_CLICKHOUSE_URL` in `.env`).
-- `docker-compose.observability-build.yml` — builds the data plane's image from the checkout; add it after `docker-compose.observability.yml` whenever `docker-compose.build.yml` is used. Not in the release bundle.
+- `docker-compose.observability.yml` — the observability data plane: the OTel collector, observability-query, the key refresher and the trace schema step, for your own ClickHouse. `docker-compose.yml` includes it, so don't add it with `-f`; its services run only when `.env` sets `MODULE_OBSERVABILITY_CLICKHOUSE_URL`.
+- `docker-compose.observability-build.yml` — builds the data plane's image from the checkout; add it with `docker-compose.build.yml` to run the data plane. Not in the release bundle.
 - `docker-compose.observability-clickhouse.yml` — the bundled ClickHouse, for development only (`make up-observability`); not in the release bundle.
 - `scripts/smoke-observability.sh` — the observability smoke test (`make smoke-observability`).
 - `thunder/entrypoint.sh` — installs the configuration `amp-init` generated into the ThunderID image and runs its setup or server. The templates live in `agent-manager-service/ampinit`.

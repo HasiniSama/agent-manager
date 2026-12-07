@@ -12,7 +12,7 @@ The observability module stores your agents' traces and shows them in the consol
 The trace store is ClickHouse. There are two ways to run it:
 
 - **The bundled ClickHouse, for development only**: one ClickHouse on your machine (`make up-observability`). It is not for production.
-- **Your own ClickHouse, for real installs**: the data plane reads and writes a ClickHouse you run and back up ([Real installs](#real-installs)).
+- **Your own ClickHouse, for real installs**: the data plane reads and writes a ClickHouse you run and back up ([Set up observability](observability-setup.md)).
 
 ## Start it (development)
 
@@ -23,13 +23,13 @@ make up-observability       # make up, plus the observability data plane
 make dev-up-observability   # make dev-up, plus the same
 ```
 
-Both add [`docker-compose.observability.yml`](../../deployments/standalone/docker-compose.observability.yml) and the bundled ClickHouse, [`docker-compose.observability-clickhouse.yml`](../../deployments/standalone/docker-compose.observability-clickhouse.yml), in the `observability` profile. They start `amp-api` first, install the observability module if it was never installed (one you disabled or uninstalled stays so), then start the rest. When `MODULE_OBSERVABILITY_CLICKHOUSE_URL` is set in `deployments/standalone/.env` or the environment, they leave the bundled ClickHouse out and use that one, as in [Real installs](#real-installs) (step 3); `STORE=own` refuses to start without it, and `STORE=bundled` refuses to start with it.
+Both start the `observability` profile of [`docker-compose.observability.yml`](../../deployments/standalone/docker-compose.observability.yml), which `docker-compose.yml` includes, and add the bundled ClickHouse, [`docker-compose.observability-clickhouse.yml`](../../deployments/standalone/docker-compose.observability-clickhouse.yml). The observability module is installed on the way, if it was never installed (one you disabled or uninstalled stays so). When `MODULE_OBSERVABILITY_CLICKHOUSE_URL` is set in `deployments/standalone/.env` or the environment, they leave the bundled ClickHouse out and use that one, which needs the setup SQL first (`make observability-store-setup` prints it); `STORE=own` refuses to start without it, and `STORE=bundled` refuses to start with it.
 
 | Service | What it does |
 |---|---|
 | `observability-init` | Runs `amp-observability init`: writes each reader's passwords, settings and files into a volume only that reader mounts, then exits |
 | `observability-migrate` | Applies the trace schema as the migrator login, then exits |
-| `observability-credential` | Mints observability-query's workload credential into a volume only observability-query reads, then exits; a credential already there is kept while `amp-api` still holds it, and replaced when it doesn't (after a database reset, for example) |
+| `observability-credential` | Installs the observability module if it was never installed, unless `amp.yaml` has a `modules:` list, which then decides. Then mints observability-query's workload credential into a volume only observability-query reads, then exits; a credential already there is kept while `amp-api` still holds it, and replaced when it doesn't (after a database reset, for example) |
 | `observability-query` | Serves traces to read tokens on `http://localhost:9098` (`AMP_QUERY_PORT`, on `127.0.0.1` only) |
 | `otel-collector` | Receives spans over OTLP/HTTP on `http://localhost:4318` (`AMP_OTLP_PORT`, on `127.0.0.1` only) |
 | `key-refresher` | Copies Agent Manager's public keys into the keys file every 5 minutes |
@@ -41,46 +41,13 @@ Both add [`docker-compose.observability.yml`](../../deployments/standalone/docke
 
 ## Real installs
 
-Run the release bundle against your own ClickHouse. The bundle ships `docker-compose.observability.yml` and the `amp-observability` image reference, but not the bundled ClickHouse. Use an `https://` URL: TLS is verified for https URLs; an http store or keys URL sends data unencrypted, so use http only on a private network, such as the bundled ClickHouse's. `init`, `migrate` and observability-query each log a warning when the store's URL is http, and `init` when the keys URL is. From the bundle's `standalone` folder:
+[Set up observability](observability-setup.md) has the steps. This is what it leaves out.
 
-1. Declare the stack once in `.env`:
+**Where the logins work from.** Each login works only from loopback or a private network (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`). A ClickHouse on another network may see the stack's public address instead (behind NAT, for example) and refuse every login. Then change the `HOST` list of each `CREATE USER` in `observability-setup.sql` to the address it sees, such as `HOST IP '203.0.113.7'`, before you run it. Keep your edited copy and run that one again if you need to: newly printed SQL has the original hosts, and running it resets yours.
 
-   ```bash
-   MODULE_OBSERVABILITY_CLICKHOUSE_URL=https://clickhouse.example.com:8443
-   COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml
-   COMPOSE_PROFILES=observability
-   ```
+**A ClickHouse cluster** needs replicated access storage, or the SQL run on every node.
 
-   `MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE` (`otel` unless set) and `MODULE_OBSERVABILITY_CLICKHOUSE_TTL_DAYS` (30 unless set) can go there too. No password goes in `.env`: `observability-init` generates the store's.
-
-2. Start `amp-api` and install the module, once:
-
-   ```bash
-   docker compose up -d --wait amp-api
-   docker compose exec amp-api amp module install observability
-   ```
-
-3. Print the setup SQL and apply it once as your ClickHouse's admin. It creates the reader's settings profile, the four logins with their password hashes (no password is in it), their hosts and their grants on the database. It is safe to rerun, but it re-creates the logins, so a running stack may have a few reads or writes refused while it runs. A ClickHouse cluster needs replicated access storage, or the SQL applied on every node:
-
-   ```bash
-   docker compose run --rm observability-init
-   docker compose run --rm --entrypoint cat observability-init /out/store/setup.sql > observability-setup.sql
-   clickhouse-client --host clickhouse.example.com --secure --user <admin> --ask-password --multiquery < observability-setup.sql
-   ```
-
-   From a source checkout, `make observability-store-setup` prints it.
-
-4. Start it, the same way every time:
-
-   ```bash
-   docker compose up -d --wait
-   ```
-
-Each password is generated once and kept in its reader's volume, so the SQL stays valid across restarts. Print and apply the SQL again (step 3) before restarting when a password file was deleted, since a new one is generated, and after changing `MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE`, since the SQL grants on that database. Then redo any `HOST` edits (below): the printed SQL resets them.
-
-Each login logs in only from loopback or a private network (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`). A ClickHouse on another network may see the stack's public address instead (behind NAT, for example) and refuse every login. Then change the `HOST` list of each `CREATE USER` in your copy of the SQL to the address it sees, such as `HOST IP '203.0.113.7'`, before applying it. The printed SQL uses `OR REPLACE`, so applying it again resets the hosts: keep your edited copy and apply that instead.
-
-The collector, `observability-migrate` and `observability-query` reach your ClickHouse through networks of their own with a route out. The collector shares no network with `amp-api`; the key refresher and observability-query each share one internal network with `amp-api` alone.
+**When to run the SQL again.** Each password is generated once and kept in its reader's volume, so the SQL stays valid across restarts. Print it and run it again, before restarting, when a password file was deleted (a new one is generated) and after changing `MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE` (the SQL grants on that database). It is safe to rerun, but it re-creates the logins, so a running stack may have a few reads or writes refused while it runs.
 
 ### The data plane on another host
 
@@ -88,14 +55,14 @@ The data plane can run apart from Agent Manager. Give it:
 
 - `query.heartbeat-url`: `amp-api`'s internal port as the data plane reaches it, `https://<amp-host>:9243/api/internal/v1/workloads/heartbeat`;
 - `refresher.jwks-url`: `https://<amp-host>/auth/external/jwks.json`, Agent Manager's public keys;
-- `query.credential-file`: a credential minted on Agent Manager's side with `amp module credential observability observability-query --out FILE`, copied as a `0600` file owned by observability-query's user;
+- `query.credential-file`: a credential minted on Agent Manager's side with `amp module credential observability observability-query --out FILE --install`, which also installs the module, copied as a `0600` file owned by observability-query's user;
 - a real certificate on `amp-api`'s internal port, one the data plane trusts for `<amp-host>`, with `query.core-insecure-skip-verify` left off ([TLS to amp-api's internal port](#tls-to-amp-apis-internal-port)).
 
 Set `otlp-endpoint` and `query-url` in the observability module's config in `amp.yaml` to the collector's and observability-query's addresses as agents and browsers reach them.
 
 ## Data-plane settings
 
-`amp-observability` reads its settings from `MODULE_OBSERVABILITY_<KEY>` or `MODULE_OBSERVABILITY_<KEY>_FILE` (the file's content), which win, and from the YAML file `--config` names. Passwords are set only through `_FILE`, never in the settings file. `init` copies each reader's settings into its folder (`query/settings.yaml`, `migrate/settings.yaml`), without passwords. The Compose overlay sets the ones it needs on `observability-init`, and `query.core-insecure-skip-verify` on observability-query itself; `.env` sets the store's URL, database and TTL.
+`amp-observability` reads its settings from `MODULE_OBSERVABILITY_<KEY>` or `MODULE_OBSERVABILITY_<KEY>_FILE` (the file's content), which win, and from the YAML file `--config` names. Passwords are set only through `_FILE`, never in the settings file. `init` copies each reader's settings into its folder (`query/settings.yaml`, `migrate/settings.yaml`), without passwords. The Compose overlay sets the ones it needs on `observability-init`, and `query.core-insecure-skip-verify` on observability-query itself; `.env` sets the store's URL, database and TTL and the console's origins.
 
 | Key | Environment | Default | Description |
 |---|---|---|---|
@@ -178,7 +145,7 @@ Open the agent in the console and choose **Traces**, or run `amctl agent traces 
 
 A read token lasts 15 minutes and is signed by Agent Manager's key. observability-query checks it against the keys file alone: it never calls `amp-api` to read, so reads go on while `amp-api` is down, until the token expires. A sign-in token, an agent key and a workload's heartbeat token are refused. The console keeps read tokens in memory only, one per organization, project, agent and environment, renews each at two-thirds of its lifetime and once more after a 401, and drops them all on sign-out and when the user or organization changes. amctl mints one per command and writes none.
 
-observability-query answers browsers only from the origins in `query.allowed-origins` (in the Compose overlay, the console's, as `make up` and `make console` serve it). It takes a read token from the `Authorization` header only, never from a cookie, and the console sends it none.
+observability-query answers browsers only from the origins in `query.allowed-origins` (in the Compose stack, the console's as `make up` and `make console` serve it, unless `.env` sets `MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS`). It takes a read token from the `Authorization` header only, never from a cookie, and the console sends it none.
 
 ## How the key is checked
 
@@ -189,7 +156,7 @@ observability-query answers browsers only from the origins in `query.allowed-ori
 
 ### Rotating the signing key
 
-Do it in this order, so the collector and observability-query always know the key a token was signed with. The files are in `amp-api`'s `/var/lib/agent-manager/secrets/jwt/`. From `deployments/standalone`, with `COMPOSE_FILE` and `COMPOSE_PROFILES` set as in [Real installs](#real-installs):
+Do it in this order, so the collector and observability-query always know the key a token was signed with. The files are in `amp-api`'s `/var/lib/agent-manager/secrets/jwt/`. From the `standalone` folder:
 
 1. Add the new key and restart `amp-api`:
 
@@ -217,7 +184,7 @@ observability-query reaches `amp-api`'s internal port (`9243`) over HTTPS only, 
 
 `amp-api` makes its own internal certificate, self-signed for `localhost`. So the Compose overlay sets `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY` on observability-query to `true` unless `.env` sets it, and skips the check, as the AI Gateway does; observability-query logs a warning once at start when it skips it. The traffic stays encrypted, but observability-query can't tell `amp-api` from another server at that address.
 
-If observability-query logs that `amp-api` doesn't accept its credential (after a database reset, for example), rerun the credential step, then restart observability-query: `docker compose up -d observability-credential && docker compose restart observability-query`.
+If observability-query logs that `amp-api` doesn't accept its credential (after `amp-api`'s database was reset or restored, for example), start the stack again, then restart observability-query: `docker compose up -d --wait && docker compose restart observability-query`. The credential step mints a new credential, and first installs the module if the database no longer has it. If `amp.yaml` has a `modules:` list, it must name `observability`.
 
 In production:
 
@@ -227,7 +194,7 @@ In production:
 
 ## Before exposing the data plane beyond localhost
 
-The collector and observability-query listen on `127.0.0.1` only. Before agents or browsers on other machines reach them, put TLS in front of both, since every request carries an agent key or a read token as a bearer token, and rate limit them: the collector caps request size but not request rate, and observability-query has no rate limit. Add the console's origin to `query.allowed-origins`.
+The collector and observability-query listen on `127.0.0.1` only. Before agents or browsers on other machines reach them, put TLS in front of both, since every request carries an agent key or a read token as a bearer token, and rate limit them: the collector caps request size but not request rate, and observability-query has no rate limit. Then set the three public addresses in `.env`: where agents send spans, where the console reads them, and the console's own ([Let other machines connect](observability-setup.md#let-other-machines-connect)).
 
 ## Accepted gaps
 
@@ -245,9 +212,7 @@ The store is ClickHouse. Its users are defined in [`store/clickhouse/users.xml`]
 
 ## Turn it off
 
-To stop the data plane, run `make down`, then `make up` (or `make dev-up`). The module stays installed, degraded, with no observability-query connected, and `make up` says so; deletes wait in its queue.
-
-In a real install, remove `docker-compose.observability.yml` from `COMPOSE_FILE` and `observability` from `COMPOSE_PROFILES`, then run `docker compose up -d --wait --remove-orphans`.
+With the make targets, run `make down`, then `make up` (or `make dev-up`). In a real install, follow [Turn it off](observability-setup.md#turn-it-off). Either way the module stays installed, degraded, with no observability-query connected, and `make up` says so; deletes wait in its queue.
 
 To disable the module, which removes its routes, the console's traces page and the Setup Agent panel's tracing steps, run from `deployments/standalone`:
 
@@ -258,4 +223,4 @@ docker compose exec amp-api amp module disable observability
 docker compose exec amp-api su-exec 1000:1000 ./tmp/agent-manager-service module disable observability
 ```
 
-observability-query then stands by: `amp-api` refuses its heartbeats until the module is enabled again (`module enable observability`). The collector keeps storing spans sent with valid agent keys until you stop the data plane, as above. `amp module uninstall observability --purge` forgets the module, its queued deletes and observability-query's credential, but leaves the spans in ClickHouse until the span TTL (`clickhouse.ttl-days`, 30 days) removes them; `make reset` deletes them with the rest of the stack's data (the bundled ClickHouse's only).
+observability-query then stands by: `amp-api` refuses its heartbeats until the module is enabled again (`module enable observability`). The collector keeps storing spans sent with valid agent keys until you stop the data plane, as above. `amp module uninstall observability --purge` forgets the module, its queued deletes and observability-query's credential, so the next start with the data plane (`docker compose up` while `.env` has the URL, or `make up-observability`) installs it again. It leaves the spans in ClickHouse until the span TTL (`clickhouse.ttl-days`, 30 days) removes them; `make reset` deletes them with the rest of the stack's data (the bundled ClickHouse's only).
