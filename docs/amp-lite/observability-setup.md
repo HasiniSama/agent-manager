@@ -31,7 +31,7 @@ MODULE_OBSERVABILITY_CLICKHOUSE_URL=https://clickhouse.example.com:8443
 
 Edit the line that's already there. Adding a new one at the end of the file doesn't work.
 
-- **Which port?** ClickHouse's HTTP one: usually `8443` for `https`, or `8123` for `http`.
+- **Which port?** ClickHouse's HTTP one: usually `8443` for `https`, or `8123` for `http`. Use `http` only on a private network: passwords and traces aren't encrypted.
 - **Is ClickHouse on this same machine?** Use the machine's network address, such as `http://192.168.1.20:8123`. `localhost` doesn't work here.
 
 ## Step 2: Create the ClickHouse logins
@@ -52,9 +52,10 @@ It may show a few warnings. That's normal.
 clickhouse-client --host clickhouse.example.com --secure --user <admin> --ask-password --multiquery < observability-setup.sql
 ```
 
-Put in your ClickHouse's address and your admin login. It asks for that login's password, which isn't saved anywhere.
+After `--host`, put your ClickHouse's host name, without `https://` or the port. After `--user`, put your admin login. It asks for that login's password, which isn't saved anywhere.
 
 - **Does your address start with `http://`?** Leave out `--secure`.
+- **Can't connect?** This command uses a different port from step 1: usually `9440`, or `9000` without `--secure`. If yours is another one, add `--port`.
 - **Does someone else manage your ClickHouse?** Send them `observability-setup.sql` to run. It has no passwords in it, only their hashes.
 - **Is your ClickHouse outside your private network, such as a cloud service?** The logins work only from private network addresses, so [change the allowed addresses](observability.md#real-installs) in the file before you run it.
 - **On Windows?** Use Command Prompt or WSL for this step, not PowerShell.
@@ -68,6 +69,8 @@ docker compose up -d --wait
 Use this same command every time you start Agent Manager.
 
 Then sign out of the console and sign in again, so you can see traces.
+
+**Is Agent Manager on another machine, such as a VM?** Traces won't load in your browser until you [let other machines connect](#let-other-machines-connect).
 
 ## Check that it works
 
@@ -113,7 +116,7 @@ For production, also [set up a real certificate](observability.md#tls-to-amp-api
 1. Remove the observability containers:
 
    ```bash
-   docker compose rm -sf otel-collector observability-query key-refresher
+   docker compose rm -sf otel-collector observability-query key-refresher observability-init observability-migrate observability-credential
    ```
 
 2. In `.env`, delete the address after `MODULE_OBSERVABILITY_CLICKHOUSE_URL=`, and keep the line.
@@ -128,11 +131,11 @@ Traces already saved stay in ClickHouse until they're 30 days old.
 
 | What you see | What to do |
 |---|---|
-| `.env` doesn't have the line in step 1 | It came from an older version. Copy two lines from `.env.example` to the end of it: the one in step 1, then the one that starts with `COMPOSE_PROFILES`. |
+| `.env` doesn't have the line in step 1 | It came from an older version. Rename it to keep a copy, run `cp .env.example .env`, and make your own changes again in the new file. |
 | Step 2 says `no trace store configured` | The address is missing from `.env`. Go back to step 1. |
 | Step 3 runs, but nothing new starts | The address is on a new line at the end of `.env`. Move it to the line that was already there. |
 | Step 3 says `observability-migrate` didn't complete | ClickHouse can't be reached or refused the login. Check the address, and that step 2's SQL ran. `docker compose logs observability-migrate` shows the reason. |
-| Step 3 says `observability-credential` didn't complete | Observability is switched off in Agent Manager. Run `docker compose exec amp-api amp module install observability` and repeat step 3. If `amp.yaml` has a `modules:` list, add `observability` to it and run `docker compose restart amp-api` instead of that command. |
+| Step 3 says `observability-credential` didn't complete | Run `docker compose logs observability-credential` to see why. If it says `not active`, observability is switched off: run `docker compose exec amp-api amp module install observability` and repeat step 3. If `amp.yaml` has a `modules:` list, add `observability` to it and run `docker compose restart amp-api` instead of that command. If it can't reach your PostgreSQL database, [give it the database password too](../../deployments/standalone/db/postgres/README.md). |
 | The console has no Traces page | Sign out and sign in again. |
 | An agent gets error 401 | Its key is wrong or expired. Make a new one: open the agent in the console and click **View API key**. |
 | Traces stop loading after Agent Manager's database was reset or restored | Run `docker compose up -d --wait`, then `docker compose restart observability-query`. |

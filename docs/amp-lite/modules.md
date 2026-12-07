@@ -377,7 +377,7 @@ amp module credential <module> <workload> [--subject S] [--out FILE] [--install]
 
 - It prints the credential once on stdout (the id and subject go to stderr). With `--out`, it writes the credential to FILE, readable by its owner only; if FILE already holds one it is kept and nothing is minted, so a bootstrap step can run on every start.
 - `--subject` names who uses it (default: the workload's name). Tokens carry it as their subject.
-- `--install` first installs the module if it was never installed (or was purged), so a data plane's bootstrap step turns its module on. One that was disabled or uninstalled stays off, and with a [`modules:` list](#operating-modules) declared nothing is installed: the list decides.
+- `--install` first installs the module if it was never installed (or was purged), so a data plane's bootstrap step turns its module on. One that was disabled or uninstalled stays off, and with a [`modules:` list](#operating-modules) declared nothing is installed: the list decides. If you declare it with `AMP_MODULES` on `amp-api`, set that on `observability-credential` too.
 - The module must be active. Only a hash of the secret is stored, in `workload_credentials`.
 - A module mints its own with `rt.IssueCredential(ctx, modkit.CredentialRequest{Workload, Subject, OrgID})`, for example one per registered runtime, and revokes one with `rt.RevokeCredential`. Revoking refuses the credential's next heartbeat and drops its instances from health; tokens already issued stay valid until they expire. Purging a module (`amp module uninstall --purge`) revokes all its credentials.
 
