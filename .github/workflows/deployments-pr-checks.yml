@@ -52,20 +52,52 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.build.yml -f docker-compose.dev.yml config -q
           docker compose -f docker-compose.yml -f docker-compose.build.yml -f docker-compose.core.yml config -q
           # Every profile without the observability overlays, as make
-          # down-core and reset-core name them: the build overlay alone
-          # declares no observability service.
+          # down-core and reset-core name them.
           docker compose -f docker-compose.yml -f docker-compose.build.yml --profile observability config -q
           docker compose -f docker-compose.yml -f docker-compose.build.yml -f docker-compose.core.yml --profile observability config -q
-          # The observability overlay alone (your own ClickHouse); with the
+          # The observability profile alone (your own ClickHouse); with the
           # bundled ClickHouse, alone and with dev (after the overlays, as make
           # orders them); and dev with your own.
-          obs="-f docker-compose.observability.yml -f docker-compose.observability-clickhouse.yml"
-          docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability config -q
+          obs="-f docker-compose.observability-clickhouse.yml"
+          docker compose -f docker-compose.yml --profile observability config -q
           docker compose -f docker-compose.yml $obs --profile observability config -q
           docker compose -f docker-compose.yml -f docker-compose.build.yml $obs -f docker-compose.observability-build.yml -f docker-compose.dev.yml --profile observability config -q
-          own=(-f docker-compose.yml -f docker-compose.build.yml -f docker-compose.observability.yml -f docker-compose.observability-build.yml -f docker-compose.dev.yml --profile observability)
+          own=(-f docker-compose.yml -f docker-compose.build.yml -f docker-compose.observability-build.yml -f docker-compose.dev.yml --profile observability)
           docker compose "${own[@]}" config -q
           test -z "$(docker compose "${own[@]}" config --services | grep -x clickhouse)"
+        shell: bash
+
+      # .env.example as it is runs no observability service; with only the URL
+      # filled in, it runs the data plane, changes none of the other
+      # containers, so adding it restarts none, and either way Compose loads a
+      # customer's docker-compose.override.yml.
+      - name: Check that the ClickHouse URL alone turns observability on
+        working-directory: deployments/standalone
+        run: |
+          set -euo pipefail
+          main=(amp-api amp-init gateway-controller gateway-runtime thunder thunder-setup)
+          plane=(key-refresher observability-credential observability-init observability-migrate observability-query otel-collector)
+          services() { docker compose config --services | sort; }
+          hashes() { docker compose config --hash '*' | sort; }
+          override() { docker compose config --format json | jq -r '.services["amp-api"].environment.FROM_OVERRIDE'; }
+          printf 'services:\n  amp-api:\n    environment:\n      FROM_OVERRIDE: "yes"\n' > docker-compose.override.yml
+          cp .env.example .env
+          # Compose reads .env from top to bottom, so the line that turns the
+          # profile on must stay below the URL.
+          # shellcheck disable=SC2016
+          test "$(tail -n 1 .env)" = 'COMPOSE_PROFILES=${MODULE_OBSERVABILITY_CLICKHOUSE_URL:+observability}'
+          test "$(services)" = "$(printf '%s\n' "${main[@]}" | sort)"
+          test "$(override)" = yes
+          # No value, not a blank one, which would win over amp.yaml.
+          test "$(docker compose config --format json | jq -c '.services["amp-api"].environment
+            | [has("MODULE_OBSERVABILITY_OTLP_ENDPOINT", "MODULE_OBSERVABILITY_QUERY_URL"), .MODULE_OBSERVABILITY_OTLP_ENDPOINT, .MODULE_OBSERVABILITY_QUERY_URL]')" = '[true,true,null,null]'
+          off="$(hashes)"
+          sed -i 's|^MODULE_OBSERVABILITY_CLICKHOUSE_URL=$|&https://clickhouse.example.com:8443|' .env
+          test "$(services)" = "$(printf '%s\n' "${main[@]}" "${plane[@]}" | sort)"
+          test "$(override)" = yes
+          test -z "$(comm -23 <(echo "$off") <(hashes))"
+          rm docker-compose.override.yml
+          cp .env.example .env
         shell: bash
 
       # In every overlay combination amp keeps only the control part: amp-api
@@ -84,13 +116,13 @@ jobs:
           test "$(grep CORE_INSECURE_SKIP_VERIFY .env.example)" = "#MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY=true"
           # Unset it renders as true; .env can turn the check back on.
           test "$(MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY=false docker compose -f docker-compose.yml \
-            -f docker-compose.observability.yml --profile observability config --format json |
+            --profile observability config --format json |
             jq -r '.services["observability-query"].environment.MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY')" = false
           combos=(
-            "-f docker-compose.yml -f docker-compose.observability.yml"
-            "-f docker-compose.yml -f docker-compose.observability.yml -f docker-compose.observability-clickhouse.yml"
-            "-f docker-compose.yml -f docker-compose.build.yml -f docker-compose.observability.yml -f docker-compose.observability-clickhouse.yml -f docker-compose.observability-build.yml -f docker-compose.dev.yml"
-            "-f docker-compose.yml -f docker-compose.build.yml -f docker-compose.observability.yml -f docker-compose.observability-build.yml -f docker-compose.dev.yml"
+            "-f docker-compose.yml"
+            "-f docker-compose.yml -f docker-compose.observability-clickhouse.yml"
+            "-f docker-compose.yml -f docker-compose.build.yml -f docker-compose.observability-clickhouse.yml -f docker-compose.observability-build.yml -f docker-compose.dev.yml"
+            "-f docker-compose.yml -f docker-compose.build.yml -f docker-compose.observability-build.yml -f docker-compose.dev.yml"
           )
           for combo in "${combos[@]}"; do
             echo "== $combo"
@@ -193,11 +225,11 @@ jobs:
           docker compose config -q
           grep -q '^AMP_API_IMAGE=ghcr.io/wso2/amp-api:v0.0.0-check$' .env
           grep -q '^AMP_OBSERVABILITY_IMAGE=ghcr.io/wso2/amp-observability:v0.0.0-check$' .env
-          # Observability on your own ClickHouse, as .env.example says: the
-          # data plane runs from the released images and amp holds no store
-          # setting.
-          printf '%s\n' MODULE_OBSERVABILITY_CLICKHOUSE_URL=https://clickhouse.example.com:8443 \
-            COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml COMPOSE_PROFILES=observability >> .env
+          # Observability on your own ClickHouse, with the URL filled in as a
+          # customer does: the data plane runs from the released images and
+          # amp holds no store setting.
+          sed -i 's|^MODULE_OBSERVABILITY_CLICKHOUSE_URL=$|&https://clickhouse.example.com:8443|' .env
+          test "$(docker compose config --services | sort | xargs)" = "amp-api amp-init gateway-controller gateway-runtime key-refresher observability-credential observability-init observability-migrate observability-query otel-collector thunder thunder-setup"
           cfg="$(docker compose config --format json)"
           test "$(jq -r '.services["observability-query"].image' <<<"$cfg")" = ghcr.io/wso2/amp-observability:v0.0.0-check
           test "$(jq -r '.services["observability-credential"].image' <<<"$cfg")" = ghcr.io/wso2/amp-api:v0.0.0-check
@@ -233,7 +265,6 @@ jobs:
             MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE=traces_ci MODULE_OBSERVABILITY_CLICKHOUSE_TTL_DAYS=7 \
             docker compose --project-directory deployments/standalone \
             -f deployments/standalone/docker-compose.yml \
-            -f deployments/standalone/docker-compose.observability.yml \
             --profile observability config --format json)"
           image="$(jq -r '.services["otel-collector"].image' <<<"$cfg")"
           while IFS='=' read -r key value; do
