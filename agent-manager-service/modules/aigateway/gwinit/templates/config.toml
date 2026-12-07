@@ -19,9 +19,19 @@ mutex_profile_fraction = 0
 [controller.policy_server]
 port = 18001
 [controller.policy_server.tls]
+{{- if .CredentialDir }}
+# Mutual TLS: the policy xDS link carries the workload token, so only the
+# policy engine's certificate may connect.
+enabled = true
+cert_file = "/amp/gw/policy-xds/server.crt"
+key_file = "/amp/gw-credential/policy-xds-server.key"
+client_ca_file = "/amp/gw/policy-xds/ca.crt"
+allowed_client_identities = ["spiffe://amp/gateway-runtime/policy-engine"]
+{{- else }}
 enabled = false
 cert_file = "./certs/server.crt"
 key_file = "./certs/server.key"
+{{- end }}
 [controller.storage]
 type = "sqlite"
 [controller.storage.sqlite]
@@ -32,8 +42,18 @@ build_manifest_path = "./build-manifest.yaml"
 [controller.llm]
 template_definitions_path = "./default-llm-provider-templates"
 [controller.controlplane]
+{{- if .CredentialDir }}
+# Workload mode: the controller heartbeats with its workload credential, and
+# the heartbeat's answer gives it the token and the endpoints.
+auth_mode = "workload"
+host = ""
+token = ""
+heartbeat_url = {{ q (print "https://" .ControlPlaneHost "/api/internal/v1/workloads/heartbeat") }}
+credential_file = "/amp/gw-credential/workload-credential"
+{{- else }}
 host = {{ q .ControlPlaneHost }}
 token = {{ q .RegistrationToken }}
+{{- end }}
 insecure_skip_verify = true
 reconnect_initial = "1s"
 reconnect_max = "5m"
@@ -157,7 +177,14 @@ request_timeout = "5s"
 initial_reconnect_delay = "1s"
 max_reconnect_delay = "60s"
 [policy_engine.xds.tls]
+{{- if .CredentialDir }}
+enabled = true
+cert_path = "/amp/gw/policy-xds/client.crt"
+key_path = "/amp/gw-runtime-key/policy-xds-client.key"
+ca_path = "/amp/gw/policy-xds/ca.crt"
+{{- else }}
 enabled = false
+{{- end }}
 [policy_engine.file_config]
 path = ""
 [policy_engine.logging]
@@ -221,3 +248,15 @@ enabled = false
 artifacts_dir = "/etc/api-platform-gateway/immutable_gateway/artifacts"
 [mcp]
 append_resource_path_to_backend = false
+# Off in the controller's file, so the router makes no spans; on in
+# gateway-runtime's, so the policy engine sends one span per call to the
+# observability collector's gateway intake, under the caller's traceparent.
+[tracing]
+enabled = {{ .Tracing }}
+endpoint = "otel-collector:4319"
+insecure = true
+sampling_rate = 1.0
+# The agent's proxy deployment's annotations, which the gateway intake takes
+# the span's project, agent and environment from.
+span_annotations = ["agent-manager/project-uid", "agent-manager/agent-uid", "agent-manager/environment-uid"]
+send_workload_token = {{ ne .CredentialDir "" }}

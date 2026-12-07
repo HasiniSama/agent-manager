@@ -51,6 +51,23 @@ var errStandBy = errors.New("standing by: the core refused the call")
 // as from a core that predates it. It is also errStandBy.
 var errNoEndpoint = fmt.Errorf("%w: the core names no such endpoint", errStandBy)
 
+// refusal is a heartbeat or call the core answered 401, with the error code
+// it gave. It is errStandBy.
+type refusal struct{ code string }
+
+func (*refusal) Error() string { return errStandBy.Error() + " with 401" }
+func (*refusal) Unwrap() error { return errStandBy }
+
+// offCode is the code of a refusal that says the module is off or the
+// credential is unknown, or "" for any other outcome.
+func offCode(err error) string {
+	var r *refusal
+	if errors.As(err, &r) && (r.code == obsproto.ModuleInactive || r.code == obsproto.CredentialRefused) {
+		return r.code
+	}
+	return ""
+}
+
 // Session keeps observability-query registered with the core: it heartbeats
 // with its credential and keeps the short-lived token and the endpoint URLs
 // it gets back. While the core refuses heartbeats (the module disabled, the
@@ -79,21 +96,20 @@ func NewSession(heartbeatURL, credential, instance, version string, client *http
 	}
 }
 
-// Run heartbeats until ctx ends, running each of afterBeat after every
-// heartbeat the core answers, before the next.
-func (s *Session) Run(ctx context.Context, afterBeat ...func(context.Context)) {
+// Run heartbeats until ctx ends, handing each heartbeat's error, nil when
+// the core answered with a token, to afterBeat before the next.
+func (s *Session) Run(ctx context.Context, afterBeat func(context.Context, error)) {
 	failures := 0
 	for {
 		wait := heartbeatInterval
-		if err := s.beat(ctx); err != nil {
+		err := s.beat(ctx)
+		if err != nil {
 			failures++
-			wait = backoff(failures)
+			wait = retryAfter(failures, err)
 		} else {
 			failures = 0
-			for _, fn := range afterBeat {
-				fn(ctx)
-			}
 		}
+		afterBeat(ctx, err)
 		select {
 		case <-ctx.Done():
 			return
@@ -101,6 +117,17 @@ func (s *Session) Run(ctx context.Context, afterBeat ...func(context.Context)) {
 		case <-time.After(wait):
 		}
 	}
+}
+
+// retryAfter is the wait after n failed heartbeats in a row, the last failing
+// with err: backoff, but no longer than heartbeatInterval while the module is
+// off or the credential unknown, so turning it back on is seen within a
+// heartbeat.
+func retryAfter(n int, err error) time.Duration {
+	if offCode(err) != "" {
+		return min(backoff(n), heartbeatInterval)
+	}
+	return backoff(n)
 }
 
 // backoff is the wait after n failed heartbeats in a row: doubling from
@@ -111,7 +138,8 @@ func backoff(n int) time.Duration {
 	return d/2 + rand.N(d/2+1) //nolint:gosec // jitter, not a secret
 }
 
-// beat sends one heartbeat and keeps its token and endpoints.
+// beat sends one heartbeat and keeps its token and endpoints. A 401 is a
+// refusal.
 func (s *Session) beat(ctx context.Context) error {
 	body, err := json.Marshal(map[string]string{
 		"credential": s.credential, "instance": s.instance, "protocol": obsproto.Protocol, "version": s.version,
@@ -124,7 +152,11 @@ func (s *Session) beat(ctx context.Context) error {
 		Endpoints map[string]string `json:"endpoints"`
 	}
 	status, code, err := s.post(ctx, s.heartbeatURL, "", body, &resp)
-	if err == nil && (status != http.StatusOK || resp.Token == "") {
+	switch {
+	case err != nil:
+	case status == http.StatusUnauthorized:
+		err = &refusal{code: code}
+	case status != http.StatusOK || resp.Token == "":
 		err = fmt.Errorf("the core answered the heartbeat with %d", status)
 	}
 	s.mu.Lock()
@@ -150,8 +182,8 @@ func (s *Session) beat(ctx context.Context) error {
 // Call posts in to the named endpoint with the session's token and decodes
 // the answer into out. A call the core refuses with 401 (the module disabled,
 // the token revoked) drops the token and asks for a heartbeat at once, so the
-// loops go quiet. Any other failure, a 404 for a route this core lacks among
-// them, keeps the token and is returned. The token is sent only to an https
+// loops go quiet, and is a refusal. Any other failure, a 404 for a route this
+// core lacks among them, keeps the token and is returned. The token is sent only to an https
 // endpoint with no login in its URL.
 func (s *Session) Call(ctx context.Context, endpoint string, in, out any) error {
 	s.mu.Lock()
@@ -170,13 +202,13 @@ func (s *Session) Call(ctx context.Context, endpoint string, in, out any) error 
 	if err != nil {
 		return err
 	}
-	status, _, err := s.post(ctx, target, token, body, out)
+	status, code, err := s.post(ctx, target, token, body, out)
 	switch {
 	case err != nil:
 		return err
 	case status == http.StatusUnauthorized:
 		s.standBy()
-		return errStandBy
+		return &refusal{code: code}
 	case status/100 != 2:
 		return fmt.Errorf("the core answered %s with %d", endpoint, status)
 	}

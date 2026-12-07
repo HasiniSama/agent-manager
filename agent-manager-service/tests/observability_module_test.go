@@ -19,6 +19,7 @@
 package tests
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -28,8 +29,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -467,6 +470,136 @@ func TestObservabilityPublicKeys(t *testing.T) {
 	rec := fetch(token)
 	assert.Equal(t, http.StatusUnauthorized, rec.Code, "the module disabled")
 	assert.Contains(t, rec.Body.String(), modhost.ErrModuleInactive)
+}
+
+// logBuffer takes logs from goroutines while the test reads them.
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// TestObservabilityQueryKeysFollowTheModule: observability-query's session,
+// against the core's internal handler, writes the disabled key set when the
+// module is disabled, so a read token is refused, and the core's keys when it
+// is enabled again; amp-api answering 500 keeps the keys; uninstalling with
+// --purge refuses its credential, which writes the disabled key set too and
+// logs the fix.
+func TestObservabilityQueryKeysFollowTheModule(t *testing.T) {
+	w := newObsWorld(t)
+	ctx := context.Background()
+	_, err := w.host.Install(ctx, observability.Name, false)
+	require.NoError(t, err)
+	w.withAgents(t)
+	code, readToken, _ := w.mintReadToken(t, w.a.full, map[string]string{"project": obsProject, "agent": obsAgent})
+	require.Equal(t, http.StatusOK, code)
+	code, jwks := w.call(t, w.a.full, http.MethodGet, "/auth/external/jwks.json", nil)
+	require.Equal(t, http.StatusOK, code, string(jwks))
+
+	// amp-api's internal port, answering 500 unavailable while failing is set.
+	var failing atomic.Bool
+	var failed atomic.Int32
+	core := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if failing.Load() {
+			failed.Add(1)
+			rw.Header().Set("Content-Type", "application/json")
+			rw.WriteHeader(http.StatusInternalServerError)
+			_, _ = rw.Write([]byte(`{"error":"unavailable","message":"internal error"}`))
+			return
+		}
+		w.internal.ServeHTTP(rw, r)
+	}))
+	t.Cleanup(core.Close)
+	heartbeat := core.URL + "/api/internal/v1/workloads/heartbeat"
+	client, err := query.CoreClient(heartbeat, true)
+	require.NoError(t, err)
+	cred, err := w.host.IssueCredential(audit.WithRecorder(ctx, audit.NewNoopRecorder()),
+		observability.Name, observability.QueryWorkload, observability.QueryWorkload)
+	require.NoError(t, err)
+	logs := &logBuffer{}
+	session := query.NewSession(heartbeat, cred.Secret, "q-0", "test", client, slog.New(slog.NewJSONHandler(logs, nil)))
+	runCtx, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
+	keysFile := filepath.Join(t.TempDir(), "jwks.json")
+	keys, err := session.Start(runCtx, keysFile)
+	require.NoError(t, err)
+
+	traces := memory.New()
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	traces.Add(store.Scope{
+		OrgID: w.a.id, ProjectID: w.a.projectID, AgentID: w.a.agentID,
+		Names: store.Names{Org: w.a.handle, Project: obsProject, Agent: obsAgent},
+	}, store.Trace{TraceID: "trace-a", StartTime: at}, store.SpanDetails{SpanID: "root", StartTime: at})
+	reader := query.NewServer(traces, keys, nil, slog.New(slog.DiscardHandler)).Handler()
+	window := url.Values{"startTime": {at.Add(-time.Minute).Format(time.RFC3339)}, "endTime": {at.Add(time.Minute).Format(time.RFC3339)}}
+	read := func() int {
+		code, _ := w.call(t, reader, http.MethodGet, "/traces?"+window.Encode(), nil, "Authorization", "Bearer "+readToken.Token)
+		return code
+	}
+	coreKeys := keySet(t, jwks)
+	inFile := func() []map[string]any {
+		b, err := os.ReadFile(keysFile)
+		require.NoError(t, err)
+		return keySet(t, b)
+	}
+	off := func() bool {
+		k := inFile()
+		return len(k) == 1 && k[0]["kid"] == "observability-disabled" && read() == http.StatusUnauthorized
+	}
+	kids := func(keys []map[string]any) []string {
+		out := []string{}
+		for _, k := range keys {
+			kid, _ := k["kid"].(string)
+			out = append(out, kid)
+		}
+		slices.Sort(out)
+		return out
+	}
+	on := func() bool { return slices.Equal(kids(coreKeys), kids(inFile())) && read() == http.StatusOK }
+	// report calls the core; a refusal asks for a heartbeat at once, as the
+	// deleter's and reporter's calls do.
+	report := func() error {
+		return session.Call(runCtx, obsproto.EndpointReport, obsproto.Report{Store: "memory"}, nil)
+	}
+	const within = 15 * time.Second
+
+	assert.ElementsMatch(t, coreKeys, inFile(), "the core's keys")
+	assert.Equal(t, http.StatusOK, read())
+
+	require.NoError(t, w.host.Disable(ctx, observability.Name))
+	_ = report()
+	require.Eventually(t, off, within, 50*time.Millisecond, "the disabled key set once the module is disabled")
+	assert.Contains(t, logs.String(), `"code":"module_inactive"`)
+
+	require.NoError(t, w.host.Enable(ctx, observability.Name))
+	require.Eventually(t, on, within, 50*time.Millisecond, "the core's keys once the module is enabled")
+	assert.ElementsMatch(t, coreKeys, inFile())
+
+	failing.Store(true)
+	// The third 500 is asked for only once the second has been handled.
+	require.Eventually(t, func() bool { return failed.Load() >= 3 }, 3*within, 50*time.Millisecond, "three heartbeats answered 500")
+	assert.ElementsMatch(t, coreKeys, inFile(), "the keys while amp-api answers 500")
+	assert.Equal(t, http.StatusOK, read())
+	failing.Store(false)
+	require.Eventually(t, func() bool { return report() == nil }, within, 50*time.Millisecond, "connected again")
+
+	require.NoError(t, w.host.Uninstall(audit.WithRecorder(ctx, audit.NewNoopRecorder()), observability.Name, true))
+	_ = report()
+	require.Eventually(t, off, within, 50*time.Millisecond, "the disabled key set once the credential is purged")
+	assert.Contains(t, logs.String(), `"code":"invalid_credential"`)
+	assert.Contains(t, logs.String(), "docker compose up -d observability-credential && docker compose restart observability-query")
+	assert.NotContains(t, logs.String(), cred.Secret)
 }
 
 // TestObservabilitySpanDeletes: deleting an agent queues its span delete,

@@ -1,11 +1,12 @@
 # The observability data plane, against your own ClickHouse: the OTel
-# collector receives agents' spans and writes them to the trace store, and
-# observability-query serves them to read tokens. amp-api keeps only the
-# control part: it tells agents where to send spans, mints read tokens and
-# queues a deleted agent's span deletes, and never opens the trace store. For
-# development, `make up-observability` and `make dev-up-observability` add
-# docker-compose.observability-clickhouse.yml, a bundled ClickHouse, unless
-# .env names your own or they run with STORE=own.
+# collector receives agents' and AI gateways' spans and writes them to the
+# trace store, and observability-query serves them to read tokens. amp-api
+# keeps only the control part: it tells agents where to send spans, mints
+# read tokens and queues a deleted agent's span deletes, and never opens the
+# trace store. For development, `make up-observability` and
+# `make dev-up-observability` add docker-compose.observability-clickhouse.yml,
+# a bundled ClickHouse, unless .env names your own or they run with
+# STORE=own.
 #
 # docker-compose.yml includes this file, so don't add it with -f. Everything
 # here is in the observability profile, which .env turns on when it sets your
@@ -21,8 +22,10 @@
 # observability-credential installs the observability module, if it was never
 # installed, and mints observability-query's workload credential; then
 # observability-query starts, fetches amp-api's public keys into the keys
-# file over its heartbeat session and turns healthy once it holds them; then
-# the collector starts. observability-query reaches amp-api's internal port
+# file over its heartbeat session and turns healthy once it holds them (or a
+# key set that verifies no token, while amp-api says the module is off or
+# doesn't know its credential); then the collector starts.
+# observability-query reaches amp-api's internal port
 # over TLS.
 
 x-observability-image: &observability-image
@@ -111,9 +114,11 @@ services:
   # internal port with its credential, and after each heartbeat fetches
   # amp-api's public keys into the keys file, which only it writes; it serves
   # at once from a keys file it wrote before, and with none it waits for
-  # amp-api's keys before it listens. It also leases span deletes and reports
-  # the store's health. The only holder of the store's reader and cleaner
-  # logins; it never mounts amp-api's data.
+  # amp-api's keys before it listens. While amp-api says the module is off or
+  # doesn't know its credential, it writes a key set that verifies no token
+  # there, so the collector refuses every agent key. It also leases span
+  # deletes and reports the store's health. The only holder of the store's
+  # reader and cleaner logins; it never mounts amp-api's data.
   observability-query:
     <<: *observability-image
     user: *query-user
@@ -149,7 +154,9 @@ services:
   # Checks each agent key against the keys file observability-query keeps,
   # and writes spans as the writer login; its config and password are in its
   # own folder. Agents send spans to its OTLP/HTTP port, on 127.0.0.1 only
-  # (AMP_OTLP_PORT, 4318 by default).
+  # (AMP_OTLP_PORT, 4318 by default). AI gateways send theirs, with the
+  # gateway controller's workload token, to its OTLP/gRPC port 4319 on the
+  # observability-gateway network, which is never published.
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.166.0
     profiles: [observability]
@@ -163,7 +170,7 @@ services:
         condition: service_healthy
       observability-migrate:
         condition: service_completed_successfully
-    networks: [observability-otlp]
+    networks: [observability-otlp, observability-gateway]
     restart: unless-stopped
 
 volumes:
@@ -188,3 +195,7 @@ networks:
   # The collector alone, for its published port and its route out to your own
   # ClickHouse.
   observability-otlp: {}
+  # The collector's gateway intake (4319) and gateway-runtime, which sends
+  # to it. Internal.
+  observability-gateway:
+    internal: true

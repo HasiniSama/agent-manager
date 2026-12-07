@@ -23,6 +23,7 @@ import {
   dockerCommands,
   isGatewayBaseUrl,
   reconfigureToken,
+  workloadCredentialCommand,
 } from "./selfHostedSetup";
 
 const HOST = "cp.example.com/agent-manager-internal-api";
@@ -53,6 +54,14 @@ describe("dockerCommands", () => {
 
   it("starts with docker compose up", () => {
     expect(dockerCommands("2026.09.24", HOST, TOKEN).start).toBe("docker compose up");
+  });
+});
+
+describe("workloadCredentialCommand", () => {
+  it("creates the credential file readable by its owner only, from the start", () => {
+    expect(workloadCredentialCommand("id.secret")).toBe(
+      "(umask 077; rm -f workload-credential; printf '%s\\n' 'id.secret' > workload-credential)",
+    );
   });
 });
 

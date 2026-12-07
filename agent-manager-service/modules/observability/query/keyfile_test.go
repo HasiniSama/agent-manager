@@ -79,6 +79,16 @@ func readFile(t *testing.T, path string) []byte {
 	return b
 }
 
+// newKeyFetcher is a key fetcher for s into keys.
+func newKeyFetcher(t *testing.T, s *Session, keys *Keys) *KeyFetcher {
+	t.Helper()
+	kf, err := NewKeyFetcher(s, keys, s.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kf
+}
+
 // verifies reports whether keys accept a read token signed by s.
 func verifies(t *testing.T, keys *Keys, s querytest.Signer) bool {
 	t.Helper()
@@ -97,7 +107,7 @@ func TestKeyFetchReplacesTheKeysFile(t *testing.T) {
 	if err := s.beat(ctx); err != nil {
 		t.Fatal(err)
 	}
-	kf := NewKeyFetcher(s, keys, s.log)
+	kf := newKeyFetcher(t, s, keys)
 	served := querytest.KeySet(t, old, rotated)
 	f.serve(served, nil)
 	before, err := os.Stat(path)
@@ -157,7 +167,7 @@ func TestKeyFetchKeepsTheLastGoodKeys(t *testing.T) {
 		breakIt func(t *testing.T, f *fakeCore, keys *Keys, served []byte)
 		want    string
 	}{
-		"module inactive": {func(_ *testing.T, f *fakeCore, _ *Keys, _ []byte) { f.set(http.StatusOK, http.StatusUnauthorized) }, "amp-api refused the public key fetch"},
+		"a 401 with no code": {func(_ *testing.T, f *fakeCore, _ *Keys, _ []byte) { f.set(http.StatusOK, http.StatusUnauthorized) }, "amp-api refused the public key fetch"},
 		"an older amp-api": {func(_ *testing.T, f *fakeCore, _ *Keys, served []byte) {
 			f.serve(served, map[string]string{obsproto.EndpointReport: f.srv.URL + "/report"})
 		}, "upgrade amp-api"},
@@ -182,7 +192,7 @@ func TestKeyFetchKeepsTheLastGoodKeys(t *testing.T) {
 			keys, path := loadKeys(t, old)
 			good := readFile(t, path)
 			checked := keys.checkedAt()
-			kf := NewKeyFetcher(s, keys, s.log)
+			kf := newKeyFetcher(t, s, keys)
 			ctx := context.Background()
 			served := querytest.KeySet(t, old, rotated)
 			f.serve(served, nil)
@@ -254,12 +264,13 @@ func TestStartServesAtOnceFromAGoodFile(t *testing.T) {
 	}
 }
 
-// TestStartWaitsForTheFirstGoodKeys: with no keys file, Start returns only
-// once amp-api's keys are fetched into it, and not at all if ctx ends first.
+// TestStartWaitsForTheFirstGoodKeys: with no keys file, while amp-api fails,
+// Start returns only once amp-api's keys are fetched into it, and not at all
+// if ctx ends first.
 func TestStartWaitsForTheFirstGoodKeys(t *testing.T) {
 	core := querytest.NewSigner(t, "k1")
 	f, s, logs := keysSession(t)
-	f.set(http.StatusUnauthorized, http.StatusOK)
+	f.set(http.StatusServiceUnavailable, http.StatusOK)
 	served := querytest.KeySet(t, core)
 	f.serve(served, nil)
 	path := filepath.Join(t.TempDir(), "jwks.json")
@@ -276,7 +287,7 @@ func TestStartWaitsForTheFirstGoodKeys(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	if _, err := os.Stat(path); err == nil {
-		t.Fatal("a keys file was written while amp-api refused heartbeats")
+		t.Fatal("a keys file was written while amp-api failed")
 	}
 	if !strings.Contains(logs.String(), "waiting for amp-api's public keys before serving") {
 		t.Errorf("no line saying it waits:\n%s", logs.String())
@@ -301,7 +312,7 @@ func TestStartWaitsForTheFirstGoodKeys(t *testing.T) {
 	_, s2, _ := keysSession(t)
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	cancel2()
-	if keys, ok := s2.Start(ctx2, filepath.Join(t.TempDir(), "jwks.json")); ok || keys != nil {
-		t.Error("Start with ctx ended = ok, want not")
+	if keys, err := s2.Start(ctx2, filepath.Join(t.TempDir(), "jwks.json")); err == nil || keys != nil {
+		t.Error("Start with ctx ended succeeded, want an error")
 	}
 }

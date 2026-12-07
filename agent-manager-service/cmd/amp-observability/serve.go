@@ -52,7 +52,8 @@ const (
 
 // serve runs observability-query until ctx ends. It refuses to start while
 // the store's schema is behind this build. It serves at once from a good keys
-// file; without one it listens only once the core's keys are fetched into it.
+// file; without one it listens only once the core's keys are fetched into it,
+// or the disabled key set is written there.
 func serve(ctx context.Context, config func(string) string, log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -89,9 +90,12 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 			return err
 		}
 	}
-	keys, ok := session.Start(ctx, cmp.Or(config("query.keys-file"), obsinit.KeysFile))
-	if !ok {
-		return nil
+	keys, err := session.Start(ctx, cmp.Or(config("query.keys-file"), obsinit.KeysFile))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return fmt.Errorf("observability: %w", err)
 	}
 	srv := &http.Server{
 		Addr:              cmp.Or(config("query.listen"), defaultListen),
