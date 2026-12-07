@@ -76,7 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           main=(amp-api amp-init gateway-controller gateway-runtime thunder thunder-setup)
-          plane=(key-refresher observability-credential observability-init observability-migrate observability-query otel-collector)
+          plane=(observability-credential observability-init observability-migrate observability-query otel-collector)
           services() { docker compose config --services | sort; }
           hashes() { docker compose config --hash '*' | sort; }
           override() { docker compose config --format json | jq -r '.services["amp-api"].environment.FROM_OVERRIDE'; }
@@ -103,7 +103,8 @@ jobs:
       # In every overlay combination amp keeps only the control part: amp-api
       # and amp-init mount no data-plane folder and get no store setting, and
       # observability-query never mounts amp-api's data. Each data-plane
-      # folder is mounted read-only by its reader alone. Only the observability
+      # folder is mounted read-only by its readers alone, but for the keys
+      # folder, which observability-query writes. Only the observability
       # overlay skips the check of amp-api's certificate, for
       # observability-query alone.
       - name: Check what amp and the data plane mount
@@ -139,16 +140,15 @@ jobs:
             done
             test -z "$(mounts observability-query | grep -E '^amp-(data|secrets|shared-secrets):' || true)"
             # Who mounts what: each folder by its reader, read-only; the
-            # credential step alone writes the credential.
+            # credential step alone writes the credential, and
+            # observability-query alone the keys file the collector reads.
             test "$(jq -r '.services | to_entries[] | .key as $s | .value.volumes[]?
               | select(.type == "volume" and ((.source // "") | startswith("observability-")))
               | "\($s) \(.source) \(.read_only // false)"' <<<"$cfg" | grep -v '^observability-init ' | grep -v '^clickhouse observability-store-files true$' | sort)" = \
               "$(printf '%s\n' \
-                'key-refresher observability-keys false' \
-                'key-refresher observability-refresher-files true' \
                 'observability-credential observability-query-credential false' \
                 'observability-migrate observability-migrate-files true' \
-                'observability-query observability-keys true' \
+                'observability-query observability-keys false' \
                 'observability-query observability-query-credential true' \
                 'observability-query observability-query-files true' \
                 'otel-collector observability-collector-files true' \
@@ -186,7 +186,7 @@ jobs:
           for compose in COMPOSE DEV_COMPOSE CORE_COMPOSE; do
             services="$(printf 'include Makefile\nservices:\n\t@$(%s) config --services\n' "$compose" | make -s -f - services)"
             grep -qx amp-api <<<"$services"
-            if grep -E 'observability|otel|key-refresher' <<<"$services"; then exit 1; fi
+            if grep -E 'observability|otel' <<<"$services"; then exit 1; fi
           done
           rm "$env"
           # make up and make dev-up remove every container of the data plane.
@@ -244,7 +244,7 @@ jobs:
           # customer does: the data plane runs from the released images and
           # amp holds no store setting.
           sed -i 's|^MODULE_OBSERVABILITY_CLICKHOUSE_URL=$|&https://clickhouse.example.com:8443|' .env
-          test "$(docker compose config --services | sort | xargs)" = "amp-api amp-init gateway-controller gateway-runtime key-refresher observability-credential observability-init observability-migrate observability-query otel-collector thunder thunder-setup"
+          test "$(docker compose config --services | sort | xargs)" = "amp-api amp-init gateway-controller gateway-runtime observability-credential observability-init observability-migrate observability-query otel-collector thunder thunder-setup"
           cfg="$(docker compose config --format json)"
           test "$(jq -r '.services["observability-query"].image' <<<"$cfg")" = ghcr.io/wso2/amp-observability:v0.0.0-check
           test "$(jq -r '.services["observability-credential"].image' <<<"$cfg")" = ghcr.io/wso2/amp-api:v0.0.0-check

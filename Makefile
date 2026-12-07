@@ -22,7 +22,7 @@ help:
 	@echo "  make down-core / reset-core  - Stop / delete the amp-core stack"
 	@echo "  make up-observability        - make up plus the observability data plane (bundled ClickHouse unless .env names yours)"
 	@echo "  make smoke / smoke-core      - Smoke-test the running amp / amp-core stack"
-	@echo "  make smoke-observability     - Smoke-test the observability stack (KEY_CHECKS=1: also the key refresher, ~9 min)"
+	@echo "  make smoke-observability     - Smoke-test the observability stack (KEY_CHECKS=1: also amp-api down and a key rotation, ~3 min)"
 	@echo "  make observability-store-setup - Print the SQL that creates the observability logins on your own ClickHouse"
 	@echo "  STORE=own                    - With -observability: refuse to start without your own ClickHouse's URL in .env"
 	@echo ""
@@ -101,7 +101,7 @@ OBS_ALL_FILES   := $(OBS_PLANE_FILES) -f $(STACK_DIR)/docker-compose.observabili
 OBS_FILE        := $(if $(OBS_STORE_URL),$(OBS_PLANE_FILES),$(OBS_ALL_FILES))
 OBS_PROFILES    := --profile observability
 # The data plane's containers, which make up and make dev-up remove.
-OBS_SERVICES    := otel-collector observability-query key-refresher observability-init observability-migrate observability-credential
+OBS_SERVICES    := otel-collector observability-query observability-init observability-migrate observability-credential
 OBS_COMPOSE     := $(COMPOSE) $(OBS_FILE) $(OBS_PROFILES)
 DEV_OBS_COMPOSE := $(COMPOSE) $(OBS_FILE) -f $(STACK_DIR)/docker-compose.dev.yml $(OBS_PROFILES)
 # Refuses a STORE other than own or bundled (the default), and STORE=own
@@ -182,8 +182,9 @@ smoke:
 smoke-core:
 	@$(STACK_DIR)/scripts/smoke.sh amp-core
 
-# Against `make up-observability`; KEY_CHECKS=1 also checks the key refresher
-# (about 9 minutes; it stops and recreates amp-api).
+# Against `make up-observability`; KEY_CHECKS=1 also checks the keys with
+# amp-api down and through a signing key rotation (about 3 minutes; it stops
+# and recreates amp-api).
 smoke-observability:
 	@$(STACK_DIR)/scripts/smoke-observability.sh $(if $(KEY_CHECKS),--key-checks)
 

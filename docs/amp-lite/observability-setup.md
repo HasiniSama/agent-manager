@@ -116,7 +116,7 @@ For production, also [set up a real certificate](observability.md#tls-to-amp-api
 1. Remove the observability containers:
 
    ```bash
-   docker compose rm -sf otel-collector observability-query key-refresher observability-init observability-migrate observability-credential
+   docker compose rm -sf otel-collector observability-query observability-init observability-migrate observability-credential
    ```
 
 2. In `.env`, delete the address after `MODULE_OBSERVABILITY_CLICKHOUSE_URL=`, and keep the line.
