@@ -1,6 +1,6 @@
 # Set up observability (before)
 
-> This is how observability is set up today, before [the shorter setup](https://github.com/HasiniSama/agent-manager/blob/feat/observability-simple-setup/docs/amp-lite/observability-setup.md).
+> This is how observability is set up today, before [the shorter setup](https://github.com/HasiniSama/agent-manager/blob/demo/observability-simple-setup/docs/amp-lite/observability-setup.md).
 
 Observability saves your agents' traces in your own ClickHouse database and shows them in the Agent Manager console.
 
