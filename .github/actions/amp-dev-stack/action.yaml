@@ -46,10 +46,10 @@ inputs:
   observability:
     description: >
       Add the observability data plane with the bundled ClickHouse
-      (docker-compose.observability.yml, docker-compose.observability-build.yml
-      and docker-compose.observability-clickhouse.yml), as `make
-      up-observability` runs it: amp-api starts first, the observability
-      module is installed, then the rest starts.
+      (docker-compose.observability-build.yml and
+      docker-compose.observability-clickhouse.yml, in the observability
+      profile), as `make up-observability` runs it: one `up`, which also
+      installs the observability module.
     required: false
     default: "false"
 runs:
@@ -93,14 +93,14 @@ runs:
           COMPOSE_FILE="$COMPOSE_FILE:ci-no-console.yml"
         fi
         up() {
-          if ! docker compose up -d --wait --wait-timeout 600 "$@"; then
+          if ! docker compose up -d --wait --wait-timeout 600; then
             docker compose ps -a
             docker compose logs --tail 200
             exit 1
           fi
         }
         if [ "$OBSERVABILITY" = "true" ]; then
-          COMPOSE_FILE="$COMPOSE_FILE:docker-compose.observability.yml:docker-compose.observability-build.yml:docker-compose.observability-clickhouse.yml"
+          COMPOSE_FILE="$COMPOSE_FILE:docker-compose.observability-build.yml:docker-compose.observability-clickhouse.yml"
           export COMPOSE_PROFILES=observability
         fi
         # The images Compose would pull (none it builds), with retries: a
@@ -119,9 +119,6 @@ runs:
         done
         if [ "$OBSERVABILITY" = "true" ]; then
           docker compose build amp-api observability-init
-          # The credential step needs the module installed.
-          up amp-api
-          docker compose exec -T amp-api amp module install observability
           up
           # observability-query connects within seconds of starting.
           healthy=false

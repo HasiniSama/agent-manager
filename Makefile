@@ -119,20 +119,6 @@ DEV_AMP_CLI := su-exec 1000:1000 ./tmp/agent-manager-service
 # name its overlays, so they stop the observability data plane too.
 ALL_PROFILES := --profile observability
 
-# Starts amp-api, installs the observability module if it was never
-# installed (one that was disabled or uninstalled stays so), then starts the
-# rest, so the credential step finds the module active. A failed module list
-# stops make. $(1) is the compose command, $(2) amp-api's amp CLI.
-define up-observability
-	@$(1) up -d --build --wait --remove-orphans amp-api
-	@modules=$$($(1) exec -T amp-api $(2) module list) || { \
-		echo "❌ Listing amp-api's modules failed, so the observability module was not installed" >&2; exit 1; }; \
-	if printf '%s\n' "$$modules" | grep -Eq '^observability +[^ ]+ +available( |$$)'; then \
-		$(1) exec -T amp-api $(2) module install observability; \
-	fi
-	@$(1) up -d --build --wait --remove-orphans
-endef
-
 # Prints one line when the observability module is active but no
 # observability-query is connected. $(1) is the compose command, $(2)
 # amp-api's amp CLI, $(3) the target that runs one.
@@ -160,7 +146,7 @@ up:
 up-observability:
 	$(check-store)
 	@echo "🚀 Building images and starting AMP with the observability data plane..."
-	$(call up-observability,$(OBS_COMPOSE),$(AMP_CLI))
+	@$(OBS_COMPOSE) up -d --build --wait --remove-orphans
 	@echo "✅ AMP is running with the observability data plane"
 	@echo "   Console: http://localhost:9000 (sign in as admin; password: $(COMPOSE) exec amp-api amp secret show admin-password)"
 	@echo "   API:     http://localhost:9000/api/v1"
@@ -247,7 +233,7 @@ dev-up:
 dev-up-observability:
 	$(check-store)
 	@echo "🚀 Starting Agent Manager (dev) with the observability data plane..."
-	$(call up-observability,$(DEV_OBS_COMPOSE),$(DEV_AMP_CLI))
+	@$(DEV_OBS_COMPOSE) up -d --build --wait --remove-orphans
 	@$(MAKE) console BACKGROUND=true
 	@echo "✅ Platform is running with the observability data plane!"
 	@echo "   Console: http://localhost:3000 (sign in as admin; password: $(DEV_COMPOSE) exec amp-api cat /var/lib/agent-manager/secrets/admin-password)"
