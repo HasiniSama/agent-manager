@@ -31,6 +31,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/wso2/agent-manager/agent-manager-service/audit"
+	"github.com/wso2/agent-manager/agent-manager-service/config"
 	dbmigrations "github.com/wso2/agent-manager/agent-manager-service/db_migrations"
 	"github.com/wso2/agent-manager/agent-manager-service/internal/modhost"
 	"github.com/wso2/agent-manager/agent-manager-service/modkit"
@@ -121,6 +122,16 @@ func TestKeptCredentialIsOnlyOneTheDatabaseHolds(t *testing.T) {
 	assert.False(t, kept, "a revoked credential")
 }
 
+// loadConfig loads the settings afresh, whatever an earlier test left, with
+// modules as the declared modules list.
+func loadConfig(t *testing.T, modules string) {
+	t.Helper()
+	firstRunEnv(t, "file")
+	t.Setenv("ENCRYPTION_KEY", strings.Repeat("0123456789abcdef", 4))
+	t.Setenv("AMP_MODULES", modules)
+	require.NoError(t, config.LoadUnchecked(""))
+}
+
 // moduleState is credModule's state.
 func moduleState(h *modhost.Host) string {
 	for _, m := range h.List() {
@@ -184,7 +195,7 @@ func TestCredentialInstall(t *testing.T) {
 		"no flag":                   {noFlag: true, wantState: modhost.StateAvailable, wantErr: "t-cred is available, not active"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("AMP_MODULES", tc.modules)
+			loadConfig(t, tc.modules)
 			h := newCredHost(t)
 			if tc.setup != nil {
 				tc.setup(t, h)
@@ -214,7 +225,7 @@ func TestCredentialInstall(t *testing.T) {
 // TestCredentialInstallKeepsACredential: a kept credential leaves a module
 // someone disabled as it is.
 func TestCredentialInstallKeepsACredential(t *testing.T) {
-	t.Setenv("AMP_MODULES", "")
+	loadConfig(t, "")
 	ctx := context.Background()
 	h := newCredHost(t)
 	out := filepath.Join(t.TempDir(), "credential")
