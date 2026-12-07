@@ -181,6 +181,21 @@ jobs:
           bundled=docker-compose.observability-clickhouse.yml
           env=deployments/standalone/.env
           url=https://clickhouse.example.com:8443
+          # A URL in .env starts the data plane in the -observability targets only.
+          sed "s|^MODULE_OBSERVABILITY_CLICKHOUSE_URL=$|&$url|" deployments/standalone/.env.example > "$env"
+          for compose in COMPOSE DEV_COMPOSE CORE_COMPOSE; do
+            services="$(printf 'include Makefile\nservices:\n\t@$(%s) config --services\n' "$compose" | make -s -f - services)"
+            grep -qx amp-api <<<"$services"
+            if grep -E 'observability|otel|key-refresher' <<<"$services"; then exit 1; fi
+          done
+          rm "$env"
+          # make up and make dev-up remove every container of the data plane.
+          dir=deployments/standalone
+          plane="$(comm -13 <(docker compose -f $dir/docker-compose.yml config --services | sort) \
+            <(docker compose -f $dir/docker-compose.yml --profile observability config --services | sort) | xargs)"
+          for target in up dev-up; do
+            test "$(make -n "$target" | sed -n 's/.* rm -sf //p' | xargs -n1 | sort | xargs)" = "$plane"
+          done
           # The stop targets' Compose commands load, -core's included.
           for target in down-core reset-core down reset dev-down; do
             out="$(make -n "$target")"

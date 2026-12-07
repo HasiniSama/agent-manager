@@ -100,6 +100,8 @@ OBS_PLANE_FILES := -f $(STACK_DIR)/docker-compose.observability-build.yml
 OBS_ALL_FILES   := $(OBS_PLANE_FILES) -f $(STACK_DIR)/docker-compose.observability-clickhouse.yml
 OBS_FILE        := $(if $(OBS_STORE_URL),$(OBS_PLANE_FILES),$(OBS_ALL_FILES))
 OBS_PROFILES    := --profile observability
+# The data plane's containers, which make up and make dev-up remove.
+OBS_SERVICES    := otel-collector observability-query key-refresher observability-init observability-migrate observability-credential
 OBS_COMPOSE     := $(COMPOSE) $(OBS_FILE) $(OBS_PROFILES)
 DEV_OBS_COMPOSE := $(COMPOSE) $(OBS_FILE) -f $(STACK_DIR)/docker-compose.dev.yml $(OBS_PROFILES)
 # Refuses a STORE other than own or bundled (the default), and STORE=own
@@ -137,6 +139,7 @@ setup: tools
 # Full stack from images
 up:
 	@echo "🚀 Building images and starting AMP..."
+	@$(COMPOSE) rm -sf $(OBS_SERVICES)
 	@$(COMPOSE) up -d --build --wait --remove-orphans
 	$(call note-no-query,$(COMPOSE),$(AMP_CLI),up-observability)
 	@echo "✅ AMP is running"
@@ -189,6 +192,7 @@ smoke-observability:
 # ClickHouse's admin.
 observability-store-setup:
 	$(check-store)
+	@$(OBS_COMPOSE) build observability-init >&2
 	@$(OBS_COMPOSE) run --rm observability-init sql
 
 # Setup individual components
@@ -222,6 +226,7 @@ setup-console-local-force:
 # running a stale toolchain. Cached layers keep the no-change case near-free.
 dev-up:
 	@echo "🚀 Starting Agent Manager (dev)..."
+	@$(DEV_COMPOSE) rm -sf $(OBS_SERVICES)
 	@$(DEV_COMPOSE) up -d --build --wait --remove-orphans
 	$(call note-no-query,$(DEV_COMPOSE),$(DEV_AMP_CLI),dev-up-observability)
 	@$(MAKE) console BACKGROUND=true
