@@ -50,6 +50,8 @@
 #
 # Settings come from the environment, else from .env next to the compose
 # files: AMP_API_PORT, AMP_OTLP_PORT, AMP_QUERY_PORT and COMPOSE_PROJECT_NAME.
+# A stack with another OTLP or query port also needs that port in its
+# MODULE_OBSERVABILITY_OTLP_ENDPOINT or MODULE_OBSERVABILITY_QUERY_URL.
 # --key-checks recreates amp-api with the compose files it was started with.
 # The admin password is AMP_ADMIN_PASSWORD if set, else the one amp-init
 # generated. Tokens, keys and the secrets the log check looks for stay in 0600

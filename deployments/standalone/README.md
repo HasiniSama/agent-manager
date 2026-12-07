@@ -41,10 +41,10 @@ Agent Manager's settings are in [`amp.yaml`](amp.yaml), mounted into `amp-init` 
 From a source checkout, `make up` at the repository root builds the Agent Manager images and starts the whole stack; `make dev-up` instead runs the API from source under air (hot reload, via `docker-compose.dev.yml`, built without the embedded console) and the console with `make console` on :3000 (Vite, hot reload). `make help` lists the rest (`down`, `logs`, `reset`, `thunder-reset`, …). Without make, run this from `deployments/standalone`:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait
+COMPOSE_PROFILES= docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait
 ```
 
-`docker-compose.build.yml` builds the Agent Manager images from the checkout; release bundles leave it out.
+`docker-compose.build.yml` builds the Agent Manager images from the checkout; release bundles leave it out. `COMPOSE_PROFILES=` leaves observability out even when `.env` turns it on, as `make up` does.
 
 The make targets need Docker Compose v2.26.0 or later, with Docker Engine 26.0 or later: `make down` and `make reset` read the bundled ClickHouse's overlay even when observability never ran, and it mounts a volume's `subpath`, which older Compose refuses (v2.24 and before) or ignores (v2.25).
 
@@ -116,7 +116,7 @@ Today this covers the API, `amctl` and MCP clients. The console still signs in w
 `make up-core` builds the core binary (`DISTRIBUTION=amp-core`: organizations, projects, agents, sign-in, tokens, no modules) and starts it without `gateway-controller` and `gateway-runtime`; `amp-init` writes no gateway configuration. It adds `docker-compose.core.yml` and runs as its own Compose project, `amp-lite-core`, so its data stays apart from the full stack's. Both use the same ports, so run one at a time. `make down-core` and `make reset-core` stop it. The console shows only the pages the core serves. Without make, from this folder:
 
 ```bash
-docker compose -p amp-lite-core -f docker-compose.yml -f docker-compose.build.yml -f docker-compose.core.yml up -d --build --wait
+COMPOSE_PROFILES= docker compose -p amp-lite-core -f docker-compose.yml -f docker-compose.build.yml -f docker-compose.core.yml up -d --build --wait
 ```
 
 ### Smoke test
