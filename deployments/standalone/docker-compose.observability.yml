@@ -61,6 +61,7 @@ services:
       # Owned by amp-observer's user, who alone writes in it; the
       # collector reads the keys file.
       - observability-keys:/out/keys
+      - observability-queue:/out/queue
     network_mode: none
 
   # Creates the trace store's logins as your admin login, which nothing else
@@ -157,9 +158,9 @@ services:
     networks: [observability-core, amp-observer]
     restart: unless-stopped
 
-  # Checks each agent key against the keys file amp-observer keeps,
-  # and writes spans as the writer login; its config and password are in its
-  # own folder. Agents send spans to its OTLP/HTTP port, on 127.0.0.1 only
+  # Checks each agent key against the keys file amp-observer keeps, keeps the
+  # spans in a queue on disk, and writes them as the writer login; its config
+  # and password are in its own folder. Agents send spans to its OTLP/HTTP port, on 127.0.0.1 only
   # (AMP_OTLP_PORT, 4318 by default).
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.166.0
@@ -169,6 +170,7 @@ services:
     volumes:
       - observability-collector-files:/etc/otelcol-contrib:ro
       - observability-keys:/amp/keys:ro
+      - observability-queue:/var/lib/otelcol-contrib/queue
     depends_on:
       amp-observer:
         condition: service_started
@@ -193,6 +195,7 @@ volumes:
   observability-store-files:
   observability-collector-files:
   observability-keys:
+  observability-queue:
 
 networks:
   # amp-observer with amp-api, for its heartbeats, work and public keys,

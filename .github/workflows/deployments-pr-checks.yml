@@ -141,7 +141,8 @@ jobs:
             test -z "$(mounts amp-observer | grep -E '^amp-(data|secrets|shared-secrets):' || true)"
             # Who mounts what: each folder by its reader, read-only; the
             # credential step alone writes the credential, and
-            # amp-observer alone the keys file the collector reads.
+            # amp-observer alone the keys file the collector reads, and the
+            # collector its queue.
             test "$(jq -r '.services | to_entries[] | .key as $s | .value.volumes[]?
               | select(.type == "volume" and ((.source // "") | startswith("observability-")))
               | "\($s) \(.source) \(.read_only // false)"' <<<"$cfg" | grep -v '^observability-init ' | grep -v '^clickhouse observability-store-files true$' | sort)" = \
@@ -152,7 +153,8 @@ jobs:
                 'amp-observer observability-query-credential true' \
                 'amp-observer observability-query-files true' \
                 'otel-collector observability-collector-files true' \
-                'otel-collector observability-keys true' | sort)"
+                'otel-collector observability-keys true' \
+                'otel-collector observability-queue false' | sort)"
             # The schema step and amp-observer: read-only root
             # filesystems, no password in their environment but the admin
             # login's in the schema step's, and amp-observer as 1000, the
@@ -307,7 +309,7 @@ jobs:
           for f in "$migrate" "$query"; do
             test -z "$(grep -v '^#' "$f" | cut -d: -f1 | grep -iE 'password|secret|token' || true)"
           done
-          mkdir "$work/keys"
+          mkdir "$work/keys" "$work/queue"
           openssl genrsa -out "$work/key.pem" 2048 2>/dev/null
           n="$(openssl rsa -in "$work/key.pem" -noout -modulus | cut -d= -f2 |
             python3 -c 'import base64, sys; print(base64.urlsafe_b64encode(bytes.fromhex(sys.stdin.read().strip())).decode().rstrip("="))')"
@@ -315,5 +317,6 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$work/out/collector:/etc/otelcol-contrib:ro" \
             -v "$work/keys:/amp/keys:ro" \
+            -v "$work/queue:/var/lib/otelcol-contrib/queue" \
             "$image" validate --config /etc/otelcol-contrib/config.yaml
         shell: bash

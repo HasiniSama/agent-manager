@@ -62,6 +62,9 @@ const (
 	// amp-observer's owner, as whom amp-api runs too, and never writes in them.
 	CredentialDir = "credential"
 	SetupDir      = "setup"
+	// QueueDir is where the collector keeps the spans waiting for the trace
+	// store. Write gives it to the collector's owner and never writes in it.
+	QueueDir = "queue"
 )
 
 // privateDirs are the folders only their owner may open.
@@ -74,6 +77,9 @@ const KeysFile = "/amp/keys/jwks.json"
 // CollectorMount is where the collector mounts CollectorDir; its image reads
 // CollectorConfigFile there.
 const CollectorMount = "/etc/otelcol-contrib"
+
+// QueueMount is where the collector mounts QueueDir.
+const QueueMount = "/var/lib/otelcol-contrib/queue"
 
 // CollectorConfigFile is the collector's config in CollectorDir.
 const CollectorConfigFile = "config.yaml"
@@ -146,15 +152,15 @@ type Config struct {
 // afterwards, only into its reader's folder and the schema step's, the
 // store's users and setup files, the settings files and the collector's
 // config. It gives the keys, credential and setup folders to amp-observer's
-// owner but never writes in them.
+// owner, and the queue folder to the collector's, but never writes in them.
 func Write(cfg Config, dir string) error {
 	for _, d := range privateDirs {
 		if err := privateDir(filepath.Join(dir, d), cfg.Owners[d]); err != nil {
 			return err
 		}
 	}
-	for _, d := range []string{CredentialDir, SetupDir} {
-		if err := privateDir(filepath.Join(dir, d), cfg.Owners[QueryDir]); err != nil {
+	for d, reader := range map[string]string{CredentialDir: QueryDir, SetupDir: QueryDir, QueueDir: CollectorDir} {
+		if err := privateDir(filepath.Join(dir, d), cfg.Owners[reader]); err != nil {
 			return err
 		}
 	}
@@ -260,7 +266,8 @@ func RenderCollectorConfig(cfg Config) ([]byte, error) {
 func render(name, text string, data any) ([]byte, error) {
 	tmpl, err := template.New(name).Option("missingkey=error").Funcs(template.FuncMap{
 		"q": initfiles.Quote, "indent": indent, "labelClaims": labelClaims,
-		"keysFile": func() string { return KeysFile },
+		"keysFile":    func() string { return KeysFile },
+		"queueFolder": func() string { return QueueMount },
 	}).Parse(text)
 	if err != nil {
 		return nil, err

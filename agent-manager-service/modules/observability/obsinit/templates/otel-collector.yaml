@@ -8,6 +8,13 @@
 extensions:
   health_check:
     endpoint: 0.0.0.0:13133
+  # The spans waiting for the trace store.
+  file_storage/queue:
+    directory: {{ q queueFolder }}
+    compaction:
+      directory: {{ q queueFolder }}
+      on_start: true
+      on_rebound: true
   oidc:
     # One entry per issuer.
     providers:
@@ -34,6 +41,11 @@ receivers:
         max_request_body_size: 20971520
 
 processors:
+  # First: past this much memory it asks agents to send again later.
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
 {{- /* The labels the collector sets, each from the verified agent key's claim
        beside it. Drop-identity deletes exactly these. */}}
 {{- $identity := labelClaims
@@ -76,16 +88,28 @@ processors:
         - attributes["agent-manager/org-id"] == nil or attributes["agent-manager/org-id"] == ""
         - attributes["agent-manager/project-uid"] == nil or attributes["agent-manager/project-uid"] == ""
         - attributes["agent-manager/agent-uid"] == nil or attributes["agent-manager/agent-uid"] == ""
-  # Last: a batch no longer carries the request's key.
-  batch: {}
 
 exporters:
   {{ .Store.Exporter.ID }}:
 {{ indent 4 .Store.Exporter.Config }}
+    # Spans wait on disk, up to 1 GiB of them, until the trace store takes
+    # them, however long that is. When the queue is full, agents are asked to
+    # send again later. A span is taken from the queue only once it is saved.
+    retry_on_failure:
+      max_elapsed_time: 0s
+    sending_queue:
+      storage: file_storage/queue
+      sizer: bytes
+      queue_size: 1073741824
+      batch:
+        sizer: bytes
+        flush_timeout: 1s
+        min_size: 1048576
+
 service:
-  extensions: [health_check, oidc]
+  extensions: [health_check, file_storage/queue, oidc]
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [resource/drop-identity, attributes/drop-identity, resource/agent-key-identity, filter/no-identity, batch]
+      processors: [memory_limiter, resource/drop-identity, attributes/drop-identity, resource/agent-key-identity, filter/no-identity]
       exporters: [{{ .Store.Exporter.ID }}]

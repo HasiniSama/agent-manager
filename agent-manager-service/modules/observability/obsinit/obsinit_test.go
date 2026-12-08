@@ -218,12 +218,12 @@ func TestEachPasswordOnlyInItsReadersFolder(t *testing.T) {
 			assert.Equal(t, gids[d], gidOf(t, filepath.Join(dir, f)), "%s's group", f)
 		}
 	}
-	for _, d := range []string{CredentialDir, SetupDir} {
+	for d, reader := range map[string]string{CredentialDir: QueryDir, SetupDir: QueryDir, QueueDir: CollectorDir} {
 		info, err := os.Stat(filepath.Join(dir, d))
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), "folder %s", d)
 		if owners != nil {
-			assert.Equal(t, gids[QueryDir], gidOf(t, filepath.Join(dir, d)), "folder %s's group", d)
+			assert.Equal(t, gids[reader], gidOf(t, filepath.Join(dir, d)), "folder %s's group", d)
 		}
 	}
 	for _, d := range privateDirs {
@@ -422,14 +422,22 @@ func TestCollectorConfig(t *testing.T) {
 	}
 	assert.NotContains(t, conditions, "environment-uid", "the environment is optional")
 
-	assert.Equal(t, map[string]any{"store": map[string]any{"endpoint": "http://store:8123", "password": "${file:/etc/otelcol-contrib/writer-password}"}},
-		dig(t, c, "exporters"), "the store's exporter, and no other")
+	exporter := dig(t, c, "exporters", "store").(map[string]any)
+	assert.Len(t, dig(t, c, "exporters"), 1, "the store's exporter, and no other")
+	assert.Equal(t, "http://store:8123", exporter["endpoint"])
+	assert.Equal(t, "${file:/etc/otelcol-contrib/writer-password}", exporter["password"])
+	// Spans wait on disk, with no time limit. A batch processor would answer
+	// the agent before they are there.
+	queue := exporter["sending_queue"].(map[string]any)
+	assert.Equal(t, "file_storage/queue", queue["storage"])
+	assert.Equal(t, QueueMount, dig(t, c, "extensions", "file_storage/queue", "directory"))
+	assert.Equal(t, map[string]any{"max_elapsed_time": "0s"}, exporter["retry_on_failure"])
 	assert.Equal(t, map[string]any{
 		"receivers":  []any{"otlp"},
-		"processors": []any{"resource/drop-identity", "attributes/drop-identity", "resource/agent-key-identity", "filter/no-identity", "batch"},
+		"processors": []any{"memory_limiter", "resource/drop-identity", "attributes/drop-identity", "resource/agent-key-identity", "filter/no-identity"},
 		"exporters":  []any{"store"},
 	}, dig(t, c, "service", "pipelines", "traces"))
-	assert.Equal(t, []any{"health_check", "oidc"}, dig(t, c, "service", "extensions"))
+	assert.Equal(t, []any{"health_check", "file_storage/queue", "oidc"}, dig(t, c, "service", "extensions"))
 }
 
 // TestNoCollectorConfigWithoutAnExporter: with no exporter there is no
@@ -454,7 +462,7 @@ func TestWriteWritesNoKeyRefresher(t *testing.T) {
 	for _, e := range entries {
 		folders = append(folders, e.Name())
 	}
-	assert.ElementsMatch(t, []string{QueryDir, MigrateDir, StoreDir, CollectorDir, KeysDir, CredentialDir, SetupDir}, folders)
+	assert.ElementsMatch(t, []string{QueryDir, MigrateDir, StoreDir, CollectorDir, KeysDir, CredentialDir, SetupDir, QueueDir}, folders)
 }
 
 func TestWriteRefusesACollectorConfigHoldingAPassword(t *testing.T) {

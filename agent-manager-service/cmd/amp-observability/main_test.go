@@ -476,7 +476,10 @@ func TestInitRendersTheCollectorConfigFromSettings(t *testing.T) {
 		"endpoint": "http://clickhouse:8123", "database": "traces", "username": "amp_writer",
 		"password": "${file:/etc/otelcol-contrib/writer-password}", "create_schema": false, "traces_table_name": "otel_traces",
 	}
-	if got := c["exporters"].(map[string]any)["clickhouse"]; !reflect.DeepEqual(got, want) {
+	got := c["exporters"].(map[string]any)["clickhouse"].(map[string]any)
+	delete(got, "retry_on_failure")
+	delete(got, "sending_queue")
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("exporter = %v, want %v", got, want)
 	}
 	p := oidcProvider(t, c)
