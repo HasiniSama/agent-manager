@@ -48,6 +48,8 @@ type APIClient struct {
 
 	// API Services
 
+	ConnectionAPI *ConnectionAPIService
+
 	SetupAPI *SetupAPIService
 }
 
@@ -67,6 +69,7 @@ func NewAPIClient(cfg *Configuration) *APIClient {
 	c.common.client = c
 
 	// API Services
+	c.ConnectionAPI = (*ConnectionAPIService)(&c.common)
 	c.SetupAPI = (*SetupAPIService)(&c.common)
 
 	return c

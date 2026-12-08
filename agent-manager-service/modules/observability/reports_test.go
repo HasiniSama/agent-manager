@@ -44,7 +44,7 @@ func reportAs(h reports, wl, instance string, rep any) int {
 
 func TestReportKeepsEachInstancesLatest(t *testing.T) {
 	db := queueDB(t)
-	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler)}
+	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler), off: connection{db: func() *gorm.DB { return db }}.off}
 	yes := true
 	newest := time.Now().UTC().Add(-time.Minute)
 
@@ -57,10 +57,10 @@ func TestReportKeepsEachInstancesLatest(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, reportAs(h, QueryWorkload, "q-0", rep), name)
 	}
 
-	assert.Equal(t, http.StatusNoContent, reportAs(h, QueryWorkload, "q-0", obsproto.Report{Store: "clickhouse", StoreReachable: &yes, NewestSpan: &newest, KeysFileAgeSeconds: 30}))
+	assert.Equal(t, http.StatusOK, reportAs(h, QueryWorkload, "q-0", obsproto.Report{Store: "clickhouse", StoreReachable: &yes, NewestSpan: &newest, KeysFileAgeSeconds: 30}))
 	no := false
-	assert.Equal(t, http.StatusNoContent, reportAs(h, QueryWorkload, "q-0", obsproto.Report{Store: "clickhouse", StoreReachable: &no, Error: obsproto.ErrorTimeout, KeysFileAgeSeconds: 40}))
-	assert.Equal(t, http.StatusNoContent, reportAs(h, QueryWorkload, "q-1", obsproto.Report{Store: "clickhouse", StoreReachable: &yes, NewestSpan: &newest, KeysFileAgeSeconds: 10}))
+	assert.Equal(t, http.StatusOK, reportAs(h, QueryWorkload, "q-0", obsproto.Report{Store: "clickhouse", StoreReachable: &no, Error: obsproto.ErrorTimeout, KeysFileAgeSeconds: 40}))
+	assert.Equal(t, http.StatusOK, reportAs(h, QueryWorkload, "q-1", obsproto.Report{Store: "clickhouse", StoreReachable: &yes, NewestSpan: &newest, KeysFileAgeSeconds: 10}))
 	var rows []healthReport
 	require.NoError(t, db.Order("instance").Find(&rows).Error)
 	require.Len(t, rows, 2, "one row per instance")
@@ -71,7 +71,7 @@ func TestReportKeepsEachInstancesLatest(t *testing.T) {
 	// A keys file stamped ahead by the writer's clock is 0 seconds old, and a
 	// report forgets an instance silent for over a day.
 	require.NoError(t, db.Save(&healthReport{Instance: "gone", Store: "clickhouse", ReportedAt: time.Now().UTC().Add(-keepReports - time.Minute)}).Error)
-	assert.Equal(t, http.StatusNoContent, reportAs(h, QueryWorkload, "q-1", obsproto.Report{Store: "clickhouse", KeysFileAgeSeconds: -2}))
+	assert.Equal(t, http.StatusOK, reportAs(h, QueryWorkload, "q-1", obsproto.Report{Store: "clickhouse", KeysFileAgeSeconds: -2}))
 	rows = nil
 	require.NoError(t, db.Order("instance").Find(&rows).Error)
 	require.Len(t, rows, 2)
@@ -81,7 +81,7 @@ func TestReportKeepsEachInstancesLatest(t *testing.T) {
 
 func TestHealthShowsTheNewestReport(t *testing.T) {
 	db := queueDB(t)
-	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler)}
+	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler), off: connection{db: func() *gorm.DB { return db }}.off}
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	assert.Equal(t, map[string]any{

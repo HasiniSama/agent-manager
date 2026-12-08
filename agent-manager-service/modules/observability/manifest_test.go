@@ -32,12 +32,13 @@ func TestUserTracesScope(t *testing.T) {
 	}
 }
 
-// TestWorkloads: amp-observer is the only workload; it is required
-// and holds only the scopes of its own calls, never traces.read.
+// TestWorkloads: amp-observer is the only workload; it isn't required, as
+// observability may not be set up, and holds only the scopes of its own calls,
+// never traces.read.
 func TestWorkloads(t *testing.T) {
 	ws := (module{}).Manifest().Workloads
-	if len(ws) != 1 || ws[0].Name != QueryWorkload || !ws[0].Required {
-		t.Fatalf("workloads = %+v, want only amp-observer, required", ws)
+	if len(ws) != 1 || ws[0].Name != QueryWorkload || ws[0].Required {
+		t.Fatalf("workloads = %+v, want only amp-observer, not required", ws)
 	}
 	if !slices.Equal(ws[0].Scopes, []string{obsproto.ScopeTracesDelete, obsproto.ScopeHealthReport}) {
 		t.Errorf("amp-observer's scopes = %v", ws[0].Scopes)

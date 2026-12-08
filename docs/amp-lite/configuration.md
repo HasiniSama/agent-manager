@@ -316,5 +316,7 @@ modules:
 
 | Key | Variable | Default | Description |
 |---|---|---|---|
-| `otlp-endpoint` | `MODULE_OBSERVABILITY_OTLP_ENDPOINT` | `http://localhost:4318` | The OTLP/HTTP base URL agents send traces to, without /v1/traces: the OTel collector's, as the Set up agent drawer shows it (GET /m/observability/setup). An http(s) URL with no login, query or fragment. |
-| `query-url` | `MODULE_OBSERVABILITY_QUERY_URL` | `http://localhost:9098` | amp-observer's URL as browsers and amctl reach it, where they read traces (GET /m/observability/setup). An http(s) URL with no login, query or fragment. |
+| `otlp-endpoint` | `MODULE_OBSERVABILITY_OTLP_ENDPOINT` | `http://localhost:4318` | The OTLP/HTTP base URL agents send traces to, without /v1/traces: the OTel collector's, as the Set up agent drawer shows it (GET /m/observability/setup). An http(s) URL with no login, query or fragment. Set, it wins over the public URL saved in the console. |
+| `query-url` | `MODULE_OBSERVABILITY_QUERY_URL` | `http://localhost:9098` | amp-observer's URL as browsers and amctl reach it, where they read traces (GET /m/observability/setup). An http(s) URL with no login, query or fragment. Set, it wins over the public URL saved in the console. |
+| `image` | `MODULE_OBSERVABILITY_IMAGE` |  | The amp-observability image, as the console's setup commands name it. |
+| `setup-token-file` | `MODULE_OBSERVABILITY_SETUP_TOKEN_FILE` |  | The file this keeps a short-lived token in, for an amp-observer on this machine to get its credential with; only the two of them may read it. Unset, amp-observer is given its credential (POST /m/observability/connection/credential). |

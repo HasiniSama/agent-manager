@@ -94,6 +94,8 @@ var unguardedRouteAllowlist = map[routeKey]string{
 		"RouteRegistrar.HandleModuleRoute, which applies the permission the route names.",
 	{"observabilityControlRoutes", "Handle", "http.MethodGet"}: "the observability module's control routes, mounted with modkit.Runtime.Handle: the module host " +
 		"registers each route through RouteRegistrar.HandleModuleRoute, which applies the permission the route names.",
+	{"observabilityControlRoutes", "Handle", "http.MethodPatch"}: "as above; TestObservabilityRoutesAreAuthorized checks each route's permission.",
+	{"observabilityControlRoutes", "Handle", "http.MethodPost"}:  "as above; TestObservabilityRoutesAreAuthorized checks each route's permission.",
 	{"observabilityQueryRoutes", "HandleFunc", "GET pattern"}: "amp-observer's trace routes, in the amp-observability binary, never linked into amp: " +
 		"each is wrapped in Server.authorized, which verifies the user token and its permission to read traces, and reads only the token's organization.",
 	{"observabilityQueryRoutes", "HandleFunc", "OPTIONS pattern"}: "amp-observer's CORS preflights, outside amp: they answer only the configured console origins " +
@@ -218,6 +220,10 @@ var declaredButUnenforcedPermissions = map[string]string{
 	// --- ENFORCED OUTSIDE AMP ----------------------------------------------
 	"observability.TracesRead": "ENFORCED BY AMP-OBSERVER: it refuses a user token without the scope, and " +
 		"TestUserTracesScope checks the scope is this permission's.",
+
+	// --- ENFORCED BY THE MODULE HOST ---------------------------------------
+	"observability.SetupUpdate": "ENFORCED BY THE MODULE HOST: the module's /connection routes name it, as " +
+		"TestObservabilityRoutesAreAuthorized checks.",
 
 	// --- NOT SERVED --------------------------------------------------------
 	// Lite does not serve these features; their placeholder routes are gone.

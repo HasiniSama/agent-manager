@@ -31,8 +31,9 @@ const (
 	leaseInterval = 5 * time.Second
 	// deleteTimeout bounds one agent's span delete.
 	deleteTimeout = time.Minute
-	// reportInterval is how often the reporter reports the store's health.
-	reportInterval = 30 * time.Second
+	// reportInterval is how often the reporter reports the store's health, and
+	// hears whether observability is off.
+	reportInterval = 10 * time.Second
 	// standByPoll is how often the reporter looks for a token while the
 	// session has none.
 	standByPoll = time.Second
@@ -141,8 +142,8 @@ type Reporter struct {
 	now     func() time.Time
 }
 
-// NewReporter reports the health of the store named name, and turns sw on once
-// the core takes a report.
+// NewReporter reports the health of the store named name, and turns sw as the
+// core answers.
 func NewReporter(session *Session, name string, traces store.TraceStore, keys *Keys, sw *Switch, log *slog.Logger) *Reporter {
 	return &Reporter{session: session, name: name, traces: traces, keys: keys, sw: sw, log: log, now: time.Now}
 }
@@ -152,10 +153,11 @@ func NewReporter(session *Session, name string, traces store.TraceStore, keys *K
 func (r *Reporter) Run(ctx context.Context) {
 	for {
 		wait := reportInterval
+		var resp obsproto.ReportResponse
 		if !r.session.ready() {
 			wait = standByPoll
-		} else if err := r.session.Call(ctx, obsproto.EndpointReport, r.report(ctx), nil); err == nil {
-			r.sw.accepted()
+		} else if err := r.session.Call(ctx, obsproto.EndpointReport, r.report(ctx), &resp); err == nil {
+			r.sw.told(resp.Off)
 		} else if errors.Is(err, errStandBy) {
 			wait = standByPoll
 		} else if ctx.Err() == nil {

@@ -64,12 +64,16 @@ import (
 
 const tracesReadScope = obsproto.UserTracesScope
 
-// obsOrg is an organization signed in with the module's permission (full)
-// and without it (limited), with the project and agent withAgents gives it.
+// setupScope is the scope of the permission to set up observability.
+var setupScope = rbac.Permission(observability.SetupUpdate).Scope()
+
+// obsOrg is an organization signed in with the module's permission to read
+// traces (full), to set observability up too (admin) and without either
+// (limited), with the project and agent withAgents gives it.
 type obsOrg struct {
-	id, handle         string
-	projectID, agentID string
-	full, limited      http.Handler
+	id, handle           string
+	projectID, agentID   string
+	full, admin, limited http.Handler
 }
 
 // obsWorld is the observability module on the integration database, not yet
@@ -103,6 +107,7 @@ func newObsWorld(t *testing.T) obsWorld {
 		id := uuid.Must(uuid.NewV7()).String()
 		o := obsOrg{id: id, handle: "obs-" + id[len(id)-8:]}
 		o.full = api.MakeHTTPHandlerWithModules(params(moduleAuth(o.id, o.handle, tracesReadScope)), nil, nil, host)
+		o.admin = api.MakeHTTPHandlerWithModules(params(moduleAuth(o.id, o.handle, tracesReadScope, setupScope)), nil, nil, host)
 		o.limited = api.MakeHTTPHandlerWithModules(params(moduleAuth(o.id, o.handle)), nil, nil, host)
 		return o
 	}
@@ -195,7 +200,7 @@ func TestObservabilitySetup(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, string(body))
 		var setup map[string]string
 		require.NoError(t, json.Unmarshal(body, &setup))
-		assert.Equal(t, map[string]string{"otlpEndpoint": "https://otel.example.com", "queryUrl": "https://traces.example.com"}, setup)
+		assert.Equal(t, map[string]string{"otlpEndpoint": "https://otel.example.com", "queryUrl": "https://traces.example.com", "status": "not_set_up"}, setup)
 	}
 
 	require.NoError(t, w.host.Disable(ctx, observability.Name))
@@ -301,9 +306,9 @@ func (w obsWorld) heartbeat(t *testing.T) string {
 	return beat.Token
 }
 
-// TestObservabilityQueryWorkload: the module is degraded until an
-// amp-observer instance heartbeats with its credential; its token then
-// carries its scopes, never traces.read.
+// TestObservabilityQueryWorkload: the module is well without amp-observer, as
+// observability may not be set up; an instance that heartbeats with its
+// credential gets a token with its scopes, never traces.read.
 func TestObservabilityQueryWorkload(t *testing.T) {
 	w := newObsWorld(t)
 	ctx := context.Background()
@@ -312,12 +317,12 @@ func TestObservabilityQueryWorkload(t *testing.T) {
 
 	h, err := w.host.Health(ctx, observability.Name)
 	require.NoError(t, err)
-	assert.Equal(t, "degraded", h.Status)
+	assert.Equal(t, "ok", h.Status, h.Reasons)
 	names := map[string]bool{}
 	for _, wl := range h.Workloads {
 		names[wl.Name] = wl.Required
 	}
-	assert.Equal(t, map[string]bool{observability.QueryWorkload: true}, names)
+	assert.Equal(t, map[string]bool{observability.QueryWorkload: false}, names)
 
 	token := w.heartbeat(t)
 	payload, err := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[1])
@@ -345,7 +350,8 @@ func TestObservabilityQueryWorkload(t *testing.T) {
 	code, _ = w.call(t, w.internal, http.MethodPost, "/m/observability/internal/report", report, "Authorization", "Bearer "+signIn(t, w.a))
 	assert.Equal(t, http.StatusUnauthorized, code, "a user token")
 	code, body := w.call(t, w.internal, http.MethodPost, "/m/observability/internal/report", report, "Authorization", "Bearer "+token)
-	require.Equal(t, http.StatusNoContent, code, string(body))
+	require.Equal(t, http.StatusOK, code, string(body))
+	assert.JSONEq(t, `{"off":false}`, string(body))
 	h, err = w.host.Health(ctx, observability.Name)
 	require.NoError(t, err)
 	assert.Equal(t, "clickhouse", h.Detail["store"])

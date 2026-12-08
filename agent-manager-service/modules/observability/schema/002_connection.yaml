@@ -12,3 +12,10 @@ tables:
       - {name: created_at, type: time}
     primary_key: [id]
     unique: [[subject]]
+
+  # What an admin set in the console, by name: public-url and off.
+  - name: mod_observability_settings
+    columns:
+      - {name: name, type: text, size: 64}
+      - {name: value, type: text, size: 2048}
+    primary_key: [name]

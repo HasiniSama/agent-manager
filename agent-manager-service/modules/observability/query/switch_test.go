@@ -89,7 +89,7 @@ func TestTwoRefusalsInARowTurnItOff(t *testing.T) {
 			if sw.Off() != tc.off {
 				t.Errorf("off = %v, want %v", sw.Off(), tc.off)
 			}
-			sw.accepted()
+			sw.told(false)
 			if sw.Off() {
 				t.Error("still off once the core took a report")
 			}
@@ -111,6 +111,58 @@ func TestTheSessionTurnsItOffAndTheReporterOn(t *testing.T) {
 	eventually(t, "off after refused heartbeats", sw.Off)
 	f.set(http.StatusOK, http.StatusOK)
 	eventually(t, "on once the core answers", func() bool { return !sw.Off() })
+}
+
+// TestTheReporterTurnsItAsAnAdminDid: the core's answer to a report turns the
+// switch off and on, and it stays as it is while the core doesn't answer.
+func TestTheReporterTurnsItAsAnAdminDid(t *testing.T) {
+	f, s, _ := newFakeCore(t)
+	f.off = true
+	log, logs := jsonLog()
+	sw := NewSwitch(log)
+	keys, _ := loadKeys(t, querytest.NewSigner(t, "k1"))
+	if err := s.beat(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r := NewReporter(s, "memory", memory.New(), keys, sw, log)
+	report := func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		f.mu.Lock()
+		n := len(f.reports)
+		f.mu.Unlock()
+		done := make(chan struct{})
+		go func() { r.Run(ctx); close(done) }()
+		eventually(t, "a report", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return len(f.reports) > n })
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		<-done
+	}
+	report()
+	if !sw.Off() || !strings.Contains(logs.String(), "an admin turned observability off") {
+		t.Fatalf("not off, though the core said so:\n%s", logs.String())
+	}
+	// amp-api is down: no heartbeat or report gets an answer.
+	f.set(http.StatusInternalServerError, http.StatusInternalServerError)
+	for range 3 {
+		sw.heard(s.beat(context.Background()))
+	}
+	if !sw.Off() {
+		t.Error("on, though amp-api is down")
+	}
+	f.set(http.StatusOK, http.StatusOK)
+	f.mu.Lock()
+	f.off = false
+	f.mu.Unlock()
+	if err := s.beat(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !sw.Off() {
+		t.Error("a heartbeat alone turned it on")
+	}
+	report()
+	if sw.Off() {
+		t.Error("still off, though the core says it is on")
+	}
 }
 
 // TestTheKeysFileFollowsTheSwitch: turning the switch off replaces the keys
@@ -144,7 +196,7 @@ func TestTheKeysFileFollowsTheSwitch(t *testing.T) {
 		t.Error("a download while off changed the keys file")
 	}
 
-	sw.accepted()
+	sw.told(false)
 	eventually(t, "the core's keys back", func() bool { return !disabledFile(t, path) })
 	eventually(t, "the core's key accepted", func() bool { return verifies(t, keys, signer) })
 	for line, want := range map[string]int{"the observability module is off": 1, "observability is on": 1} {
@@ -248,7 +300,7 @@ func TestOffRefusesReads(t *testing.T) {
 	if rec := read(); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "observability is off") {
 		t.Errorf("off: %d %s, want 503", rec.Code, rec.Body)
 	}
-	sw.accepted()
+	sw.told(false)
 	if rec := read(); rec.Code != http.StatusOK {
 		t.Errorf("on again: %d %s", rec.Code, rec.Body)
 	}

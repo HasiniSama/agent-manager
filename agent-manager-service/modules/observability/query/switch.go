@@ -32,6 +32,8 @@ const (
 	refusalsToSwitch = 2
 	// disabledKid is the disabled key set's one key.
 	disabledKid = "observability-disabled"
+	// turnedOff is why observability is off when an admin turned it off.
+	turnedOff = "turned_off"
 	// sinceBefore is why observability is off when the keys file says so at start.
 	sinceBefore = "off_before_restart"
 )
@@ -98,13 +100,18 @@ func (s *Switch) heard(err error) {
 	}
 }
 
-// accepted turns it on: the module is on and took a report.
-func (s *Switch) accepted() {
+// told turns it as the core's answer to a report says: off when an admin
+// turned it off, and on otherwise, since the module is on.
+func (s *Switch) told(off bool) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if off {
+		s.turn(turnedOff)
+		return
+	}
 	s.turn("")
 }
 
@@ -129,6 +136,8 @@ func (s *Switch) turn(why string) {
 	switch why {
 	case "":
 		s.log.Info("amp-observer: observability is on")
+	case turnedOff:
+		s.log.Info("amp-observer: an admin turned observability off" + refusing + "it is on")
 	case obsproto.CredentialRefused:
 		s.log.Warn("amp-observer: amp-api doesn't know amp-observer's credential"+refusing+"it does", "code", why)
 	case obsproto.ModuleInactive:

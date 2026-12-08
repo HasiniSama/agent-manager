@@ -55,6 +55,7 @@ type fakeCore struct {
 	leases     []obsproto.LeaseResponse
 	done       []obsproto.DoneRequest
 	reports    []obsproto.Report
+	off        bool
 	// endpoints, when set, replace the URLs the heartbeat gives.
 	endpoints map[string]string
 }
@@ -119,8 +120,9 @@ func newFakeCore(t *testing.T) (*fakeCore, *Session, *bytes.Buffer) {
 		_ = json.NewDecoder(r.Body).Decode(&rep)
 		f.mu.Lock()
 		f.reports = append(f.reports, rep)
+		off := f.off
 		f.mu.Unlock()
-		w.WriteHeader(http.StatusNoContent)
+		_ = json.NewEncoder(w).Encode(obsproto.ReportResponse{Off: off})
 	}))
 	f.srv = httptest.NewTLSServer(mux)
 	t.Cleanup(f.srv.Close)

@@ -34,8 +34,8 @@ import (
 )
 
 const (
-	// staleReport is how old the newest report may be before Health says so;
-	// amp-observer reports every 30 seconds.
+	// staleReport is how old the newest report may be before amp-observer
+	// counts as not connected; it reports every 10 seconds.
 	staleReport = 90 * time.Second
 	// staleKeys is how long before its report amp-observer may have last
 	// fetched the keys good before Health says so; it fetches them every 10
@@ -81,10 +81,13 @@ func (healthReport) TableName() string { return "mod_observability_reports" }
 type reports struct {
 	db  func() *gorm.DB
 	log *slog.Logger
+	// off reports whether an admin turned observability off.
+	off func(ctx context.Context) (bool, error)
 }
 
 // report serves POST /internal/report: the reporting instance's view of the
 // trace store, kept until its next report. A negative keys age is kept as 0.
+// The answer says whether observability is off.
 func (h reports) report(w http.ResponseWriter, r *http.Request) {
 	wl, _ := modkit.WorkloadFrom(r.Context())
 	var rep obsproto.Report
@@ -119,14 +122,19 @@ func (h reports) report(w http.ResponseWriter, r *http.Request) {
 	if err := db.Where("reported_at < ?", row.ReportedAt.Add(-keepReports)).Delete(&healthReport{}).Error; err != nil {
 		h.log.WarnContext(r.Context(), "observability: removing old health reports failed", "error", err)
 	}
-	w.WriteHeader(http.StatusNoContent)
+	off, err := h.off(r.Context())
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "observability: reading whether observability is off failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "reading whether observability is off failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, obsproto.ReportResponse{Off: off})
 }
 
 // health is the newest report: the store, whether it answered, its newest
 // span of the last day, how long ago the keys were last fetched good, a line
 // each for the collector and the keys, and notes for what looks wrong. The
-// core adds the workload registry: the module is degraded while no
-// amp-observer instance is connected.
+// core adds the workload registry.
 func (h reports) health(ctx context.Context, now time.Time) map[string]any {
 	var r healthReport
 	err := h.db().WithContext(ctx).Order("reported_at DESC").Take(&r).Error

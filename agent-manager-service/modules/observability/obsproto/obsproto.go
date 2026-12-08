@@ -121,6 +121,12 @@ type Report struct {
 	Error string `json:"error,omitempty"`
 }
 
+// ReportResponse is the core's answer to a Report.
+type ReportResponse struct {
+	// Off is whether an admin turned observability off.
+	Off bool `json:"off"`
+}
+
 // Report error codes.
 const (
 	ErrorUnreachable = "unreachable"

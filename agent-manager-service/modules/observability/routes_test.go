@@ -21,15 +21,31 @@ import (
 	"testing"
 )
 
-func TestAgentSetupReadsBothURLs(t *testing.T) {
-	got, err := agentSetup(func(string) string { return "" })
-	if err != nil || got != (AgentSetup{OTLPEndpoint: defaultOTLPEndpoint, QueryURL: defaultQueryURL}) {
-		t.Errorf("defaults = %+v, %v", got, err)
-	}
-	set := map[string]string{"otlp-endpoint": "https://otel.example.com/", "query-url": "https://traces.example.com:8443/q/"}
-	got, err = agentSetup(func(k string) string { return set[k] })
-	if err != nil || got != (AgentSetup{OTLPEndpoint: "https://otel.example.com", QueryURL: "https://traces.example.com:8443/q"}) {
-		t.Errorf("set = %+v, %v; want them with no trailing slash", got, err)
+// TestAddresses: each address is the configuration's, else the public URL an
+// admin saved, else the default.
+func TestAddresses(t *testing.T) {
+	saved := state{publicURL: "https://observability.example.com"}
+	for name, tc := range map[string]struct {
+		config map[string]string
+		state  state
+		want   AgentSetup
+	}{
+		"neither": {want: AgentSetup{OTLPEndpoint: defaultOTLPEndpoint, QueryURL: defaultQueryURL}},
+		"saved":   {state: saved, want: AgentSetup{OTLPEndpoint: saved.publicURL, QueryURL: saved.publicURL}},
+		"both": {
+			config: map[string]string{"otlp-endpoint": "https://otel.example.com/", "query-url": "https://traces.example.com:8443/q/"}, state: saved,
+			want: AgentSetup{OTLPEndpoint: "https://otel.example.com", QueryURL: "https://traces.example.com:8443/q"},
+		},
+		"one": {
+			config: map[string]string{"query-url": "https://traces.example.com"}, state: saved,
+			want: AgentSetup{OTLPEndpoint: saved.publicURL, QueryURL: "https://traces.example.com"},
+		},
+	} {
+		got, err := configuredAddresses(func(k string) string { return tc.config[k] })
+		tc.want.Status = statusNotSetUp
+		if err != nil || got.setup(tc.state) != tc.want {
+			t.Errorf("%s = %+v, %v; want %+v", name, got.setup(tc.state), err, tc.want)
+		}
 	}
 }
 
@@ -42,7 +58,7 @@ func TestBaseURLRefusals(t *testing.T) {
 		{"query-url", "https://traces.example.com/#s3cret"},
 		{"otlp-endpoint", "http://localhost:4318/v1/traces"},
 	} {
-		_, err := baseURL(func(string) string { return tc.value }, tc.key, "")
+		_, err := baseURL(func(string) string { return tc.value }, tc.key)
 		if err == nil || !strings.Contains(err.Error(), envName(tc.key)) || strings.Contains(err.Error(), "s3cret") {
 			t.Errorf("%s=%q: %v, want a refusal naming the setting and not the URL", tc.key, tc.value, err)
 		}

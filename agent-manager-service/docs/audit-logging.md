@@ -343,6 +343,8 @@ The operations below emit a record describing what actually changed, not just th
 | Gateways | `ai_gateway:gateway:delete`, `ai_gateway:gateway:set_identity_provider`, `ai_gateway:gateway:remove_identity_provider` | Fail-closed |
 | Gateways | `ai_gateway:gateway:create` / `:update` | Fail-open |
 | Internal | `ai_gateway:gateway:push_manifest`, `ai_gateway:api_key:sync` (bulk sync, coalesced per gateway) | Fail-open |
+| Observability | `observability:observability_setup:update` (a new credential for amp-observer) | Fail-closed |
+| Observability | `observability:observability_setup:update` (its public URL changed, or turned on or off) | Fail-open |
 | Agent config | `ai_gateway:agent_config:update` / `:delete` | Fail-open |
 | A2A card source | `ai_gateway:agent:set_card_source` | Fail-open |
 | A2A card source | `ai_gateway:agent:remove_card_source` (it removes the proxy and its stored secret too) | Fail-closed |
@@ -406,6 +408,12 @@ Core actions (`audit/actions.go`, `audit/actions_domain.go`, plus the shared key
 | `workload-credential:issue` | credential | 4 critical | `module`, `workload`, `subject` |
 | `workload-credential:revoke` | credential | 4 critical | `module` |
 | `workload-token:exchange` | credential | 4 critical | `module`, `workload`, `instance`, `credentialId`, `expiresIn`, `reason` |
+
+Observability action (`modules/observability/observability.go`):
+
+| Action | Class | Severity | Detail keys |
+|---|---|---|---|
+| `observability:observability_setup:update` | config | 3 warning | `enabled`, `publicUrl` |
 
 AI Gateway actions (`modules/aigateway/gwaudit/gwaudit.go`), all 66 the module's manifest declares. A dash means the action permits only the shared keys:
 
