@@ -720,8 +720,10 @@ EOF
   healthy "$API_C"
   check rotate-keys-file-drops-old-key ok "$(keys_file_current && echo ok)"
   check rotate-old-key-refused 401 "$(send "$DIR/agent.h" "$(openssl rand -hex 16)")"
-  check rotate-new-key-still-accepted 200 "$(send "$DIR/new.h" "$(openssl rand -hex 16)")"
+  LAST=$(openssl rand -hex 16)
+  check rotate-new-key-still-accepted 200 "$(send "$DIR/new.h" "$LAST")"
   signin
+  check rotate-new-key-span-stored yes "$(stored "$LAST")"
 fi
 
 # --- Deleting the agent ------------------------------------------------------------

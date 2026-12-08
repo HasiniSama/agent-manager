@@ -248,7 +248,7 @@ The collector and amp-observer listen on `127.0.0.1` only. Before agents or brow
 - While `amp-api` is down, the collector and amp-observer keep the last keys they got, and restart with them: spans are accepted, and amctl reads traces with a token from before, until it expires.
 - A key removed from the core stops working about 10 seconds after `amp-api` serves the new list; a new signing key must be in the keys file before keys are signed with it (step 2 above).
 - A user token reads traces until it expires (8 hours with file login), even after the user loses the permission to.
-- A deleted agent's key works until it expires; spans it sends after the delete are kept until the TTL removes them, and only someone who may read the organization's traces and knows the agent's ID can read them.
+- A deleted agent's key works until it expires; spans it sends after the delete, and those still in the collector's queue, are kept until the TTL removes them, and only someone who may read the organization's traces and knows the agent's ID can read them.
 - In the Compose stack, amp-observer doesn't check `amp-api`'s internal certificate unless `.env` turns the check on ([TLS to amp-api's internal port](#tls-to-amp-apis-internal-port)).
 - Ingest stops up to about 20 seconds after observability is turned off ([Off and on](#off-and-on)); spans sent in that time are stored.
 
