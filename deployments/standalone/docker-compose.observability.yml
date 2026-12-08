@@ -17,9 +17,9 @@
 # applies the trace store's schema; once amp-api is healthy (with the
 # observability module installed: `make up-observability` installs it),
 # observability-credential mints amp-observer's workload credential;
-# then amp-observer starts, downloads amp-api's public keys into the
-# keys file and turns healthy once it holds them; then the collector starts.
-# amp-observer reaches amp-api's internal port over TLS.
+# then amp-observer starts and downloads amp-api's public keys into the
+# keys file. The collector starts after it, and restarts until that file is
+# there. amp-observer reaches amp-api's internal port over TLS.
 
 x-observability-image: &observability-image
   image: ${AMP_OBSERVABILITY_IMAGE:-amp-observability:lite}
@@ -171,7 +171,7 @@ services:
       - observability-keys:/amp/keys:ro
     depends_on:
       amp-observer:
-        condition: service_healthy
+        condition: service_started
       observability-migrate:
         condition: service_completed_successfully
     networks: [observability-otlp]
