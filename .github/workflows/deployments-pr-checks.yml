@@ -62,7 +62,8 @@ jobs:
           own=(-f docker-compose.yml -f docker-compose.build.yml -f docker-compose.observability-build.yml -f docker-compose.dev.yml)
           docker compose "${own[@]}" config -q
           test -z "$(docker compose "${own[@]}" config --services | grep -x clickhouse)"
-          # Alone, as another machine runs it.
+          # Alone, as another machine runs it: what amp-observability prints.
+          cmp docker-compose.observability.yml ../../agent-manager-service/cmd/amp-observability/docker-compose.yml
           alone="$(mktemp -d)"
           cp docker-compose.observability.yml "$alone/docker-compose.yml"
           test -z "$(docker compose --project-directory "$alone" config -q 2>&1)"

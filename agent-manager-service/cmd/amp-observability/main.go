@@ -22,6 +22,7 @@ package main
 import (
 	"cmp"
 	"context"
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -49,11 +50,17 @@ Commands:
   migrate    create the trace store's logins, the first time, and apply its
              schema
   serve      run amp-observer, which serves traces to signed-in users
+  compose    print the Compose file that runs all of it on a machine of its own
 
 Settings come from --config, a YAML file of keys and values, and from
 MODULE_OBSERVABILITY_<KEY> or MODULE_OBSERVABILITY_<KEY>_FILE, which win.
 Passwords never go in the settings file.
 `
+
+// composeFile is a copy of deployments/standalone/docker-compose.observability.yml.
+//
+//go:embed docker-compose.yml
+var composeFile []byte
 
 // migrateTimeout bounds one migration.
 const migrateTimeout = 5 * time.Minute
@@ -151,6 +158,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			return err
 		}
 		return serve(ctx, config, slog.New(slog.NewJSONHandler(stdout, nil)))
+	case "compose":
+		if len(rest) != 0 {
+			return errUsage
+		}
+		_, err := stdout.Write(composeFile)
+		return err
 	default:
 		return errUsage
 	}

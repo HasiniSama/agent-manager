@@ -106,6 +106,7 @@ func TestOnlyBackendFilesNameClickHouse(t *testing.T) {
 		filepath.Join("store", "backends", "backends.go"):   true,
 		filepath.Join("store", "backends", "clickhouse.go"): true,
 		"storesettings.go": true,
+		filepath.Join(serviceRoot, "cmd", "amp-observability", "docker-compose.yml"): true,
 	}
 	for _, root := range []string{".", filepath.Join(serviceRoot, "cmd", "amp-observability")} {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
