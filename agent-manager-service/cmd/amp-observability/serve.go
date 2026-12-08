@@ -105,7 +105,6 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 			return err
 		}
 	}
-	go session.Run(ctx)
 	keys, ok := query.StartKeys(ctx, keysURL, cmp.Or(config("query.keys-file"), obsinit.KeysFile), log)
 	if !ok {
 		return nil
@@ -127,6 +126,8 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 	if err != nil {
 		return fmt.Errorf("observability: %w", err)
 	}
+	// The core shows a session as connected, so it starts once reads get in.
+	go session.Run(ctx)
 	go query.NewReporter(session, b.Name, traces, keys, log).Run(ctx)
 	if cleaner != nil {
 		go query.NewDeleter(session, cleaner, log).Run(ctx)
