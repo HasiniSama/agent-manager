@@ -33,7 +33,7 @@ import type { TraceReader } from "./traceAccess";
 const QUERY_UNREACHABLE =
   "observability-query is not reachable, or doesn't allow this console's address";
 
-/** GETs path from observability-query for the reader's agent, with the user token and no cookies. */
+/** GETs path from observability-query for the reader's agent, with the user token, no cookies. */
 async function queryGET(
   path: string,
   searchParams: Record<string, string>,
