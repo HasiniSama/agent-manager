@@ -138,6 +138,19 @@ func TestReadsNeedAUserToken(t *testing.T) {
 	}
 }
 
+// TestReadsWaitForTheFirstKeys: with no keys to check tokens with, a read is
+// a 503, not a 401.
+func TestReadsWaitForTheFirstKeys(t *testing.T) {
+	srv, core, _ := testServer(t)
+	srv.users.Keys = NewKeys("")
+	if w := get(srv, "/traces?"+bot+"&"+testWindow, userToken(t, core, "acme")); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("a read before any keys: %d, want 503", w.Code)
+	}
+	if w := get(srv, "/traces?"+bot+"&"+testWindow, ""); w.Code != http.StatusUnauthorized {
+		t.Errorf("no token before any keys: %d, want 401", w.Code)
+	}
+}
+
 // TestATokenReadsOnlyItsOrganization: the two organizations' projects and
 // agents share their IDs, yet a user reads only their own organization's
 // traces, whatever the request says.

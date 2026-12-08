@@ -98,8 +98,8 @@ func scopeFrom(ctx context.Context) store.Scope {
 
 // authorized runs h with the scope of the request: the organization of its
 // user token, and the project and agent it names. It answers 401 without a
-// valid token, 403 to one that may not read traces, and 400 when the project
-// or agent is missing.
+// valid token, 403 to one that may not read traces, 503 while it has no keys
+// to check one with, and 400 when the project or agent is missing.
 func (s *Server) authorized(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		orgID, err := s.users.verify(bearer(r), s.now())
@@ -107,6 +107,9 @@ func (s *Server) authorized(h http.HandlerFunc) http.HandlerFunc {
 		case errors.Is(err, errPermission):
 			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
 			writeError(w, http.StatusForbidden, "the permission to read traces is required")
+			return
+		case errors.Is(err, errNoKeys):
+			writeError(w, http.StatusServiceUnavailable, "the identity provider's public keys could not be downloaded yet")
 			return
 		case err != nil:
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)

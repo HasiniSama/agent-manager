@@ -37,8 +37,10 @@ import (
 )
 
 const (
-	// keysInterval is how often amp-api's public keys are downloaded.
+	// keysInterval is how often public keys are downloaded.
 	keysInterval = 5 * time.Minute
+	// keysRetry is how soon a failed download is tried again.
+	keysRetry = 10 * time.Second
 	// keysTimeout bounds one download.
 	keysTimeout = 10 * time.Second
 	// maxKeySetBytes caps a downloaded key set.
@@ -55,10 +57,13 @@ const (
 	fetchUnwritable
 )
 
-// KeyFetcher keeps the keys file the collector and observability-query read
-// current with amp-api's public keys.
+// KeyFetcher keeps keys current with the public keys at a URL.
 type KeyFetcher struct {
+	// whose names the keys in the log.
+	whose  string
 	url    string
+	every  time.Duration
+	retry  time.Duration
 	client *http.Client
 	keys   *Keys
 	log    *slog.Logger
@@ -66,14 +71,17 @@ type KeyFetcher struct {
 	state  fetchState
 }
 
-// NewKeyFetcher downloads the JWK Set at keysURL into keys. It checks an
+// newKeyFetcher downloads the JWK Set at keysURL into keys. It checks an
 // https server's certificate and follows no redirect.
-func NewKeyFetcher(keysURL string, keys *Keys, log *slog.Logger) *KeyFetcher {
+func newKeyFetcher(whose, keysURL string, every time.Duration, keys *Keys, log *slog.Logger) *KeyFetcher {
 	client := &http.Client{
 		Timeout:       keysTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &KeyFetcher{url: keysURL, client: client, keys: keys, log: log, now: time.Now}
+	return &KeyFetcher{
+		whose: whose, url: keysURL, every: every, retry: keysRetry,
+		client: client, keys: keys, log: log, now: time.Now,
+	}
 }
 
 // CheckKeysURL refuses a URL keys can't be downloaded from.
@@ -95,7 +103,7 @@ func StartKeys(ctx context.Context, keysURL, path string, log *slog.Logger) (key
 		log.Warn("observability-query: no good keys file yet; waiting for amp-api's public keys before serving", "error", err)
 		keys = NewKeys(path)
 	}
-	go NewKeyFetcher(keysURL, keys, log).Run(ctx)
+	go newKeyFetcher("amp-api", keysURL, keysInterval, keys, log).Run(ctx)
 	select {
 	case <-keys.Ready():
 		return keys, true
@@ -104,23 +112,33 @@ func StartKeys(ctx context.Context, keysURL, path string, log *slog.Logger) (key
 	}
 }
 
-// Run downloads the keys every keysInterval until ctx ends. Nothing else
-// starts a download.
+// StartUserKeys downloads the identity provider's public keys from keysURL
+// until ctx ends, and keeps them in memory only.
+func StartUserKeys(ctx context.Context, keysURL string, log *slog.Logger) *Keys {
+	keys := NewKeys("")
+	go newKeyFetcher("the identity provider", keysURL, keysInterval, keys, log).Run(ctx)
+	return keys
+}
+
+// Run downloads the keys again and again until ctx ends. Nothing else starts
+// a download.
 func (f *KeyFetcher) Run(ctx context.Context) {
-	t := time.NewTicker(keysInterval)
-	defer t.Stop()
 	for {
 		f.Fetch(ctx)
+		wait := f.every
+		if f.state != fetchGood {
+			wait = f.retry
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(wait):
 		}
 	}
 }
 
-// Fetch downloads the keys once and, when they are a good set, makes them the
-// keys file and the keys in use. Any failure keeps the last good keys.
+// Fetch downloads the keys once and, when they are a good set, stores them.
+// Any failure keeps the last good keys.
 func (f *KeyFetcher) Fetch(ctx context.Context) {
 	raw, err := f.download(ctx)
 	if ctx.Err() != nil {
@@ -141,7 +159,7 @@ func (f *KeyFetcher) Fetch(ctx context.Context) {
 		return
 	}
 	if changed {
-		f.log.Info("observability-query: wrote amp-api's public keys to the keys file", "keys", len(keys))
+		f.log.Info("observability-query: wrote "+f.whose+"'s public keys to the keys file", "keys", len(keys))
 	}
 	f.enter(fetchGood, nil)
 }
@@ -179,19 +197,24 @@ func (f *KeyFetcher) enter(s fetchState, err error) {
 	const kept = "; kept the last good keys"
 	switch s {
 	case fetchGood:
-		f.log.Info("observability-query: downloading amp-api's public keys again")
+		f.log.Info("observability-query: downloading " + f.whose + "'s public keys again")
 	case fetchFailed:
-		f.log.Warn("observability-query: downloading amp-api's public keys failed"+kept, "error", err)
+		f.log.Warn("observability-query: downloading "+f.whose+"'s public keys failed"+kept, "error", err)
 	case fetchInvalid:
-		f.log.Warn("observability-query: amp-api's public keys hold no good key set"+kept, "error", err)
+		f.log.Warn("observability-query: "+f.whose+"'s public keys hold no good key set"+kept, "error", err)
 	case fetchUnwritable:
 		f.log.Error("observability-query: writing the keys file failed"+kept, "error", err)
 	}
 }
 
-// store makes keys the keys file and the keys in use, good as of at. The file
-// is replaced only when the keys differ; changed says whether they did.
+// store makes keys the keys file, if there is one, and the keys in use, good
+// as of at. The file is replaced only when the keys differ; changed says
+// whether they did.
 func (k *Keys) store(keys map[string]*rsa.PublicKey, at time.Time) (changed bool, err error) {
+	if k.path == "" {
+		k.set(keys, at)
+		return false, nil
+	}
 	raw, err := encodeKeySet(keys)
 	if err != nil {
 		return false, fmt.Errorf("keys file: %w", err)

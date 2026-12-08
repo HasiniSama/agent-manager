@@ -43,6 +43,11 @@ services:
       MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL: https://amp-api:9243/api/internal/v1/workloads/heartbeat
       MODULE_OBSERVABILITY_QUERY_KEYS_URL: http://amp-api:8080/auth/external/jwks.json
       MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE: /amp/credential/observability-query
+      # An identity provider your users sign in with, from .env; unset, they
+      # sign in with file login.
+      MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL: ${MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL:-}
+      MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER: ${MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER:-}
+      MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE: ${MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE:-}
       # The console as `make up` serves it, and as `make console` does.
       MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS: http://localhost:${AMP_API_PORT:-9000},http://localhost:${CONSOLE_PORT:-3000}
     volumes:
@@ -79,6 +84,10 @@ services:
     environment:
       MODULE_OBSERVABILITY_OTLP_ENDPOINT: http://localhost:${AMP_OTLP_PORT:-4318}
       MODULE_OBSERVABILITY_QUERY_URL: http://localhost:${AMP_QUERY_PORT:-9098}
+    networks: [observability-core]
+
+  # Where observability-query reaches it, for its public keys.
+  thunder:
     networks: [observability-core]
 
   # Mints observability-query's workload credential into a volume only
@@ -178,8 +187,8 @@ volumes:
   observability-keys:
 
 networks:
-  # amp-api and observability-query, for its heartbeats and work on amp-api's
-  # internal port. Internal.
+  # observability-query with amp-api, for its heartbeats, work and public keys,
+  # and with ThunderID, for its public keys. Internal.
   observability-core:
     internal: true
   # observability-query alone, for its published port and its route out to

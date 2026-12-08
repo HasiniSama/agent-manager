@@ -49,12 +49,14 @@ var (
 	errToken = errors.New("invalid token")
 	// errPermission is a good token that may not read traces.
 	errPermission = errors.New("no permission to read traces")
+	// errNoKeys is any token while there are no keys to check it with.
+	errNoKeys = errors.New("no public keys yet")
 )
 
-// Keys are the public keys in the keys file observability-query keeps from
-// the core's: loaded at start, then replaced by each good key set fetched. A
-// token's key is looked up in memory only, so an unknown kid never makes the
-// service read or fetch.
+// Keys are the public keys that verify tokens: the core's, kept in the keys
+// file, or an identity provider's, in memory only. Each good key set fetched
+// replaces them. A token's key is looked up in memory only, so an unknown kid
+// never makes the service read or fetch.
 type Keys struct {
 	path  string
 	ready chan struct{}
@@ -66,7 +68,8 @@ type Keys struct {
 	checked time.Time
 }
 
-// NewKeys holds no key until a good key set is fetched into the file at path.
+// NewKeys holds no key until a good key set is fetched, into the file at path
+// if it names one.
 func NewKeys(path string) *Keys {
 	return &Keys{path: path, ready: make(chan struct{})}
 }
@@ -168,11 +171,16 @@ type userClaims struct {
 var parser = jwt.NewParser(jwt.WithValidMethods([]string{"RS256", "RS384", "RS512"}), jwt.WithoutClaimsValidation())
 
 // verify checks a user token and returns its organization's ID. It fails with
-// errPermission for a good token that may not read traces, and with errToken
-// for any other.
+// errPermission for a good token that may not read traces, with errNoKeys
+// before the first keys arrive, and with errToken for any other.
 func (u UserTokens) verify(raw string, now time.Time) (orgID string, err error) {
 	if raw == "" || len(raw) > maxTokenBytes {
 		return "", errToken
+	}
+	select {
+	case <-u.Keys.Ready():
+	default:
+		return "", errNoKeys
 	}
 	var c userClaims
 	_, err = parser.ParseWithClaims(raw, &c, func(t *jwt.Token) (any, error) {
