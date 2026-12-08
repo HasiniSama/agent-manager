@@ -39,7 +39,13 @@ func loadKeys(t *testing.T, signers ...querytest.Signer) (*Keys, string) {
 	return k, path
 }
 
-// readToken is a valid read token's claims for org's agent in project.
-func readToken(org, project, agent string) querytest.Claims {
-	return querytest.Read(org, project, agent, testNow)
+// fileLogin are the user tokens from file login that keys sign.
+func fileLogin(keys *Keys) UserTokens {
+	return UserTokens{Keys: keys, Issuers: []string{querytest.Issuer}, Audiences: []string{querytest.Audience}}
+}
+
+// userToken is a token of a user of org who may read traces, signed by s.
+func userToken(t *testing.T, s querytest.Signer, org string) string {
+	t.Helper()
+	return s.Sign(t, querytest.User(org, testNow))
 }

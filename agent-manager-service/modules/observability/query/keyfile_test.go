@@ -111,10 +111,10 @@ func readFile(t *testing.T, path string) []byte {
 	return b
 }
 
-// verifies reports whether keys accept a read token signed by s.
+// verifies reports whether keys accept a user token signed by s.
 func verifies(t *testing.T, keys *Keys, s querytest.Signer) bool {
 	t.Helper()
-	_, err := keys.verify(s.Sign(t, readToken("acme", "shop", "bot")), testNow)
+	_, err := fileLogin(keys).verify(userToken(t, s, "acme"), testNow)
 	return err == nil
 }
 

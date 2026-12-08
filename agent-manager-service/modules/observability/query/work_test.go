@@ -308,7 +308,7 @@ func TestDeleterMarksDoneOnlyWhatItDeleted(t *testing.T) {
 	}}}
 	cleaner := &failingCleaner{Store: memory.New(), fail: "y"}
 	traces := cleaner.Store
-	traces.Add(store.Scope{OrgID: "org-a", AgentID: "x", Names: store.Names{Org: "a"}}, store.Trace{TraceID: "tx"}, store.SpanDetails{SpanID: "s"})
+	traces.Add(store.Scope{OrgID: "org-a", AgentID: "x"}, store.Trace{TraceID: "tx"}, store.SpanDetails{SpanID: "s"})
 	ctx := context.Background()
 	if err := s.beat(ctx); err != nil {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestDeleterMarksDoneOnlyWhatItDeleted(t *testing.T) {
 	if !slices.Equal(f.done, []obsproto.DoneRequest{{ID: "t1", LeaseID: "l1"}}) {
 		t.Errorf("done = %v, want only t1 under its lease", f.done)
 	}
-	page, err := traces.QueryTraces(ctx, store.Scope{OrgID: "org-a", AgentID: "x", Names: store.Names{Org: "a"}}, store.TraceQuery{})
+	page, err := traces.QueryTraces(ctx, store.Scope{OrgID: "org-a", AgentID: "x"}, store.TraceQuery{})
 	if err != nil || len(page.Traces) != 0 {
 		t.Errorf("agent x's traces after its delete: %v, %v", page, err)
 	}

@@ -86,26 +86,17 @@ func TraceBounds(from, to time.Time) (time.Time, time.Time) {
 	return from, to
 }
 
-// Names are the names a Scope's IDs resolve to.
-type Names struct {
-	Org         string
-	Project     string
-	Agent       string
-	Environment string
-}
-
-// Scope is who a query is for: the IDs and the names they resolve to.
+// Scope is who a query is for.
 type Scope struct {
 	OrgID         string
 	ProjectID     string
 	AgentID       string
 	EnvironmentID string
-	Names         Names
 }
 
-// Validate rejects a Scope with no organization ID or name.
+// Validate rejects a Scope with no organization ID.
 func (s Scope) Validate() error {
-	if strings.TrimSpace(s.OrgID) == "" || strings.TrimSpace(s.Names.Org) == "" {
+	if strings.TrimSpace(s.OrgID) == "" {
 		return ErrMissingOrg
 	}
 	return nil
