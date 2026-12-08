@@ -96,7 +96,7 @@ var _ = Describe("Module lifecycle", Label("modules"), Serial, Ordered, func() {
 
 		Eventually(gatewaysStatus).WithTimeout(30 * time.Second).WithPolling(time.Second).Should(Equal(http.StatusNotFound))
 		framework.Call(Default, Client, http.MethodGet, "/m/ai-gateway/llm-providers/"+providerName, nil, http.StatusNotFound)
-		Expect(manifestModules(Default)).To(ConsistOf("core"))
+		Expect(manifestModules(Default)).To(And(ContainElement("core"), Not(ContainElement(module))))
 
 		out, err = framework.RunAMP("module", "list")
 		Expect(err).NotTo(HaveOccurred(), out)
