@@ -123,7 +123,7 @@ function OnOffSwitch({ connection }: { connection: ObservabilityConnection }) {
             slotProps={{ input: { "aria-describedby": helpId } }}
           />
         }
-        label="Observability is on"
+        label={on ? "Observability is on" : "Observability is off"}
       />
       <Typography id={helpId} variant="body2" color="text.secondary">
         When it&apos;s off, new spans are refused and traces can&apos;t be read. Saved traces are

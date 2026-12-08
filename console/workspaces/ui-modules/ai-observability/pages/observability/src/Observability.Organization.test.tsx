@@ -232,7 +232,7 @@ describe("the Observability page", () => {
     state.connection = connection({ status: "off" });
     open();
     expect(screen.getByText("Off")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Observability is off" }));
     expect(state.confirm).not.toHaveBeenCalled();
     expect(state.update).toHaveBeenCalledWith({ enabled: true });
   });
@@ -287,11 +287,11 @@ describe("setting up observability", () => {
   });
 
   it("makes no credential when the public URL is wrong", async () => {
-    state.update.mockRejectedValue(new Error("publicUrl must be an http(s) URL"));
+    state.update.mockRejectedValue(new Error("the public URL must be an http(s) URL"));
     open(`${HOME}/setup`);
     fireEvent.change(publicUrl(), { target: { value: "obs" } });
     click("Continue");
-    expect(await screen.findByText("publicUrl must be an http(s) URL")).toBeInTheDocument();
+    expect(await screen.findByText("the public URL must be an http(s) URL")).toBeInTheDocument();
     expect(state.createCredential).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
   });
@@ -425,10 +425,10 @@ describe("editing observability", () => {
 
   it("stays, with the reason, when it can't be saved", async () => {
     state.update.mockRejectedValue(new Error("nope"));
-    state.updateError = new Error("publicUrl must be an http(s) URL");
+    state.updateError = new Error("the public URL must be an http(s) URL");
     open(`${HOME}/edit`);
     click("Save");
-    expect(await screen.findByText("publicUrl must be an http(s) URL")).toBeInTheDocument();
+    expect(await screen.findByText("the public URL must be an http(s) URL")).toBeInTheDocument();
     expect(path()).toBe(`${HOME}/edit`);
   });
 

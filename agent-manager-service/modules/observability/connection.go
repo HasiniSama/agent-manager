@@ -210,7 +210,7 @@ func (c connection) update(w http.ResponseWriter, r *http.Request) {
 		}
 		u, err := checkBaseURL(*req.PublicURL)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "publicUrl "+err.Error())
+			writeError(w, http.StatusBadRequest, "the public URL "+err.Error())
 			return
 		}
 		changes[savedPublicURL] = u
