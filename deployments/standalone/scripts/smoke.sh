@@ -6,7 +6,7 @@
 # amp is the full stack (`make up`), amp-core the core binary without the AI
 # Gateway (`make up-core`), and amp-off the full stack with the ai-gateway
 # module disabled (`amp module disable ai-gateway`), which must look like
-# amp-core. The checks cover sign-in, the core API, which
+# amp-core plus the observability module. The checks cover sign-in, the core API, which
 # routes each distribution serves, the console the API serves and the UI
 # manifest. --no-console skips the console files, for an
 # image built with CONSOLE=none.
@@ -68,6 +68,8 @@ trap 'rm -f "$BODY"' EXIT
 code() { curl -s -o "$BODY" -w '%{http_code}' "$@"; }
 # The value for amp, or for amp-core (and amp-off).
 pick() { if [ "$DIST" = amp ]; then echo "$1"; else echo "$2"; fi; }
+# The value with the observability module (amp and amp-off), or without.
+pick_obs() { if [ "$DIST" != amp-core ]; then echo "$1"; else echo "$2"; fi; }
 has() { if grep -q "$1" "$BODY"; then echo yes; else echo no; fi; }
 
 # --- Sign-in ---------------------------------------------------------------------
@@ -163,7 +165,8 @@ check traces-not-in-amp 404 "$(code "${A[@]}" "$OBS?project=$P&agent=$AG&$WINDOW
 check traces-export-not-in-amp 404 "$(code "${A[@]}" "$OBS/export?project=$P&agent=$AG&$WINDOW")"
 check trace-spans-not-in-amp 404 "$(code "${A[@]}" "$OBS/t/spans?$WINDOW")"
 check trace-span-not-in-amp 404 "$(code "${A[@]}" "$OBS/t/spans/s")"
-check setup-not-installed 404 "$(code "${A[@]}" "$API/m/observability/setup")"
+check observability-setup "$(pick_obs 200 404)" "$(code "${A[@]}" "$API/m/observability/setup")"
+check observability-connection "$(pick_obs 200 404)" "$(code "${A[@]}" "$API/m/observability/connection")"
 check workload-heartbeat-bad 401 "$(code -k -X POST "$INT/api/internal/v1/workloads/heartbeat" -d '{"credential":"x.y","protocol":"p/v1"}')"
 
 check agent-delete 204 "$(code "${A[@]}" -X DELETE "$AGS/$AG?project=$P")"
@@ -196,8 +199,9 @@ check ui-manifest-needs-token 401 "$(code "$API/api/v1/ui-manifest")"
 check ui-manifest 200 "$(code "${A[@]}" "$API/api/v1/ui-manifest")"
 CORE_PAGES=acp-core/external-agent
 GW_PAGES=ai-gateway/gateways,ai-gateway/llm-providers,ai-gateway/mcp-proxies,ai-gateway/agent-security,ai-gateway/configure-agent,agent-identity/agent-identity
-check ui-manifest-pages "$(pick "$CORE_PAGES,$GW_PAGES" "$CORE_PAGES")" "$(jq -r '.pages | join(",")' "$BODY")"
-check ui-manifest-modules "$(pick core,ai-gateway core)" "$(jq -r '[.modules[].name] | join(",")' "$BODY")"
+OBS_PAGES=ai-observability/traces,ai-observability/observability
+check ui-manifest-pages "$(pick "$CORE_PAGES,$GW_PAGES" "$CORE_PAGES")$(pick_obs ",$OBS_PAGES" "")" "$(jq -r '.pages | join(",")' "$BODY")"
+check ui-manifest-modules "$(pick core,ai-gateway core)$(pick_obs ,observability "")" "$(jq -r '[.modules[].name] | join(",")' "$BODY")"
 
 echo "== $DIST: $pass passed, $fail failed, $skipped skipped"
 [ "$fail" -eq 0 ]
