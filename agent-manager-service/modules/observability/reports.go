@@ -86,11 +86,7 @@ type reports struct {
 // report serves POST /internal/report: the reporting instance's view of the
 // trace store, kept until its next report. A negative keys age is kept as 0.
 func (h reports) report(w http.ResponseWriter, r *http.Request) {
-	wl, ok := modkit.WorkloadFrom(r.Context())
-	if !ok || wl.Name != QueryWorkload {
-		writeError(w, http.StatusForbidden, "only amp-observer reports the trace store's health")
-		return
-	}
+	wl, _ := modkit.WorkloadFrom(r.Context())
 	var rep obsproto.Report
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxInternalBody)).Decode(&rep); err != nil ||
 		!storeName.MatchString(rep.Store) ||

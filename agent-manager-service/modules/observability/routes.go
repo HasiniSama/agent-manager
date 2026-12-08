@@ -37,6 +37,7 @@ var (
 var controlSettings = []modkit.Setting{
 	{Key: "otlp-endpoint", Default: defaultOTLPEndpoint, Description: "The OTLP/HTTP base URL agents send traces to, without /v1/traces: the OTel collector's, as the Set up agent drawer shows it (GET /m/observability/setup). An http(s) URL with no login, query or fragment."},
 	{Key: "query-url", Default: defaultQueryURL, Description: "amp-observer's URL as browsers and amctl reach it, where they read traces (GET /m/observability/setup). An http(s) URL with no login, query or fragment."},
+	{Key: "setup-token-file", Description: "The file this keeps a short-lived token in, for an amp-observer on this machine to get its credential with; only the two of them may read it. Unset, amp-observer is given its credential (POST /m/observability/connection/credential)."},
 }
 
 // baseURL is the URL setting key holds, or def when it is unset, with no

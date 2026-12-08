@@ -121,11 +121,16 @@ func (module) Activate(_ context.Context, rt modkit.Runtime) error {
 		return err
 	}
 	observabilityControlRoutes(rt, setup)
+	creds := credentials{db: rt.DB, log: rt.Logger(), issuer: rt}
 	d := deletes{db: rt.DB, log: rt.Logger()}
 	rt.Subscribe(modkit.EventAgentDeleted, d.agentDeleted)
-	rt.HandleInternal(http.MethodPost, obsproto.PathLease, obsproto.ScopeTracesDelete, d.lease)
-	rt.HandleInternal(http.MethodPost, obsproto.PathDone, obsproto.ScopeTracesDelete, d.done)
-	rt.HandleInternal(http.MethodPost, obsproto.PathReport, obsproto.ScopeHealthReport, reports{db: rt.DB, log: rt.Logger()}.report)
+	rt.HandleInternal(http.MethodPost, obsproto.PathLease, obsproto.ScopeTracesDelete, creds.observerOnly(d.lease))
+	rt.HandleInternal(http.MethodPost, obsproto.PathDone, obsproto.ScopeTracesDelete, creds.observerOnly(d.done))
+	rt.HandleInternal(http.MethodPost, obsproto.PathReport, obsproto.ScopeHealthReport, creds.observerOnly(reports{db: rt.DB, log: rt.Logger()}.report))
+	rt.HandleInternal(http.MethodPost, obsproto.PathCredential, obsproto.ScopeCredentialIssue, creds.selfIssue)
+	if path := rt.Config("setup-token-file"); path != "" {
+		rt.Go("setup-token", func(ctx context.Context) error { return creds.keepSetupToken(ctx, path) })
+	}
 	return nil
 }
 

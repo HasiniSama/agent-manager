@@ -218,6 +218,14 @@ func TestEachPasswordOnlyInItsReadersFolder(t *testing.T) {
 			assert.Equal(t, gids[d], gidOf(t, filepath.Join(dir, f)), "%s's group", f)
 		}
 	}
+	for _, d := range []string{CredentialDir, SetupDir} {
+		info, err := os.Stat(filepath.Join(dir, d))
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), "folder %s", d)
+		if owners != nil {
+			assert.Equal(t, gids[QueryDir], gidOf(t, filepath.Join(dir, d)), "folder %s's group", d)
+		}
+	}
 	for _, d := range privateDirs {
 		info, err := os.Stat(filepath.Join(dir, d))
 		require.NoError(t, err)
@@ -446,7 +454,7 @@ func TestWriteWritesNoKeyRefresher(t *testing.T) {
 	for _, e := range entries {
 		folders = append(folders, e.Name())
 	}
-	assert.ElementsMatch(t, []string{QueryDir, MigrateDir, StoreDir, CollectorDir, KeysDir}, folders)
+	assert.ElementsMatch(t, []string{QueryDir, MigrateDir, StoreDir, CollectorDir, KeysDir, CredentialDir, SetupDir}, folders)
 }
 
 func TestWriteRefusesACollectorConfigHoldingAPassword(t *testing.T) {

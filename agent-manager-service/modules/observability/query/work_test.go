@@ -132,7 +132,7 @@ func newFakeCore(t *testing.T) (*fakeCore, *Session, *bytes.Buffer) {
 	roots.AddCert(f.srv.Certificate())
 	client.Transport.(*http.Transport).TLSClientConfig.RootCAs = roots
 	var logs bytes.Buffer
-	return f, NewSession(f.srv.URL+"/hb", testCredential, "q-1", "test", client, slog.New(slog.NewJSONHandler(&logs, nil))), &logs
+	return f, NewSession(f.srv.URL+"/hb", Credential{Given: testCredential}, "q-1", "test", client, slog.New(slog.NewJSONHandler(&logs, nil))), &logs
 }
 
 func (f *fakeCore) set(beat, call int) {
@@ -167,7 +167,7 @@ func TestSessionHeartbeatsThenCallsWithItsToken(t *testing.T) {
 // doesn't hold is logged once each time it starts being refused, and a
 // module the core has disabled is not taken for one.
 func TestSessionSaysOnceWhenItsCredentialIsRefused(t *testing.T) {
-	const refused = "amp-api doesn't accept amp-observer's credential; rerun observability-credential"
+	const refused = "amp-api doesn't accept amp-observer's credential; in the console, open Observability and select Reconfigure"
 	f, s, logs := newFakeCore(t)
 	ctx := context.Background()
 	f.mu.Lock()

@@ -199,7 +199,7 @@ func initDir(dir string, config func(string) string) (obsinit.Store, error) {
 		s.Settings[obsinit.QueryDir] = map[string]string{}
 	}
 	for _, q := range serveSettings {
-		if v := cmp.Or(config(q.Key), q.Default); v != "" {
+		if v := cmp.Or(config(q.Key), q.Default); v != "" && !q.Secret {
 			s.Settings[obsinit.QueryDir][q.Key] = v
 		}
 	}

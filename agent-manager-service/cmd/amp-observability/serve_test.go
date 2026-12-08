@@ -19,6 +19,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,9 +38,13 @@ func TestInitWritesTheQueryServicesSettings(t *testing.T) {
 	t.Setenv("MODULE_OBSERVABILITY_QUERY_KEYS_URL", "http://amp-api:8080/auth/external/jwks.json")
 	t.Setenv("MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE", "/amp/credential/credential")
 	t.Setenv("MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY", "true")
+	t.Setenv("MODULE_OBSERVABILITY_CREDENTIAL", "cred-id.s3cret")
 	dir := t.TempDir()
 	if err := run(context.Background(), []string{"init", dir}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "query", "settings.yaml")); err != nil || bytes.Contains(b, []byte("s3cret")) {
+		t.Errorf("the settings file holds the credential, or %v", err)
 	}
 	config, err := loadSettings(filepath.Join(dir, "query", "settings.yaml"), settings())
 	if err != nil {
@@ -87,7 +92,6 @@ func TestServeRefusals(t *testing.T) {
 	keys := filepath.Join(dir, "jwks.json")
 	querytest.WriteKeySet(t, keys, querytest.NewSigner(t, "k1"))
 	credential := writeFile(t, "credential", "cred-id.secret\n")
-	empty := writeFile(t, "empty", "\n")
 	base := map[string]string{
 		"MODULE_OBSERVABILITY_CLICKHOUSE_URL": "http://127.0.0.1:1", "MODULE_OBSERVABILITY_CLICKHOUSE_USER": "amp_reader",
 		"MODULE_OBSERVABILITY_QUERY_KEYS_FILE":       keys,
@@ -121,8 +125,7 @@ func TestServeRefusals(t *testing.T) {
 				"MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER":   "https://idp.example.com",
 			}, want: "MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL must be an http or https URL",
 		},
-		"no credential file":  {env: map[string]string{"MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE": filepath.Join(dir, "missing")}, want: "MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE"},
-		"an empty credential": {env: map[string]string{"MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE": empty}, want: "is empty"},
+		"no credential": {env: map[string]string{"MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE": ""}, want: "set MODULE_OBSERVABILITY_CREDENTIAL or"},
 		"a heartbeat URL with a login": {
 			env: map[string]string{"MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL": "https://u:p@amp-api:9243/api/internal/v1/workloads/heartbeat"}, want: "no login",
 		},

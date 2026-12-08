@@ -57,6 +57,11 @@ const (
 	// writes: Write gives it amp-observer's owner and never writes in
 	// it. The collector reads the file too.
 	KeysDir = "keys"
+	// CredentialDir is where amp-observer keeps its workload credential, and
+	// SetupDir where amp-api leaves it the setup token. Write gives both to
+	// amp-observer's owner, as whom amp-api runs too, and never writes in them.
+	CredentialDir = "credential"
+	SetupDir      = "setup"
 )
 
 // privateDirs are the folders only their owner may open.
@@ -139,11 +144,17 @@ type Config struct {
 // Write writes the files into dir, each mode 0600 in a folder only its owner
 // may open: each login's password, generated on the first run and kept
 // afterwards, only into its reader's folder and the schema step's, the
-// store's users and setup files, the settings files and the collector's config. It gives the keys
-// folder to amp-observer's owner but never writes in it.
+// store's users and setup files, the settings files and the collector's
+// config. It gives the keys, credential and setup folders to amp-observer's
+// owner but never writes in them.
 func Write(cfg Config, dir string) error {
 	for _, d := range privateDirs {
 		if err := privateDir(filepath.Join(dir, d), cfg.Owners[d]); err != nil {
+			return err
+		}
+	}
+	for _, d := range []string{CredentialDir, SetupDir} {
+		if err := privateDir(filepath.Join(dir, d), cfg.Owners[QueryDir]); err != nil {
 			return err
 		}
 	}

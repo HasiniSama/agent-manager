@@ -98,22 +98,11 @@ func (d deletes) agentDeleted(ctx context.Context, e modkit.Event) error {
 // isUUID reports whether s is a UUID in the 36-character form the core writes.
 func isUUID(s string) bool { return len(s) == 36 && uuid.Validate(s) == nil }
 
-// fromQueryService reports whether the caller is amp-observer's
-// heartbeat token. A token minted with IssueToken names no workload.
-func fromQueryService(r *http.Request) bool {
-	wl, ok := modkit.WorkloadFrom(r.Context())
-	return ok && wl.Name == QueryWorkload
-}
-
 // lease serves POST /internal/deletes/lease: up to the asked number of
 // queued deletes no live lease holds, each under a new lease. The least
 // tried come first, then the oldest, so deletes that keep failing never hold
 // back the rest of the queue.
 func (d deletes) lease(w http.ResponseWriter, r *http.Request) {
-	if !fromQueryService(r) {
-		writeError(w, http.StatusForbidden, "only amp-observer leases span deletes")
-		return
-	}
 	var req obsproto.LeaseRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxInternalBody)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "a JSON body with max is required")
@@ -157,10 +146,6 @@ func (d deletes) lease(w http.ResponseWriter, r *http.Request) {
 // queue if the caller's lease still holds it; otherwise 409, and whoever
 // holds it now repeats the delete.
 func (d deletes) done(w http.ResponseWriter, r *http.Request) {
-	if !fromQueryService(r) {
-		writeError(w, http.StatusForbidden, "only amp-observer completes span deletes")
-		return
-	}
 	var req obsproto.DoneRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxInternalBody)).Decode(&req); err != nil || !isUUID(req.ID) || req.LeaseID == "" {
 		writeError(w, http.StatusBadRequest, "a JSON body with a span delete's id and its leaseId is required")

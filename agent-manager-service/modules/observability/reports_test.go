@@ -48,9 +48,6 @@ func TestReportKeepsEachInstancesLatest(t *testing.T) {
 	yes := true
 	newest := time.Now().UTC().Add(-time.Minute)
 
-	for name, wl := range map[string]string{"a token from IssueToken": "", "another workload": "other-workload", "no workload": "-"} {
-		assert.Equal(t, http.StatusForbidden, reportAs(h, wl, "q-0", obsproto.Report{Store: "clickhouse"}), name)
-	}
 	for name, rep := range map[string]any{
 		"no store":        obsproto.Report{},
 		"a store's text":  obsproto.Report{Store: "Code: 516. DB::Exception"},

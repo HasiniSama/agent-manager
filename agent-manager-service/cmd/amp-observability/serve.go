@@ -142,9 +142,8 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 // version is reported in heartbeats; the image sets it at build time.
 var version = "dev"
 
-// newSession is amp-observer's session with the core, from the
-// heartbeat URL, the credential file and whether to check the core's
-// certificate.
+// newSession is amp-observer's session with the core, from the heartbeat URL,
+// its credential and whether to check the core's certificate.
 func newSession(config func(string) string, log *slog.Logger) (*query.Session, error) {
 	heartbeat := config("query.heartbeat-url")
 	if heartbeat == "" {
@@ -161,9 +160,11 @@ func newSession(config func(string) string, log *slog.Logger) (*query.Session, e
 	if skipVerify {
 		log.Warn("amp-observer: not checking amp-api's certificate (" + backends.EnvName("query.core-insecure-skip-verify") + "); give amp-api a real certificate in production")
 	}
-	credential, err := readCredential(config("query.credential-file"))
-	if err != nil {
-		return nil, err
+	credential := query.Credential{
+		Given: strings.TrimSpace(config("credential")), File: config("query.credential-file"), SetupTokenFile: config("query.setup-token-file"),
+	}
+	if credential.Given == "" && credential.File == "" {
+		return nil, fmt.Errorf("observability: set %s or %s", backends.EnvName("credential"), backends.EnvName("query.credential-file"))
 	}
 	instance, err := os.Hostname()
 	if err != nil || instance == "" || strings.ContainsFunc(instance, unicode.IsSpace) {
@@ -212,23 +213,6 @@ func coreSkipVerify(config func(string) string) (bool, error) {
 		return true, nil
 	}
 	return false, fmt.Errorf("observability: %s must be true or false", backends.EnvName("query.core-insecure-skip-verify"))
-}
-
-// readCredential reads the workload credential from its file; the error
-// never holds it.
-func readCredential(path string) (string, error) {
-	if path == "" {
-		return "", fmt.Errorf("observability: %s is not set", backends.EnvName("query.credential-file"))
-	}
-	b, err := os.ReadFile(path) //nolint:gosec // the operator names the file
-	if err != nil {
-		return "", fmt.Errorf("observability: %s: %w", backends.EnvName("query.credential-file"), err)
-	}
-	c := strings.TrimSpace(string(b))
-	if c == "" {
-		return "", fmt.Errorf("observability: the credential file %s is empty", path)
-	}
-	return c, nil
 }
 
 // listenAndServe serves on ln until ctx ends, then shuts down.

@@ -44,6 +44,9 @@ const (
 	ScopeTracesDelete = "traces.delete"
 	// ScopeHealthReport is amp-observer's: it reports the store's health.
 	ScopeHealthReport = "health.report"
+	// ScopeCredentialIssue is the setup token's: it gets amp-observer a
+	// credential, and nothing else.
+	ScopeCredentialIssue = "credential.issue"
 )
 
 // The module's internal routes for amp-observer, under the module's
@@ -57,6 +60,18 @@ const (
 	EndpointReport = "report"
 	PathReport     = "/report"
 )
+
+// PathCredential is the internal route amp-observer gets its credential from
+// with the setup token; InternalRoot is the module's internal root.
+const (
+	PathCredential = "/credential"
+	InternalRoot   = "/m/" + Module + "/internal"
+)
+
+// CredentialResponse is amp-observer's new credential.
+type CredentialResponse struct {
+	Credential string `json:"credential"`
+}
 
 // MaxLease is the most delete tasks one lease returns.
 const MaxLease = 10

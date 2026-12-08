@@ -395,7 +395,7 @@ func TestObservabilityFollowsTheModule(t *testing.T) {
 	keysFile := filepath.Join(t.TempDir(), "jwks.json")
 	keys, ok := query.StartKeys(runCtx, public.URL+"/auth/external/jwks.json", keysFile, sw, log)
 	require.True(t, ok)
-	session := query.NewSession(heartbeat, cred.Secret, "q-0", "test", client, log)
+	session := query.NewSession(heartbeat, query.Credential{Given: cred.Secret}, "q-0", "test", client, log)
 	go session.Run(runCtx, sw)
 	go query.NewReporter(session, "memory", memory.New(), keys, sw, log).Run(runCtx)
 

@@ -49,7 +49,9 @@ var serveSettings = []backends.Setting{
 	{Key: "query.key-manager-issuer", Default: fileLoginIssuer, Description: "serve: the issuers of the user tokens that may read traces, comma separated, as the core's KEY_MANAGER_ISSUER. The default is file login's."},
 	{Key: "query.key-manager-audience", Default: fileLoginAudience, Description: "serve: the audiences of the user tokens that may read traces, comma separated, as the core's KEY_MANAGER_AUDIENCE; a token needs one of them. The default is file login's."},
 	{Key: "query.heartbeat-url", Description: "serve: the core's workload heartbeat URL on its internal port, https only (https://amp-api:9243/api/internal/v1/workloads/heartbeat); amp-observer heartbeats, leases span deletes and reports the store's health there."},
-	{Key: "query.credential-file", Description: "serve: the file holding amp-observer's workload credential (amp module credential observability observability-query --out)."},
+	{Key: "credential", Description: "serve: amp-observer's workload credential, as the console shows it once when you set up observability.", Secret: true},
+	{Key: "query.credential-file", Description: "serve: the file amp-observer keeps its workload credential in when credential is unset. It gets one itself with the setup token; one from `amp module credential observability observability-query --out` works too."},
+	{Key: "query.setup-token-file", Description: "serve: the file amp-api keeps the setup token in (its own MODULE_OBSERVABILITY_SETUP_TOKEN_FILE), on Agent Manager's machine only."},
 	{Key: "query.core-insecure-skip-verify", Default: "false", Description: "serve: true or false. true skips checking the core's internal certificate and logs a warning at start: only for a core whose certificate is self-signed, as in the Compose stack. false checks it against the system's trust store and the heartbeat URL's host."},
 }
 

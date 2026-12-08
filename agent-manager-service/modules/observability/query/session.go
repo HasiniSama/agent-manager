@@ -53,7 +53,7 @@ var errStandBy = errors.New("standing by: the core refused the call")
 // credential revoked) it stands by with no token.
 type Session struct {
 	heartbeatURL string
-	credential   string
+	credential   Credential
 	instance     string
 	version      string
 	client       *http.Client
@@ -63,12 +63,12 @@ type Session struct {
 	token     string
 	endpoints map[string]string
 	connected bool
-	refused   bool
+	warned    bool
 	kick      chan struct{}
 }
 
 // NewSession heartbeats to heartbeatURL with credential through client.
-func NewSession(heartbeatURL, credential, instance, version string, client *http.Client, log *slog.Logger) *Session {
+func NewSession(heartbeatURL string, credential Credential, instance, version string, client *http.Client, log *slog.Logger) *Session {
 	return &Session{
 		heartbeatURL: heartbeatURL, credential: credential, instance: instance, version: version,
 		client: client, log: log, kick: make(chan struct{}, 1),
@@ -101,10 +101,10 @@ func (s *Session) Run(ctx context.Context, sw *Switch) {
 
 // retryAfter is the wait after n failed heartbeats in a row, the last failing
 // with err: backoff, but no longer than heartbeatInterval while the module is
-// off or the credential unknown, so turning it back on is seen within a
+// off or there is no credential the core knows, so a change is seen within a
 // heartbeat.
 func retryAfter(n int, err error) time.Duration {
-	if offCode(err) != "" {
+	if offCode(err) != "" || errors.Is(err, errNoCredential) {
 		return min(backoff(n), heartbeatInterval)
 	}
 	return backoff(n)
@@ -118,11 +118,48 @@ func backoff(n int) time.Duration {
 	return d/2 + rand.N(d/2+1) //nolint:gosec // jitter, not a secret
 }
 
-// beat sends one heartbeat and keeps its token and endpoints. A 401 is a
-// refusal.
+// beat sends one heartbeat. With no credential, or one the core doesn't know,
+// it first gets a new one, if it can.
 func (s *Session) beat(ctx context.Context) error {
+	err := errNoCredential
+	if c := s.credential.now(); c != "" {
+		err = s.heartbeat(ctx, c)
+	}
+	if errors.Is(err, errNoCredential) || offCode(err) == obsproto.CredentialRefused {
+		switch c, newErr := s.newCredential(ctx); {
+		case c != "":
+			err = s.heartbeat(ctx, c)
+		case newErr != nil && (errors.Is(err, errNoCredential) || offCode(newErr) == obsproto.ModuleInactive):
+			err = newErr
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		s.warned = false
+		return nil
+	}
+	if !s.warned && ctx.Err() == nil {
+		switch {
+		case offCode(err) == obsproto.CredentialRefused:
+			s.warned = true
+			s.log.Warn("amp-observer: amp-api doesn't accept amp-observer's credential; in the console, open Observability and select Reconfigure")
+		case errors.Is(err, errNoCredential):
+			s.warned = true
+			s.log.Warn("amp-observer: waiting for a credential; on a machine other than Agent Manager's, set MODULE_OBSERVABILITY_CREDENTIAL to the one the console shows")
+		case s.connected:
+			s.log.Warn("amp-observer: heartbeat refused, standing by", "error", err)
+		}
+	}
+	s.token, s.endpoints, s.connected = "", nil, false
+	return err
+}
+
+// heartbeat sends one heartbeat with credential and keeps the token and
+// endpoints it gets. A 401 is a refusal.
+func (s *Session) heartbeat(ctx context.Context, credential string) error {
 	body, err := json.Marshal(map[string]string{
-		"credential": s.credential, "instance": s.instance, "protocol": obsproto.Protocol, "version": s.version,
+		"credential": credential, "instance": s.instance, "protocol": obsproto.Protocol, "version": s.version,
 	})
 	if err != nil {
 		return err
@@ -134,28 +171,18 @@ func (s *Session) beat(ctx context.Context) error {
 	status, code, err := s.post(ctx, s.heartbeatURL, "", body, &resp)
 	switch {
 	case err != nil:
+		return err
 	case status == http.StatusUnauthorized:
-		err = &refusal{code: code}
+		return &refusal{code: code}
 	case status != http.StatusOK || resp.Token == "":
-		err = fmt.Errorf("the core answered the heartbeat with %d", status)
+		return fmt.Errorf("the core answered the heartbeat with %d", status)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err != nil {
-		switch refused := status == http.StatusUnauthorized && code == obsproto.CredentialRefused; {
-		case refused && !s.refused:
-			s.log.Warn("amp-observer: amp-api doesn't accept amp-observer's credential; rerun observability-credential")
-			s.refused = true
-		case !refused && s.connected:
-			s.log.Warn("amp-observer: heartbeat refused, standing by", "error", err)
-		}
-		s.token, s.endpoints, s.connected = "", nil, false
-		return err
-	}
 	if !s.connected {
 		s.log.Info("amp-observer: connected to the core", "instance", s.instance)
 	}
-	s.token, s.endpoints, s.connected, s.refused = resp.Token, resp.Endpoints, true, false
+	s.token, s.endpoints, s.connected = resp.Token, resp.Endpoints, true
 	return nil
 }
 
