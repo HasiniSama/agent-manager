@@ -55,8 +55,6 @@ type fakeCore struct {
 	leases     []obsproto.LeaseResponse
 	done       []obsproto.DoneRequest
 	reports    []obsproto.Report
-	// keys is what the keys endpoint answers.
-	keys []byte
 	// endpoints, when set, replace the URLs the heartbeat gives.
 	endpoints map[string]string
 }
@@ -80,7 +78,6 @@ func newFakeCore(t *testing.T) (*fakeCore, *Session, *bytes.Buffer) {
 		endpoints := map[string]string{
 			"rest": f.srv.URL + "/m/observability/internal", obsproto.EndpointLease: f.srv.URL + "/lease",
 			obsproto.EndpointDone: f.srv.URL + "/done", obsproto.EndpointReport: f.srv.URL + "/report",
-			obsproto.EndpointKeys: f.srv.URL + "/keys",
 		}
 		if f.endpoints != nil {
 			endpoints = f.endpoints
@@ -124,12 +121,6 @@ func newFakeCore(t *testing.T) (*fakeCore, *Session, *bytes.Buffer) {
 		f.reports = append(f.reports, rep)
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
-	}))
-	mux.HandleFunc("POST /keys", internal(func(w http.ResponseWriter, _ *http.Request) {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(f.keys)
 	}))
 	f.srv = httptest.NewTLSServer(mux)
 	t.Cleanup(f.srv.Close)

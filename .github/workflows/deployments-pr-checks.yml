@@ -249,6 +249,7 @@ jobs:
           grep -qx 'clickhouse.ttl-days: "7"' "$migrate"
           grep -qx 'clickhouse.url: https://clickhouse.example.com:8443' "$query"
           grep -qx 'query.heartbeat-url: https://amp-api:9243/api/internal/v1/workloads/heartbeat' "$query"
+          grep -qx 'query.keys-url: http://amp-api:8080/auth/external/jwks.json' "$query"
           grep -qx 'query.credential-file: /amp/credential/observability-query' "$query"
           # init leaves the check of amp-api's certificate on; only
           # observability-query's environment in the overlay turns it off.

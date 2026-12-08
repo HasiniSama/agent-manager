@@ -196,7 +196,7 @@ func TestInitWarnsOnceOfAnHTTPStore(t *testing.T) {
 // TestTheKeyRefreshersURLIsIgnored: the key refresher's URL, left in the
 // environment or a settings file, is ignored with one warning, not refused.
 func TestTheKeyRefreshersURLIsIgnored(t *testing.T) {
-	const ignored = " is ignored: observability-query fetches amp-api's public keys itself; remove it\n"
+	const ignored = " is ignored: observability-query downloads amp-api's public keys itself, from MODULE_OBSERVABILITY_QUERY_KEYS_URL\n"
 	for name, set := range map[string]func(t *testing.T) []string{
 		"in the environment": func(t *testing.T) []string {
 			t.Setenv("MODULE_OBSERVABILITY_REFRESHER_JWKS_URL", "http://amp-api:8080/auth/external/jwks.json")

@@ -17,10 +17,9 @@
 # applies the trace store's schema; once amp-api is healthy (with the
 # observability module installed: `make up-observability` installs it),
 # observability-credential mints observability-query's workload credential;
-# then observability-query starts, fetches amp-api's public keys into the keys
-# file over its heartbeat session and turns healthy once it holds them; then
-# the collector starts. observability-query reaches amp-api's internal port
-# over TLS.
+# then observability-query starts, downloads amp-api's public keys into the
+# keys file and turns healthy once it holds them; then the collector starts.
+# observability-query reaches amp-api's internal port over TLS.
 
 x-observability-image: &observability-image
   image: ${AMP_OBSERVABILITY_IMAGE:-amp-observability:lite}
@@ -42,6 +41,7 @@ services:
       MODULE_OBSERVABILITY_MIGRATE_FILE_OWNER: &migrate-user "65532:65532"
       MODULE_OBSERVABILITY_COLLECTOR_FILE_OWNER: "10001:10001"
       MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL: https://amp-api:9243/api/internal/v1/workloads/heartbeat
+      MODULE_OBSERVABILITY_QUERY_KEYS_URL: http://amp-api:8080/auth/external/jwks.json
       MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE: /amp/credential/observability-query
       # The console as `make up` serves it, and as `make console` does.
       MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS: http://localhost:${AMP_API_PORT:-9000},http://localhost:${CONSOLE_PORT:-3000}
@@ -111,8 +111,8 @@ services:
 
   # Serves traces to read tokens, checked against the keys file, on
   # 127.0.0.1 only (AMP_QUERY_PORT, 9098 by default). Heartbeats to amp-api's
-  # internal port with its credential, and after each heartbeat fetches
-  # amp-api's public keys into the keys file, which only it writes; it serves
+  # internal port with its credential, and downloads amp-api's public keys
+  # into the keys file, which only it writes; it serves
   # at once from a keys file it wrote before, and with none it waits for
   # amp-api's keys before it listens. It also leases span deletes and reports
   # the store's health. The only holder of the store's reader and cleaner

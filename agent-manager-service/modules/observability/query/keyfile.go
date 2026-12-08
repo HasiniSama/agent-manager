@@ -20,56 +20,82 @@ import (
 	"bytes"
 	"context"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"maps"
+	"math/big"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
-
-	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/obsproto"
 )
 
-// fetchState is where the key fetches stand; the fetcher logs each change.
+const (
+	// keysInterval is how often amp-api's public keys are downloaded.
+	keysInterval = 10 * time.Second
+	// keysTimeout bounds one download.
+	keysTimeout = 10 * time.Second
+	// maxKeySetBytes caps a downloaded key set.
+	maxKeySetBytes = 1 << 20
+)
+
+// fetchState is where the key downloads stand; the fetcher logs each change.
 type fetchState int
 
 const (
 	fetchGood fetchState = iota
-	fetchNoEndpoint
-	fetchRefused
 	fetchFailed
 	fetchInvalid
 	fetchUnwritable
 )
 
 // KeyFetcher keeps the keys file the collector and observability-query read
-// current with the core's public keys.
+// current with amp-api's public keys.
 type KeyFetcher struct {
-	session *Session
-	keys    *Keys
-	log     *slog.Logger
-	now     func() time.Time
-	state   fetchState
+	url    string
+	client *http.Client
+	keys   *Keys
+	log    *slog.Logger
+	now    func() time.Time
+	state  fetchState
 }
 
-// NewKeyFetcher fetches the core's public keys through session into keys.
-func NewKeyFetcher(session *Session, keys *Keys, log *slog.Logger) *KeyFetcher {
-	return &KeyFetcher{session: session, keys: keys, log: log, now: time.Now}
+// NewKeyFetcher downloads the JWK Set at keysURL into keys. It checks an
+// https server's certificate and follows no redirect.
+func NewKeyFetcher(keysURL string, keys *Keys, log *slog.Logger) *KeyFetcher {
+	client := &http.Client{
+		Timeout:       keysTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return &KeyFetcher{url: keysURL, client: client, keys: keys, log: log, now: time.Now}
 }
 
-// Start runs the session until ctx ends, fetching the core's public keys
-// into the keys file at path after each heartbeat. It returns the keys once
-// they hold a good set: at once from a good file, otherwise after the first
-// good fetch, so a service with no keys never listens. ok is false when ctx
-// ends first.
-func (s *Session) Start(ctx context.Context, path string) (keys *Keys, ok bool) {
+// CheckKeysURL refuses a URL keys can't be downloaded from.
+func CheckKeysURL(keysURL string) error {
+	u, err := url.Parse(keysURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return errors.New("must be an http or https URL with no login")
+	}
+	return nil
+}
+
+// StartKeys downloads amp-api's public keys from keysURL into the keys file at
+// path until ctx ends. It returns the keys once they hold a good set: at once
+// from a good file, otherwise after the first good download, so a service with
+// no keys never listens. ok is false when ctx ends first.
+func StartKeys(ctx context.Context, keysURL, path string, log *slog.Logger) (keys *Keys, ok bool) {
 	keys, err := LoadKeys(path)
 	if err != nil {
-		s.log.Warn("observability-query: no good keys file yet; waiting for amp-api's public keys before serving", "error", err)
+		log.Warn("observability-query: no good keys file yet; waiting for amp-api's public keys before serving", "error", err)
 		keys = NewKeys(path)
 	}
-	go s.Run(ctx, NewKeyFetcher(s, keys, s.log).Fetch)
+	go NewKeyFetcher(keysURL, keys, log).Run(ctx)
 	select {
 	case <-keys.Ready():
 		return keys, true
@@ -78,23 +104,29 @@ func (s *Session) Start(ctx context.Context, path string) (keys *Keys, ok bool) 
 	}
 }
 
-// Fetch fetches the core's public keys once and, when they are a good set,
-// makes them the keys file and the keys in use. Any failure keeps the last
-// good keys. Run it after each heartbeat, from one goroutine.
+// Run downloads the keys every keysInterval until ctx ends. Nothing else
+// starts a download.
+func (f *KeyFetcher) Run(ctx context.Context) {
+	t := time.NewTicker(keysInterval)
+	defer t.Stop()
+	for {
+		f.Fetch(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Fetch downloads the keys once and, when they are a good set, makes them the
+// keys file and the keys in use. Any failure keeps the last good keys.
 func (f *KeyFetcher) Fetch(ctx context.Context) {
-	var raw json.RawMessage
-	err := f.session.Call(ctx, obsproto.EndpointKeys, struct{}{}, &raw)
+	raw, err := f.download(ctx)
 	if ctx.Err() != nil {
 		return
 	}
-	switch {
-	case errors.Is(err, errNoEndpoint):
-		f.enter(fetchNoEndpoint, nil)
-		return
-	case errors.Is(err, errStandBy):
-		f.enter(fetchRefused, nil)
-		return
-	case err != nil:
+	if err != nil {
 		f.enter(fetchFailed, err)
 		return
 	}
@@ -103,7 +135,7 @@ func (f *KeyFetcher) Fetch(ctx context.Context) {
 		f.enter(fetchInvalid, err)
 		return
 	}
-	changed, err := f.keys.store(raw, keys, f.now())
+	changed, err := f.keys.store(keys, f.now())
 	if err != nil {
 		f.enter(fetchUnwritable, err)
 		return
@@ -112,6 +144,30 @@ func (f *KeyFetcher) Fetch(ctx context.Context) {
 		f.log.Info("observability-query: wrote amp-api's public keys to the keys file", "keys", len(keys))
 	}
 	f.enter(fetchGood, nil)
+}
+
+// download is the body at the fetcher's URL.
+func (f *KeyFetcher) download(ctx context.Context) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url, nil)
+	if err != nil {
+		return nil, errors.New("invalid keys URL")
+	}
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return nil, redact(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("answered %d", resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxKeySetBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading the answer: %w", err)
+	}
+	if len(b) > maxKeySetBytes {
+		return nil, errors.New("the answer is over 1 MiB")
+	}
+	return b, nil
 }
 
 // enter moves to state s, logging the move; staying put logs nothing.
@@ -123,13 +179,9 @@ func (f *KeyFetcher) enter(s fetchState, err error) {
 	const kept = "; kept the last good keys"
 	switch s {
 	case fetchGood:
-		f.log.Info("observability-query: fetching amp-api's public keys again")
-	case fetchNoEndpoint:
-		f.log.Warn("observability-query: amp-api doesn't serve its public keys to observability-query: upgrade amp-api" + kept)
-	case fetchRefused:
-		f.log.Warn("observability-query: amp-api refused the public key fetch" + kept)
+		f.log.Info("observability-query: downloading amp-api's public keys again")
 	case fetchFailed:
-		f.log.Warn("observability-query: fetching amp-api's public keys failed"+kept, "error", err)
+		f.log.Warn("observability-query: downloading amp-api's public keys failed"+kept, "error", err)
 	case fetchInvalid:
 		f.log.Warn("observability-query: amp-api's public keys hold no good key set"+kept, "error", err)
 	case fetchUnwritable:
@@ -137,9 +189,13 @@ func (f *KeyFetcher) enter(s fetchState, err error) {
 	}
 }
 
-// store makes raw, a good key set, the keys file and the keys in use. The
-// file is replaced only when its bytes differ; changed says whether they did.
-func (k *Keys) store(raw []byte, keys map[string]*rsa.PublicKey, at time.Time) (changed bool, err error) {
+// store makes keys the keys file and the keys in use, good as of at. The file
+// is replaced only when the keys differ; changed says whether they did.
+func (k *Keys) store(keys map[string]*rsa.PublicKey, at time.Time) (changed bool, err error) {
+	raw, err := encodeKeySet(keys)
+	if err != nil {
+		return false, fmt.Errorf("keys file: %w", err)
+	}
 	if cur, err := os.ReadFile(k.path); err != nil || !bytes.Equal(cur, raw) {
 		if err := replaceFile(k.path, raw); err != nil {
 			return false, fmt.Errorf("keys file: %w", err)
@@ -148,6 +204,30 @@ func (k *Keys) store(raw []byte, keys map[string]*rsa.PublicKey, at time.Time) (
 	}
 	k.set(keys, at)
 	return changed, nil
+}
+
+// encodeKeySet is keys as a JWK Set, sorted by kid.
+func encodeKeySet(keys map[string]*rsa.PublicKey) ([]byte, error) {
+	type jwk struct {
+		Kty string `json:"kty"`
+		Kid string `json:"kid"`
+		Use string `json:"use"`
+		Alg string `json:"alg"`
+		N   string `json:"n"`
+		E   string `json:"e"`
+	}
+	set := struct {
+		Keys []jwk `json:"keys"`
+	}{}
+	b64 := base64.RawURLEncoding.EncodeToString
+	for _, kid := range slices.Sorted(maps.Keys(keys)) {
+		k := keys[kid]
+		set.Keys = append(set.Keys, jwk{
+			Kty: "RSA", Kid: kid, Use: "sig", Alg: "RS256",
+			N: b64(k.N.Bytes()), E: b64(big.NewInt(int64(k.E)).Bytes()),
+		})
+	}
+	return json.Marshal(set)
 }
 
 // replaceFile replaces path with data, mode 0644, by renaming a synced file

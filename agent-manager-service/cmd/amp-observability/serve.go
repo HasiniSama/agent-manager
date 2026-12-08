@@ -52,7 +52,7 @@ const (
 
 // serve runs observability-query until ctx ends. It refuses to start while
 // the store's schema is behind this build. It serves at once from a good keys
-// file; without one it listens only once the core's keys are fetched into it.
+// file; without one it listens only once the core's keys are downloaded.
 func serve(ctx context.Context, config func(string) string, log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -84,12 +84,17 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 	if err != nil {
 		return err
 	}
+	keysURL, err := urlSetting(config, "query.keys-url")
+	if err != nil {
+		return err
+	}
 	if b.SchemaReader != nil {
 		if err := checkSchema(ctx, b, config); err != nil {
 			return err
 		}
 	}
-	keys, ok := session.Start(ctx, cmp.Or(config("query.keys-file"), obsinit.KeysFile))
+	go session.Run(ctx)
+	keys, ok := query.StartKeys(ctx, keysURL, cmp.Or(config("query.keys-file"), obsinit.KeysFile), log)
 	if !ok {
 		return nil
 	}
@@ -147,6 +152,19 @@ func newSession(config func(string) string, log *slog.Logger) (*query.Session, e
 		instance = "default"
 	}
 	return query.NewSession(heartbeat, credential, instance, version, client, log), nil
+}
+
+// urlSetting is the URL in key, which must be set to one keys can be
+// downloaded from.
+func urlSetting(config func(string) string, key string) (string, error) {
+	v := config(key)
+	if v == "" {
+		return "", fmt.Errorf("observability: %s is not set", backends.EnvName(key))
+	}
+	if err := query.CheckKeysURL(v); err != nil {
+		return "", fmt.Errorf("observability: %s %w", backends.EnvName(key), err)
+	}
+	return v, nil
 }
 
 // coreSkipVerify is query.core-insecure-skip-verify: true or false,

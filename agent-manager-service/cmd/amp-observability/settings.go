@@ -43,8 +43,9 @@ var initSettings = []backends.Setting{
 var serveSettings = []backends.Setting{
 	{Key: "query.listen", Default: defaultListen, Description: "serve: the address observability-query listens on, host:port."},
 	{Key: "query.allowed-origins", Description: "serve: the console origins, comma separated (scheme://host[:port]), that may read traces from a browser; unset, no browser may."},
-	{Key: "query.keys-file", Default: obsinit.KeysFile, Description: "serve: the keys file observability-query keeps, from the core's public keys it fetches after each heartbeat, and the collector reads; read tokens are checked against it alone. Its folder must be observability-query's to write."},
-	{Key: "query.heartbeat-url", Description: "serve: the core's workload heartbeat URL on its internal port, https only (https://amp-api:9243/api/internal/v1/workloads/heartbeat); observability-query heartbeats, fetches the core's public keys, leases span deletes and reports the store's health there."},
+	{Key: "query.keys-file", Default: obsinit.KeysFile, Description: "serve: the keys file observability-query keeps, from the public keys it downloads from query.keys-url, and the collector reads. Its folder must be observability-query's to write."},
+	{Key: "query.keys-url", Description: "serve: the core's public keys address, http or https (http://amp-api:8080/auth/external/jwks.json); observability-query downloads them every 10 seconds, with no credential, and keeps the last good ones. Use https beyond one machine: whoever answers here decides which agent keys and read tokens are accepted."},
+	{Key: "query.heartbeat-url", Description: "serve: the core's workload heartbeat URL on its internal port, https only (https://amp-api:9243/api/internal/v1/workloads/heartbeat); observability-query heartbeats, leases span deletes and reports the store's health there."},
 	{Key: "query.credential-file", Description: "serve: the file holding observability-query's workload credential (amp module credential observability observability-query --out)."},
 	{Key: "query.core-insecure-skip-verify", Default: "false", Description: "serve: true or false. true skips checking the core's internal certificate and logs a warning at start: only for a core whose certificate is self-signed, as in the Compose stack. false checks it against the system's trust store and the heartbeat URL's host."},
 }
@@ -137,5 +138,5 @@ func readSettingsFile(path string, known []backends.Setting) (map[string]string,
 
 // warnRetired warns that name, a retired setting, is ignored.
 func warnRetired(name string) {
-	warn(name + " is ignored: observability-query fetches amp-api's public keys itself; remove it")
+	warn(name + " is ignored: observability-query downloads amp-api's public keys itself, from " + backends.EnvName("query.keys-url"))
 }
