@@ -196,14 +196,13 @@ var (
 	windowEnd   = windowStart.Add(24 * time.Hour)
 )
 
-// scopeFor returns a Scope whose project, agent and environment IDs are the
-// same for every org, so only the org tells two scopes apart.
+// scopeFor returns a Scope whose project and agent IDs are the same for every
+// org, so only the org tells two scopes apart.
 func scopeFor(orgID string) store.Scope {
 	return store.Scope{
-		OrgID:         orgID,
-		ProjectID:     "project-1",
-		AgentID:       "agent-1",
-		EnvironmentID: "env-1",
+		OrgID:     orgID,
+		ProjectID: "project-1",
+		AgentID:   "agent-1",
 	}
 }
 

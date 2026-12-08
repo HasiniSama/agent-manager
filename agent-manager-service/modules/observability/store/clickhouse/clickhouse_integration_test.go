@@ -138,8 +138,7 @@ func records(seeds []storetest.Seed) []spanRecord {
 	for _, sd := range seeds {
 		res := map[string]string{
 			AttrOrgID: sd.Scope.OrgID, AttrProjectID: sd.Scope.ProjectID,
-			AttrAgentID: sd.Scope.AgentID, AttrEnvironmentID: sd.Scope.EnvironmentID,
-			"agent-manager/agent": sd.Scope.AgentID,
+			AttrAgentID: sd.Scope.AgentID, "agent-manager/agent": sd.Scope.AgentID,
 		}
 		for _, d := range sd.Spans {
 			r := spanRecord{
