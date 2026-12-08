@@ -14,14 +14,14 @@ func init() {
 
 Being compiled in doesn't install it. Installing, enabling, disabling and uninstalling are changes to rows in the core's `modules` table. Every change bumps `module_generation`; each replica polls it every 2 seconds and reloads its set of active modules, so no restart is needed.
 
-- **Every compiled-in module** starts as *available* and is installed by an operator (see [Operating modules](#operating-modules)), by the server as a distribution default, or when its data plane first starts (`observability`). `ai-gateway` (the AI Gateway) is one, `observability` (the control part of traces, whose data plane runs outside the binary: see [Traces](observability.md)) another, and `ai-hub` (the AI Hub) a third; only `ai-gateway` is a default. `tests/modules/testmod` is linked into no binary: tests hand it to the host.
-- **Distribution defaults.** A distribution's `main` passes its default modules to `cli.Main` (`cmd/amp`: `cli.Main("amp", "ai-gateway")`; `cmd/amp-core` none). With no modules list declared, the server installs each default at boot, with its providers, only if it was never installed (or was purged), and changes nothing else, so a default an operator disabled or uninstalled stays that way across restarts. A declared list replaces the defaults.
+- **Every compiled-in module** starts as *available* and is installed by an operator (see [Operating modules](#operating-modules)) or by the server as a distribution default. `ai-gateway` (the AI Gateway) is one, `observability` (the control part of traces, whose data plane runs outside the binary: see [Traces](observability.md)) another, and `ai-hub` (the AI Hub) a third; `ai-gateway` and `observability` are defaults. `tests/modules/testmod` is linked into no binary: tests hand it to the host.
+- **Distribution defaults.** A distribution's `main` passes its default modules to `cli.Main` (`cmd/amp`: `cli.Main("amp", "ai-gateway", "observability")`; `cmd/amp-core` none). With no modules list declared, the server installs each default at boot, with its providers, only if it was never installed (or was purged), and changes nothing else, so a default an operator disabled or uninstalled stays that way across restarts. A declared list replaces the defaults.
 
 A distribution is a `main` package that chooses its modules with blank imports:
 
 | Distribution | `main` | Modules |
 |---|---|---|
-| `amp` | `cmd/amp/main.go` imports `modules/all` | everything in `modules/all/all.go`: `ai-gateway` (installed by default), `observability` (installed when its data plane first starts), and `ai-hub` (installed with `amp module install ai-hub`) |
+| `amp` | `cmd/amp/main.go` imports `modules/all` | everything in `modules/all/all.go`: `ai-gateway` and `observability` (installed by default), and `ai-hub` (installed with `amp module install ai-hub`) |
 | `amp-core` | `cmd/amp-core/main.go` imports nothing | none |
 
 Both call `cli.Main`, so they share every command. The Dockerfile builds one or the other with `--build-arg DISTRIBUTION=amp|amp-core`.
@@ -372,12 +372,11 @@ Workloads: []modkit.WorkloadSpec{{
 A service workload gets a credential from an operator, or from the module:
 
 ```bash
-amp module credential <module> <workload> [--subject S] [--out FILE] [--install]
+amp module credential <module> <workload> [--subject S] [--out FILE]
 ```
 
 - It prints the credential once on stdout (the id and subject go to stderr). With `--out`, it writes the credential to FILE, readable by its owner only; if FILE already holds one it is kept and nothing is minted, so a bootstrap step can run on every start.
 - `--subject` names who uses it (default: the workload's name). Tokens carry it as their subject.
-- `--install` first installs the module if it was never installed (or was purged), so a data plane's bootstrap step turns its module on. One that was disabled or uninstalled stays off, and with a [`modules:` list](#operating-modules) declared nothing is installed: the list decides. If you declare it with `AMP_MODULES` on `amp-api`, set that on `observability-credential` too.
 - The module must be active. Only a hash of the secret is stored, in `workload_credentials`.
 - A module mints its own with `rt.IssueCredential(ctx, modkit.CredentialRequest{Workload, Subject, OrgID})`, for example one per registered runtime, and revokes one with `rt.RevokeCredential`. Revoking refuses the credential's next heartbeat and drops its instances from health; tokens already issued stay valid until they expire. Purging a module (`amp module uninstall --purge`) revokes all its credentials.
 
@@ -583,7 +582,7 @@ amp module install <name> [--with-deps]
 amp module enable <name>
 amp module disable <name>
 amp module uninstall <name> [--purge]
-amp module credential <name> <workload> [--subject S] [--out FILE] [--install]
+amp module credential <name> <workload> [--subject S] [--out FILE]
 amp module health [<name>]
 ```
 
@@ -660,8 +659,7 @@ The contract follows the public proof of concept, [a5anka/amp-modular-poc](https
 | [A workload checks core-signed tokens itself, offline](observability.md#how-the-key-is-checked), against the core's public keys (`/auth/external/jwks.json`) from a file it keeps; it refuses an unknown key without fetching | amp-observer checks a user token on every request without calling amp, so reads go on while amp-api is down, and no request makes it fetch keys. |
 | [A module's data plane as its own binary under `cmd/`](#the-observability-module) (`cmd/amp-observability`), linking only `pkg/` and the module's data-plane packages, kept out of `cmd/amp` and `cmd/amp-core` by a test | Span content never passes through amp-api, so a data plane can run in the customer's network. The PoC's precedent: `cmd/amp-eval-worker`, a workload binary outside the core. |
 | [The trial organization exists at `Activate`](#activate-and-the-runtime) | Lite is multi-organization and sets organizations up on first use; a module that seeds rows for the trial organization (the gateway's bundled gateway) needs it to exist before its routes are mounted. |
-| [Distribution default modules](#what-a-module-is) | A full install should run the AI Gateway without an operator step, as before it was a module, while `amp module disable` or `uninstall` still sticks across restarts; a reconciled default list would undo those on every boot. |
-| [`amp module credential --install`](#credentials) | An operator who starts a module's data plane has chosen to use the module, so a separate install step would only be one more thing to miss. It is the same data-only install, and disabling or uninstalling still sticks. |
+| [Distribution default modules](#what-a-module-is) | A full install should run the AI Gateway, as before it was a module, and observability without an operator step, while `amp module disable` or `uninstall` still sticks across restarts; a reconciled default list would undo those on every boot. |
 | [Document metadata helpers](#document-metadata): `AnnotationProjectID`, `AnnotationAgent`, `ProjectOf`, `AgentOf`, `ProjectAnnotations`, `AgentAnnotations`, `CheckAnnotations`, `CheckAgentAnnotations` | The core and the modules share one document shape. The contract owns which annotations a document may carry and how an agent-scoped one is checked, so every module refuses the same keys and reports the same errors. |
 | [Core capabilities](#capabilities) (`identity.directory/v1`) | A module reaches a core service through a versioned contract instead of a core import. The proof of concept has only module-to-module capabilities. |
 
