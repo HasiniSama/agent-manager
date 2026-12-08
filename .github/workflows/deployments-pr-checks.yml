@@ -154,12 +154,15 @@ jobs:
                 'otel-collector observability-collector-files true' \
                 'otel-collector observability-keys true' | sort)"
             # The schema step and amp-observer: read-only root
-            # filesystems, no password in their environment, and
-            # amp-observer as 1000, the credential's owner.
+            # filesystems, no password in their environment but the admin
+            # login's in the schema step's, and amp-observer as 1000, the
+            # credential's owner.
             for svc in observability-migrate amp-observer observability-credential; do
               test "$(jq -r --arg s "$svc" '.services[$s].read_only' <<<"$cfg")" = true
-              test -z "$(jq -r --arg s "$svc" '.services[$s].environment // {} | keys[] | select(test("PASSWORD$|SECRET$|TOKEN$"))' <<<"$cfg")"
+              test -z "$(jq -r --arg s "$svc" '.services[$s].environment // {} | keys[] | select(test("PASSWORD$|SECRET$|TOKEN$"))' <<<"$cfg" |
+                if [ "$svc" = observability-migrate ]; then grep -vx MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD; else cat; fi)"
             done
+            test "$(jq -r '[.services | to_entries[] | select(.value.environment // {} | keys | any(test("CLICKHOUSE_ADMIN"))) | .key] | join(",")' <<<"$cfg")" = observability-migrate
             test "$(jq -r '.services["amp-observer"].user' <<<"$cfg")" = 1000:1000
             # The skip setting, unset, renders as true, for amp-observer alone.
             test "$(jq -r '[.services | to_entries[] | .key as $s

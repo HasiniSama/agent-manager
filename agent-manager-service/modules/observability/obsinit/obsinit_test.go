@@ -167,9 +167,9 @@ func gidOf(t *testing.T, path string) uint32 {
 	return info.Sys().(*syscall.Stat_t).Gid
 }
 
-// TestEachPasswordOnlyInItsReadersFolder: a password is in one file, in its
-// reader's folder, mode 0600 and given to that reader's owner; every folder
-// opens only to its owner.
+// TestEachPasswordOnlyInItsReadersFolder: a password is only in its reader's
+// folder and the schema step's, mode 0600 and given to that folder's owner;
+// every folder opens only to its owner.
 func TestEachPasswordOnlyInItsReadersFolder(t *testing.T) {
 	owners, gids := distinctOwners(t)
 	if owners == nil {
@@ -192,14 +192,20 @@ func TestEachPasswordOnlyInItsReadersFolder(t *testing.T) {
 			}
 			return err
 		}))
-		want := filepath.Join(l.Dir, passwordFile(l.Name))
-		assert.Equal(t, []string{want}, holders, "files holding the %s password", l.Name)
-		info, err := os.Stat(filepath.Join(dir, want))
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), want)
-		if owners != nil {
-			assert.Equal(t, gids[l.Dir], gidOf(t, filepath.Join(dir, want)), "%s's group", want)
+		dirs := []string{l.Dir, MigrateDir}
+		slices.Sort(dirs)
+		var want []string
+		for _, d := range slices.Compact(dirs) {
+			f := filepath.Join(d, passwordFile(l.Name))
+			want = append(want, f)
+			info, err := os.Stat(filepath.Join(dir, f))
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), f)
+			if owners != nil {
+				assert.Equal(t, gids[d], gidOf(t, filepath.Join(dir, f)), "%s's group", f)
+			}
 		}
+		assert.Equal(t, want, holders, "files holding the %s password", l.Name)
 	}
 	for f, d := range map[string]string{
 		filepath.Join(MigrateDir, SettingsFile): MigrateDir, filepath.Join(StoreDir, "users"): StoreDir,

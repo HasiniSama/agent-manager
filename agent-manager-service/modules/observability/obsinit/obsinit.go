@@ -45,8 +45,8 @@ const (
 	// QueryDir is amp-observer's: the passwords of the store logins
 	// it reads and deletes spans with, and its settings.
 	QueryDir = "query"
-	// MigrateDir is the schema step's: the password of the store login it
-	// migrates with, and its settings.
+	// MigrateDir is the schema step's: every login's password, as it creates
+	// the logins too, and its settings.
 	MigrateDir = "migrate"
 	// StoreDir is the trace store's. It never holds a password.
 	StoreDir = "store"
@@ -87,7 +87,7 @@ const SettingsFile = "settings.yaml"
 type Login struct {
 	// Name names the password's file, <Name>-password.
 	Name string
-	// Dir is the folder of the password's one reader: QueryDir, MigrateDir or CollectorDir.
+	// Dir is the folder of who logs in with it: QueryDir, MigrateDir or CollectorDir.
 	Dir string
 }
 
@@ -138,8 +138,8 @@ type Config struct {
 
 // Write writes the files into dir, each mode 0600 in a folder only its owner
 // may open: each login's password, generated on the first run and kept
-// afterwards, only into its reader's folder, the store's users and setup
-// files, the settings files and the collector's config. It gives the keys
+// afterwards, only into its reader's folder and the schema step's, the
+// store's users and setup files, the settings files and the collector's config. It gives the keys
 // folder to amp-observer's owner but never writes in it.
 func Write(cfg Config, dir string) error {
 	for _, d := range privateDirs {
@@ -160,6 +160,12 @@ func Write(cfg Config, dir string) error {
 		passwords[l.Name] = strings.TrimRight(string(p), "\r\n")
 		if passwords[l.Name] == "" {
 			return fmt.Errorf("%s password: %s is blank; delete it to have a new one generated", l.Name, filepath.Join(l.Dir, passwordFile(l.Name)))
+		}
+		if l.Dir == MigrateDir {
+			continue
+		}
+		if err := initfiles.WriteFile(filepath.Join(dir, MigrateDir, passwordFile(l.Name)), p, 0o600, cfg.Owners[MigrateDir]); err != nil {
+			return fmt.Errorf("%s password: %w", l.Name, err)
 		}
 	}
 	for _, u := range []*UsersFile{cfg.Store.UsersFile, cfg.Store.SetupFile} {

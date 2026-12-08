@@ -185,6 +185,70 @@ func TestStoreSuite(t *testing.T) {
 	})
 }
 
+// TestCreateLoginsOnAServer: logins named as in users.xml but for their prefix
+// are created once, with their grants, and never replaced.
+func TestCreateLoginsOnAServer(t *testing.T) {
+	e := clickhouseEnv(t)
+	ctx := context.Background()
+	passwords := map[string]string{"migrator": "m-1", "writer": "w-1", "reader": "r-1", "cleaner": "c-1"}
+	file := func() []byte {
+		f, err := UsersFile("", passwords)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []byte(strings.ReplaceAll(string(f), "amp_", "amptest_"))
+	}
+	drop := func() {
+		for name := range passwords {
+			if err := e.admin.exec(ctx, "DROP USER IF EXISTS amptest_"+name, nil); err != nil {
+				t.Error(err)
+			}
+		}
+		if err := e.admin.exec(ctx, "DROP SETTINGS PROFILE IF EXISTS amptest_reader_profile", nil); err != nil {
+			t.Error(err)
+		}
+	}
+	drop()
+	t.Cleanup(drop)
+
+	cfg := LoginsConfig{URL: e.url, Passwords: passwords}
+	if _, err := createLogins(ctx, cfg, file()); err == nil || !strings.Contains(err.Error(), "to an admin login") {
+		t.Fatalf("with no admin login: %v", err)
+	}
+	cfg.AdminUser, cfg.AdminPassword = e.admin.user, e.admin.password+"x"
+	if _, err := createLogins(ctx, cfg, file()); err == nil || !strings.Contains(err.Error(), "refused the admin login") {
+		t.Fatalf("with a wrong admin password: %v", err)
+	}
+	cfg.AdminPassword = e.admin.password
+	if created, err := createLogins(ctx, cfg, file()); err != nil || len(created) != 4 {
+		t.Fatalf("createLogins = %v, %v; want four logins", created, err)
+	}
+	reader, err := newClient(e.url, DefaultDatabase, "amptest_reader", "r-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.exec(ctx, "SELECT count() FROM "+Table, nil); err != nil {
+		t.Errorf("the reader can't read spans: %v", err)
+	}
+	if err := reader.exec(ctx, "SELECT count() FROM system.users", nil); err == nil {
+		t.Error("the reader can read ClickHouse's users")
+	}
+
+	cfg.AdminUser, cfg.AdminPassword = "", ""
+	if created, err := createLogins(ctx, cfg, file()); err != nil || len(created) != 0 {
+		t.Fatalf("again, with no admin login = %v, %v; want nothing to do", created, err)
+	}
+
+	cfg.AdminUser, cfg.AdminPassword = e.admin.user, e.admin.password
+	passwords["reader"] = "r-2"
+	if _, err := createLogins(ctx, cfg, file()); err == nil || !strings.Contains(err.Error(), "already has the logins amptest_reader") {
+		t.Fatalf("with another reader password: %v", err)
+	}
+	if err := reader.exec(ctx, "SELECT 1", nil); err != nil {
+		t.Errorf("the reader's password was changed: %v", err)
+	}
+}
+
 func TestUserGrants(t *testing.T) {
 	e := clickhouseEnv(t)
 	ctx := context.Background()
@@ -710,7 +774,7 @@ func (e testEnv) queryService(t *testing.T) (core querytest.Signer, get func(pat
 		t.Fatal(err)
 	}
 	users := query.UserTokens{Keys: keys, Issuers: []string{querytest.Issuer}, Audiences: []string{querytest.Audience}}
-	srv := httptest.NewServer(query.NewServer(e.readerStore(t), users, nil, slog.New(slog.DiscardHandler)).Handler())
+	srv := httptest.NewServer(query.NewServer(e.readerStore(t), users, nil, nil, slog.New(slog.DiscardHandler)).Handler())
 	t.Cleanup(srv.Close)
 	return core, func(path, token string) (int, []byte) {
 		t.Helper()

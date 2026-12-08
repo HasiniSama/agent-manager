@@ -104,11 +104,9 @@ func (c *client) do(ctx context.Context, sql string, params map[string]string) (
 	if err != nil {
 		return nil, err
 	}
+	// Basic auth, as a plain header would lose a password's outer spaces.
 	if c.user != "" {
-		req.Header.Set("X-ClickHouse-User", c.user)
-	}
-	if c.password != "" {
-		req.Header.Set("X-ClickHouse-Key", c.password)
+		req.SetBasicAuth(c.user, c.password)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

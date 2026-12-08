@@ -155,6 +155,7 @@ jobs:
           docker run -d --name "$CH_CONTAINER" \
             -e CLICKHOUSE_USER=admin \
             -e CLICKHOUSE_PASSWORD=admin \
+            -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
             -e AMP_CLICKHOUSE_MIGRATOR_PASSWORD=migrator \
             -e AMP_CLICKHOUSE_WRITER_PASSWORD=writer \
             -e AMP_CLICKHOUSE_READER_PASSWORD=reader \

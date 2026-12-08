@@ -505,8 +505,8 @@ func TestInitRendersTheCollectorConfigFromSettings(t *testing.T) {
 }
 
 // TestInitGivesEachReaderOnlyItsPasswords: amp-observer's folder holds
-// the reader and cleaner passwords, the schema step's only the migrator's,
-// the collector's only the writer's, and the store's and the keys folder
+// the reader and cleaner passwords, the schema step's all four, the
+// collector's only the writer's, and the store's and the keys folder
 // none.
 func TestInitGivesEachReaderOnlyItsPasswords(t *testing.T) {
 	clearSettings(t)
@@ -517,7 +517,7 @@ func TestInitGivesEachReaderOnlyItsPasswords(t *testing.T) {
 	}
 	for folder, want := range map[string][]string{
 		"query":     {"cleaner-password", "reader-password"},
-		"migrate":   {"migrator-password"},
+		"migrate":   {"cleaner-password", "migrator-password", "reader-password", "writer-password"},
 		"collector": {"writer-password"},
 		"store":     nil,
 		"keys":      nil,

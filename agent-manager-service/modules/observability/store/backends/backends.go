@@ -19,6 +19,7 @@
 package backends
 
 import (
+	"context"
 	"strings"
 
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/obsinit"
@@ -57,6 +58,9 @@ type Backend struct {
 	// SchemaReader returns the store's schema as the reader login, to check
 	// what was applied.
 	SchemaReader func(config func(string) string) (store.Schema, error)
+	// CreateLogins creates the logins the store doesn't have yet, as an admin
+	// login, and returns their names.
+	CreateLogins func(ctx context.Context, config func(string) string) ([]string, error)
 	// Migrator returns the store's schema, as the login that applies it.
 	Migrator func(config func(string) string) (store.Schema, error)
 	// Init returns what `amp-observability init` writes for the store.

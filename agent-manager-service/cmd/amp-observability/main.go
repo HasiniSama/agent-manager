@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -45,7 +46,8 @@ Commands:
   init DIR   write the data plane's files into DIR, one folder per reader
   sql [DIR]  do the same (DIR is /out unless given), then print the SQL that
              creates the logins on your own trace store
-  migrate    apply the trace store's schema
+  migrate    create the trace store's logins, the first time, and apply its
+             schema
   serve      run amp-observer, which serves traces to signed-in users
 
 Settings come from --config, a YAML file of keys and values, and from
@@ -243,7 +245,8 @@ func fileOwners(config func(string) string) (map[string]*initfiles.Owner, error)
 	return owners, errors.Join(errs...)
 }
 
-// migrate applies the configured store's schema and says what it did.
+// migrate creates the configured store's missing logins, applies its schema
+// and says what it did.
 func migrate(ctx context.Context, stdout io.Writer, config func(string) string) error {
 	b := backends.Pick(config)
 	if b == nil {
@@ -262,6 +265,17 @@ func migrate(ctx context.Context, stdout io.Writer, config func(string) string) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, migrateTimeout)
 	defer cancel()
+	if b.CreateLogins != nil {
+		created, err := b.CreateLogins(ctx, config)
+		if err != nil {
+			return err
+		}
+		if len(created) > 0 {
+			if _, err := fmt.Fprintf(stdout, "observability: created the %s logins %s\n", b.Name, strings.Join(created, ", ")); err != nil {
+				return err
+			}
+		}
+	}
 	res, err := store.Migrate(ctx, s)
 	if err != nil {
 		return fmt.Errorf("observability: %w", err)

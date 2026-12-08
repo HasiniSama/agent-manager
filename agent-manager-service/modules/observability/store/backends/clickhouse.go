@@ -17,10 +17,13 @@
 package backends
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/obsinit"
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/store"
@@ -37,6 +40,7 @@ var clickHouse = Backend{
 	Open:         clickHouseOpen,
 	Cleaner:      clickHouseCleaner,
 	SchemaReader: clickHouseSchemaReader,
+	CreateLogins: clickHouseCreateLogins,
 	Migrator:     clickHouseMigrator,
 	Init:         clickHouseInit,
 }
@@ -127,6 +131,9 @@ var clickHouseSettings = []Setting{
 	{Key: "clickhouse.cleaner-password", Description: "The cleaner login's password.", Secret: true},
 	{Key: "clickhouse.migrator-user", Description: "The login that applies the schema; used only by `amp-observability migrate`."},
 	{Key: "clickhouse.migrator-password", Description: "The migrator login's password.", Secret: true},
+	{Key: "clickhouse.writer-password", Description: "The password of the login the collector writes spans as; used only by `amp-observability migrate`, to create that login.", Secret: true},
+	{Key: "clickhouse.admin-user", Description: "An admin login that `amp-observability migrate` creates the other logins with, needed only the first time. It never changes a login that is already there."},
+	{Key: "clickhouse.admin-password", Description: "The admin login's password.", Secret: true},
 	{Key: "clickhouse.ttl-days", Default: strconv.Itoa(defaultTTLDays), Description: "Days ClickHouse keeps spans; applied by `amp-observability migrate`. A change applies only to spans written or merged after the next migrate."},
 }
 
@@ -217,6 +224,36 @@ func clickHouseMigrator(config func(string) string) (store.Schema, error) {
 		return nil, fmt.Errorf("observability: %w", err)
 	}
 	return s, nil
+}
+
+// clickHouseCreateLogins creates the logins ClickHouse doesn't have yet. With
+// neither their passwords nor an admin login, the operator made them.
+func clickHouseCreateLogins(ctx context.Context, config func(string) string) ([]string, error) {
+	passwords := map[string]string{}
+	var missing []string
+	for name, key := range map[string]string{
+		"migrator": "clickhouse.migrator-password", "writer": "clickhouse.writer-password",
+		"reader": "clickhouse.password", "cleaner": "clickhouse.cleaner-password",
+	} {
+		if passwords[name] = config(key); passwords[name] == "" {
+			missing = append(missing, EnvName(key))
+		}
+	}
+	if len(missing) > 0 && config("clickhouse.admin-user") == "" {
+		return nil, nil
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return nil, fmt.Errorf("observability: creating the ClickHouse logins needs %s", strings.Join(missing, ", "))
+	}
+	created, err := clickhouse.CreateLogins(ctx, clickhouse.LoginsConfig{
+		URL: config("clickhouse.url"), Database: config("clickhouse.database"), Passwords: passwords,
+		AdminUser: config("clickhouse.admin-user"), AdminPassword: config("clickhouse.admin-password"),
+	})
+	if err != nil {
+		return created, fmt.Errorf("observability: %w", err)
+	}
+	return created, nil
 }
 
 // ttlDays is the configured span retention in days.

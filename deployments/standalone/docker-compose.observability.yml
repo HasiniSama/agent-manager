@@ -63,14 +63,20 @@ services:
       - observability-keys:/out/keys
     network_mode: none
 
-  # Applies the trace store's schema as the migrator login, which nothing
-  # else holds. It reads only its own folder.
+  # Creates the trace store's logins as your admin login, which nothing else
+  # gets and only the first start needs, and applies the schema as the
+  # migrator login. It reads only its own folder.
   observability-migrate:
     <<: *observability-image
     user: *migrate-user
     command: ["migrate", "--config", "/amp/migrate/settings.yaml"]
     environment:
+      MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_USER: ${MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_USER:-}
+      MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD: ${MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD:-}
       MODULE_OBSERVABILITY_CLICKHOUSE_MIGRATOR_PASSWORD_FILE: /amp/migrate/migrator-password
+      MODULE_OBSERVABILITY_CLICKHOUSE_WRITER_PASSWORD_FILE: /amp/migrate/writer-password
+      MODULE_OBSERVABILITY_CLICKHOUSE_PASSWORD_FILE: /amp/migrate/reader-password
+      MODULE_OBSERVABILITY_CLICKHOUSE_CLEANER_PASSWORD_FILE: /amp/migrate/cleaner-password
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     read_only: true

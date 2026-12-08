@@ -83,6 +83,9 @@ Set `otlp-endpoint` and `query-url` in the observability module's config in `amp
 | `clickhouse.cleaner-password` | `MODULE_OBSERVABILITY_CLICKHOUSE_CLEANER_PASSWORD` |  | The cleaner login's password. **Secret.** |
 | `clickhouse.migrator-user` | `MODULE_OBSERVABILITY_CLICKHOUSE_MIGRATOR_USER` |  | The login that applies the schema; used only by `amp-observability migrate`. |
 | `clickhouse.migrator-password` | `MODULE_OBSERVABILITY_CLICKHOUSE_MIGRATOR_PASSWORD` |  | The migrator login's password. **Secret.** |
+| `clickhouse.writer-password` | `MODULE_OBSERVABILITY_CLICKHOUSE_WRITER_PASSWORD` |  | The password of the login the collector writes spans as; used only by `amp-observability migrate`, to create that login. **Secret.** |
+| `clickhouse.admin-user` | `MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_USER` |  | An admin login that `amp-observability migrate` creates the other logins with, needed only the first time. It never changes a login that is already there. |
+| `clickhouse.admin-password` | `MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD` |  | The admin login's password. **Secret.** |
 | `clickhouse.ttl-days` | `MODULE_OBSERVABILITY_CLICKHOUSE_TTL_DAYS` | `30` | Days ClickHouse keeps spans; applied by `amp-observability migrate`. A change applies only to spans written or merged after the next migrate. |
 | `query.file-owner` | `MODULE_OBSERVABILITY_QUERY_FILE_OWNER` |  | init: uid:gid amp-observer's folder and files and the keys folder are given, the user it runs as; unset, they are left as created. |
 | `migrate.file-owner` | `MODULE_OBSERVABILITY_MIGRATE_FILE_OWNER` |  | init: uid:gid the schema step's folder and files are given, the user it runs as; unset, they are left as created. |
