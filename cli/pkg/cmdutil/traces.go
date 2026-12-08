@@ -193,14 +193,16 @@ type unreachable struct{ clierr.CLIError }
 
 func (e unreachable) Unwrap() error { return e.CLIError }
 
-// transportError is err as a CLIError, unreachable when no server answered. A
-// refused certificate or a cancelled command doesn't mean that.
+// transportError is err as a CLIError, unreachable when no server answered, or
+// not in time. A refused certificate or a cancelled command doesn't mean that.
 func transportError(err error) error {
 	cerr := clierr.Newf(clierr.Transport, "%v", err)
 	var op *net.OpError
 	dial := errors.As(err, &op) && op.Op == "dial"
 	dropped := errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)
-	if (dial || dropped) && !errors.Is(err, context.Canceled) {
+	var nerr net.Error
+	timeout := errors.As(err, &nerr) && nerr.Timeout()
+	if (dial || dropped || timeout) && !errors.Is(err, context.Canceled) {
 		return unreachable{cerr}
 	}
 	return cerr

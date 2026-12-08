@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -30,6 +31,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/wso2/agent-manager/cli/pkg/clients/observersvc"
 	"github.com/wso2/agent-manager/cli/pkg/clierr"
@@ -180,6 +182,35 @@ func TestTracesWhileTheServerIsDown(t *testing.T) {
 			}
 			if _, err := f.Traces(ctx, "triage", "another"); err == nil {
 				t.Error("an agent never read before worked while the server is down")
+			}
+		})
+	}
+}
+
+// A server that takes the connection but never answers is down too.
+func TestTracesWhileTheServerHangs(t *testing.T) {
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = silent.Close() })
+	for scheme, client := range map[string]*http.Client{
+		"http":  {Timeout: 100 * time.Millisecond},
+		"https": {Transport: &http.Transport{TLSHandshakeTimeout: 100 * time.Millisecond}},
+	} {
+		t.Run(scheme, func(t *testing.T) {
+			f, _ := traceFactory(t, scheme+"://"+silent.Addr().String())
+			f.HTTPClient = func() *http.Client { return client }
+			if _, err := f.Traces(context.Background(), "triage", "bot"); !strings.Contains(strings.ToLower(fmt.Sprint(err)), "timeout") {
+				t.Fatalf("an agent never read before: err = %v, want a timeout", err)
+			}
+			file, key, err := f.savedTarget("triage", "bot")
+			if err != nil {
+				t.Fatal(err)
+			}
+			saveTarget(file, key, traceTarget{QueryURL: "http://localhost:9098", ProjectID: testProjectID, AgentID: testAgentID})
+			if _, err := f.Traces(context.Background(), "triage", "bot"); err != nil {
+				t.Errorf("an agent read before: %v", err)
 			}
 		})
 	}
