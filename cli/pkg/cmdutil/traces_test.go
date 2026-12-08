@@ -193,7 +193,7 @@ func TestTracesUsesNothingSavedWhileTheServerAnswers(t *testing.T) {
 }
 
 func TestTracesExplainsARefusal(t *testing.T) {
-	const setup, agent = "/m/observability/setup", "/api/v1/agents/bot"
+	const setup, project, agent = "/m/observability/setup", "/api/v1/projects/triage", "/api/v1/agents/bot"
 	for name, tc := range map[string]struct {
 		path    string
 		answer  answer
@@ -207,6 +207,7 @@ func TestTracesExplainsARefusal(t *testing.T) {
 		"a non-http URL":      {setup, answer{http.StatusOK, `{"queryUrl":"file:///etc/passwd"}`}, clierr.ServerInvalid, "must be an http(s) URL"},
 		"a URL with a login":  {setup, answer{http.StatusOK, `{"queryUrl":"http://user:pw@localhost:9098"}`}, clierr.ServerInvalid, "must be an http(s) URL"},
 		"a URL with a query":  {setup, answer{http.StatusOK, `{"queryUrl":"http://localhost:9098?x=1"}`}, clierr.ServerInvalid, "must be an http(s) URL"},
+		"unknown project":     {project, answer{http.StatusNotFound, `{"code":"PROJECT_NOT_FOUND","message":"project not found"}`}, "PROJECT_NOT_FOUND", "project not found"},
 		"unknown agent":       {agent, answer{http.StatusNotFound, `{"code":"AGENT_NOT_FOUND","message":"agent not found"}`}, "AGENT_NOT_FOUND", "agent not found"},
 		"an agent with no ID": {agent, answer{http.StatusOK, `{"metadata":{"name":"bot"}}`}, clierr.ServerInvalid, "no uid"},
 	} {
@@ -223,6 +224,19 @@ func TestTracesExplainsARefusal(t *testing.T) {
 				t.Errorf("err = %s %q, want %s %q", cerr.Code, cerr.Message, tc.code, tc.message)
 			}
 		})
+	}
+}
+
+func TestTracesRefusesNamesThatArePaths(t *testing.T) {
+	s := newTraceServers(t)
+	f, _ := traceFactory(t, s.amp.URL)
+	for _, names := range [][2]string{{"", "bot"}, {"../x", "bot"}, {"triage", ""}, {"triage", "bot/../x"}} {
+		if _, err := f.Traces(context.Background(), names[0], names[1]); err == nil {
+			t.Errorf("project %q, agent %q: accepted", names[0], names[1])
+		}
+	}
+	if len(s.ampAuth) != 0 {
+		t.Errorf("the server got %d requests, want none", len(s.ampAuth))
 	}
 }
 
