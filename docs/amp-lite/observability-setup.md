@@ -110,7 +110,7 @@ Saved traces stay in ClickHouse until they're 30 days old.
 
 ## Create the ClickHouse logins yourself
 
-Do this instead of putting an admin login in `.env`.
+Do this instead of putting an admin login in `.env`. Don't do it on a ClickHouse that another Agent Manager uses: it replaces that one's logins.
 
 1. Put only the address in `.env`.
 2. Make the SQL file. It holds hashes of the logins' passwords, not the passwords.
