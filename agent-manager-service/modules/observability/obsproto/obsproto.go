@@ -19,10 +19,7 @@
 // imports only the standard library, so the data plane never links amp.
 package obsproto
 
-import (
-	"strings"
-	"time"
-)
+import "time"
 
 // Protocol is the version observability-query speaks in its heartbeats.
 const Protocol = "amp-observability/v1"
@@ -39,17 +36,13 @@ const UserTracesScope = "amp:" + Module + ":trace:read"
 
 // Scopes of the tokens the core issues for the module.
 const (
-	// ScopeTracesRead is a read token's: it reads one agent's traces from
-	// observability-query. No internal route accepts it.
-	ScopeTracesRead = "traces.read"
 	// ScopeTracesDelete is observability-query's: it leases span deletes.
 	ScopeTracesDelete = "traces.delete"
 	// ScopeHealthReport is observability-query's: it reports the store's health.
 	ScopeHealthReport = "health.report"
 )
 
-// The core's workload tokens, which read tokens are: observability-query
-// checks each against the keys file.
+// The core's workload tokens.
 const (
 	// TokenIssuer is every workload token's iss.
 	TokenIssuer = "agent-manager-service/workload"
@@ -57,28 +50,6 @@ const (
 	TokenType = "amp-workload+jwt"
 	// TokenAudience is the module's audience; a token for the module includes it.
 	TokenAudience = "amp-module:" + Module
-)
-
-// UserSubject is a read token's subject: the signed-in principal it was
-// minted for, as user:<principal>.
-func UserSubject(principal string) string { return "user:" + principal }
-
-// IsUserSubject reports whether subject is a read token's, not a workload's.
-func IsUserSubject(subject string) bool {
-	p, ok := strings.CutPrefix(subject, "user:")
-	return ok && p != ""
-}
-
-// Claims a read token carries besides the organization (the token's org_id):
-// the IDs it reads and the names they resolved to.
-const (
-	ClaimProjectID     = "project_id"
-	ClaimAgentID       = "agent_id"
-	ClaimEnvironmentID = "environment_id"
-	ClaimOrg           = "org"
-	ClaimProject       = "project"
-	ClaimAgent         = "agent"
-	ClaimEnvironment   = "environment"
 )
 
 // The module's internal routes for observability-query, under the module's

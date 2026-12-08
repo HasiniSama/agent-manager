@@ -1,7 +1,7 @@
 /*
 Observability module API
 
-The observability module's control routes, under `/m/observability`. Trace content is never served here: the console and amctl read traces from observability-query, at the query URL `GET /setup` gives, with a read token from `POST /read-token`.  The routes exist only while the module is active: they answer 404 before it is installed and after it is disabled.
+The observability module's control routes, under `/m/observability`. Trace content is never served here: the console and amctl read traces from observability-query, at the query URL `GET /setup` gives, with the Agent Manager sign-in token.  The routes exist only while the module is active: they answer 404 before it is installed and after it is disabled.
 
 API version: 1.0.0
 */
@@ -35,7 +35,7 @@ GetAgentSetup Where agents send traces, and where traces are read
 
 The OTLP/HTTP endpoint agents send their spans to, with their agent key as
 `Authorization: Bearer` (the module's `otlp-endpoint` setting), and the URL of
-observability-query, where traces are read with a read token (`query-url`). Any
+observability-query, where traces are read with a sign-in token (`query-url`). Any
 signed-in user of the organization may read it.
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().

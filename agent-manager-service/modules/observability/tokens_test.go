@@ -37,9 +37,8 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/services"
 )
 
-// TestObsprotoNamesTheCoresWorkloadTokens: the issuer, type and audience
-// observability-query checks are what the core's signer puts in a workload
-// token for this module.
+// TestObsprotoNamesTheCoresWorkloadTokens: the issuer, type and audience are
+// what the core's signer puts in a workload token for this module.
 func TestObsprotoNamesTheCoresWorkloadTokens(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -72,7 +71,7 @@ func TestObsprotoNamesTheCoresWorkloadTokens(t *testing.T) {
 		t.Fatal("the core's token service signs no workload tokens")
 	}
 	raw, _, err := signer.IssueWorkload(modkit.Workload{
-		Module: obsproto.Module, Subject: obsproto.UserSubject("u1"), Scopes: []string{obsproto.ScopeTracesRead},
+		Module: obsproto.Module, Subject: QueryWorkload, Scopes: []string{obsproto.ScopeHealthReport},
 	}, time.Minute)
 	if err != nil {
 		t.Fatal(err)

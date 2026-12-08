@@ -1,7 +1,7 @@
 /*
 Observability module API
 
-The observability module's control routes, under `/m/observability`. Trace content is never served here: the console and amctl read traces from observability-query, at the query URL `GET /setup` gives, with a read token from `POST /read-token`.  The routes exist only while the module is active: they answer 404 before it is installed and after it is disabled.
+The observability module's control routes, under `/m/observability`. Trace content is never served here: the console and amctl read traces from observability-query, at the query URL `GET /setup` gives, with the Agent Manager sign-in token.  The routes exist only while the module is active: they answer 404 before it is installed and after it is disabled.
 
 API version: 1.0.0
 */
@@ -21,7 +21,7 @@ var _ MappedNullable = &AgentSetup{}
 type AgentSetup struct {
 	// The OTLP/HTTP base URL, without `/v1/traces`. Agents send spans to `<otlpEndpoint>/v1/traces` with the `http/protobuf` protocol.
 	OtlpEndpoint string `json:"otlpEndpoint"`
-	// observability-query's URL, where traces are read with a read token.
+	// observability-query's URL, where traces are read with the sign-in token.
 	QueryUrl string `json:"queryUrl"`
 }
 

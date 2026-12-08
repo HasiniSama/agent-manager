@@ -68,7 +68,6 @@ func (module) Manifest() modkit.Manifest {
 			"AI Lead":             {PermTracesRead},
 			"Platform Engineer":   {PermTracesRead},
 		},
-		AuditActions: auditActions,
 		UI: &modkit.UI{Pages: []modkit.Page{
 			{ID: "ai-observability/traces", Permission: PermTracesRead},
 		}},
@@ -93,7 +92,7 @@ var workloads = []modkit.WorkloadSpec{
 			{Name: obsproto.EndpointDone, Path: obsproto.PathDone},
 			{Name: obsproto.EndpointReport, Path: obsproto.PathReport},
 		},
-		Description: "Serves trace content to read tokens, deletes a deleted agent's spans, reports the trace store's health and keeps the keys file the collector reads; the only holder of the store's reader and cleaner logins",
+		Description: "Serves traces, deletes a deleted agent's spans, reports the trace store's health and keeps the keys file the collector reads; the only holder of the store's reader and cleaner logins",
 	},
 }
 
