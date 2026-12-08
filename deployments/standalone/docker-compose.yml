@@ -112,6 +112,8 @@ services:
     networks:
       amp:
         aliases: ["${THUNDER_HOST:-thunder.amp.localhost}"]
+      # Where amp-observer reaches it, for its public keys.
+      observability-core: {}
     restart: unless-stopped
 
   # --- Agent Manager ------------------------------------------------------------
@@ -172,9 +174,9 @@ services:
       test: ["CMD", "amp", "health"]
       interval: 3s
       retries: 60
-    # The observability ones are always here, so turning observability on
-    # never recreates amp-api.
-    networks: [amp, observability-core, observability-refresher]
+    # observability-core is always here, so turning observability on never
+    # recreates amp-api.
+    networks: [amp, observability-core]
     restart: unless-stopped
 
   # --- AI Gateway -----------------------------------------------------------------

@@ -155,7 +155,7 @@ check agent-kinds 404 "$(code "${A[@]}" "$B/agent-kinds")"
 check monitors 404 "$(code "${A[@]}" "$B/projects/$P/agents/$AG/monitors")"
 check evaluators 404 "$(code "${A[@]}" "$B/evaluators")"
 check module-route-404 404 "$(code "${A[@]}" "$API/m/testmod/whoami")"
-# Trace content is served by observability-query, outside amp: amp-api has no
+# Trace content is served by amp-observer, outside amp: amp-api has no
 # trace routes, whether or not the observability module is installed.
 OBS=$API/m/observability/traces
 WINDOW="startTime=2026-01-01T00:00:00Z&endTime=2026-01-02T00:00:00Z"

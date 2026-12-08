@@ -65,7 +65,7 @@ func notFound(what string) error {
 	return &statusError{status: http.StatusNotFound, msg: what + " not found"}
 }
 
-// traceQuery parses a trace list or export request: its token's scope, the
+// traceQuery parses a trace list or export request: its scope, the
 // window, and the filters and paging as a store query.
 func (h handlers) traceQuery(r *http.Request, limit int) (store.Scope, window, store.TraceQuery, error) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
@@ -143,7 +143,7 @@ func (h handlers) exportTraces(w http.ResponseWriter, r *http.Request) {
 			StartTime: window.start, EndTime: window.end, Limit: maxExportSpans, SortOrder: "asc", IncludeAttributes: true,
 		})
 		if err != nil {
-			h.log.WarnContext(ctx, "observability-query: export left out traces",
+			h.log.WarnContext(ctx, "amp-observer: export left out traces",
 				"org", s.OrgID, "agent", s.AgentID, "traces", len(ids), "error", err)
 			resp.FailedTraceIDs = append(resp.FailedTraceIDs, ids...)
 			continue
@@ -292,7 +292,7 @@ func (h handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusUnauthorized, "the token names no organization")
 	default:
 		s := scopeFrom(r.Context())
-		h.log.ErrorContext(r.Context(), "observability-query: trace read failed",
+		h.log.ErrorContext(r.Context(), "amp-observer: trace read failed",
 			"route", r.Pattern, "org", s.OrgID, "agent", s.AgentID, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to read traces")
 	}
@@ -352,7 +352,7 @@ func (h handlers) ok(w http.ResponseWriter, r *http.Request, v any) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		s := scopeFrom(r.Context())
-		h.log.ErrorContext(r.Context(), "observability-query: encode response failed",
+		h.log.ErrorContext(r.Context(), "amp-observer: encode response failed",
 			"route", r.Pattern, "org", s.OrgID, "agent", s.AgentID, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to encode the response")
 		return

@@ -187,7 +187,7 @@ func TestExportCmd_RejectsCursor(t *testing.T) {
 
 // The default list and export send exactly the scope, window, limit and sort they sent before.
 func TestTracesCmd_DefaultRequestsUnchanged(t *testing.T) {
-	want := []string{"agent", "endTime", "limit", "organization", "project", "sortOrder", "startTime"}
+	want := []string{"endTime", "limit", "sortOrder", "startTime"}
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -446,7 +446,7 @@ func TestListTraces_JSONCursorPages(t *testing.T) {
 	}
 }
 
-// queryPagingServer serves ids in pages of limit as observability-query
+// queryPagingServer serves ids in pages of limit as amp-observer
 // does: paging in a pagination object, with the total, and a cursor while more remain.
 func queryPagingServer(ids []string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -476,7 +476,7 @@ func queryPagingServer(ids []string) http.HandlerFunc {
 	}
 }
 
-// amctl pages observability-query's list by its nextCursor and reports its total.
+// amctl pages amp-observer's list by its nextCursor and reports its total.
 func TestListTraces_PagesTheQueryServicesCursor(t *testing.T) {
 	ids := []string{"trace-a", "trace-b", "trace-c"}
 	args := append(slices.Clone(listArgs), "--limit", "2", "--start", testStart, "--end", testEnd)
@@ -549,7 +549,7 @@ func TestShellQuote(t *testing.T) {
 }
 
 // The --show-models, --show-tools and --show-mcp-servers columns fill from the
-// lists observability-query sends on every trace; a trace with none shows "-".
+// lists amp-observer sends on every trace; a trace with none shows "-".
 func TestListTraces_ShowColumnsFromTheQueryService(t *testing.T) {
 	none := []string{}
 	body := map[string]any{

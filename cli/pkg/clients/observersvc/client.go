@@ -35,6 +35,8 @@ type Client struct {
 	apiPrefix  string
 	httpClient *http.Client
 	editor     RequestEditorFn
+	projectID  string
+	agentID    string
 }
 
 type Option func(*Client)
@@ -54,9 +56,15 @@ func WithRequestEditor(fn RequestEditorFn) Option {
 }
 
 // WithAPIPrefix sets the path every request starts with: /api/v1 (the
-// default) on the observer, empty on observability-query.
+// default) on the observer, empty on amp-observer.
 func WithAPIPrefix(prefix string) Option {
 	return func(c *Client) { c.apiPrefix = strings.TrimRight(prefix, "/") }
+}
+
+// WithAgent names the project and agent every request reads, by ID, as
+// amp-observer needs.
+func WithAgent(projectID, agentID string) Option {
+	return func(c *Client) { c.projectID, c.agentID = projectID, agentID }
 }
 
 // NewClient returns a Client for the observer at baseURL.
@@ -80,6 +88,13 @@ func (c *Client) URL() string { return c.baseURL }
 
 // do sends a request and decodes the JSON response into out.
 func (c *Client) do(ctx context.Context, method, path string, q url.Values, out any) error {
+	if c.agentID != "" {
+		if q == nil {
+			q = url.Values{}
+		}
+		q.Set("projectId", c.projectID)
+		q.Set("agentId", c.agentID)
+	}
 	u := c.baseURL + c.apiPrefix + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
@@ -121,17 +136,8 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, out 
 	return nil
 }
 
-// setCommonParams sets the scope, paging and filter params ListTraces and ExportTraces share.
+// setCommonParams sets the window, paging and filter params ListTraces and ExportTraces share.
 func setCommonParams(q url.Values, p *ListTracesParams) {
-	if p.Organization != "" {
-		q.Set("organization", p.Organization)
-	}
-	if p.Project != "" {
-		q.Set("project", p.Project)
-	}
-	if p.Agent != "" {
-		q.Set("agent", p.Agent)
-	}
 	setTimeRange(q, p.StartTime, p.EndTime)
 	if p.Limit != nil {
 		q.Set("limit", strconv.Itoa(*p.Limit))
@@ -202,7 +208,7 @@ func (c *Client) ListTraces(ctx context.Context, p *ListTracesParams) (*TraceOve
 	return &out.TraceOverviewResponse, nil
 }
 
-// queryPaging is the pagination object observability-query sends in place of
+// queryPaging is the pagination object amp-observer sends in place of
 // the observer's top-level paging fields.
 type queryPaging struct {
 	Total      *int   `json:"total"`
@@ -237,11 +243,6 @@ func (c *Client) ExportTraces(ctx context.Context, p *ExportTracesParams) (*Trac
 // GetTraceSpans lists a trace's spans.
 func (c *Client) GetTraceSpans(ctx context.Context, traceID string, p *GetTraceSpansParams) (*SpanListResponse, error) {
 	q := url.Values{}
-	if p.Organization != "" {
-		q.Set("organization", p.Organization)
-	}
-	setOptionalString(q, "project", p.Project)
-	setOptionalString(q, "agent", p.Agent)
 	setTimeRange(q, p.StartTime, p.EndTime)
 	if p.Limit != nil {
 		q.Set("limit", strconv.Itoa(*p.Limit))

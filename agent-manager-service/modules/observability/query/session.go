@@ -47,7 +47,7 @@ const (
 // token, the module is disabled, or the token was refused.
 var errStandBy = errors.New("standing by: the core refused the call")
 
-// Session keeps observability-query registered with the core: it heartbeats
+// Session keeps amp-observer registered with the core: it heartbeats
 // with its credential and keeps the short-lived token and the endpoint URLs
 // it gets back. While the core refuses heartbeats (the module disabled, the
 // credential revoked) it stands by with no token.
@@ -124,16 +124,16 @@ func (s *Session) beat(ctx context.Context) error {
 	if err != nil {
 		switch refused := status == http.StatusUnauthorized && code == obsproto.CredentialRefused; {
 		case refused && !s.refused:
-			s.log.Warn("observability-query: amp-api doesn't accept observability-query's credential; rerun observability-credential")
+			s.log.Warn("amp-observer: amp-api doesn't accept amp-observer's credential; rerun observability-credential")
 			s.refused = true
 		case !refused && s.connected:
-			s.log.Warn("observability-query: heartbeat refused, standing by", "error", err)
+			s.log.Warn("amp-observer: heartbeat refused, standing by", "error", err)
 		}
 		s.token, s.endpoints, s.connected = "", nil, false
 		return err
 	}
 	if !s.connected {
-		s.log.Info("observability-query: connected to the core", "instance", s.instance)
+		s.log.Info("amp-observer: connected to the core", "instance", s.instance)
 	}
 	s.token, s.endpoints, s.connected, s.refused = resp.Token, resp.Endpoints, true, false
 	return nil

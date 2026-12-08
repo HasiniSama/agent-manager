@@ -67,7 +67,7 @@ func loginName(name string) string { return "amp_" + name }
 // clickHouseInit is what init writes for ClickHouse: its logins' passwords,
 // its users file (users.xml with their hashes and its grants on the
 // configured database), the same logins as SQL for your own ClickHouse,
-// observability-query's and the schema step's settings, which name the reader
+// amp-observer's and the schema step's settings, which name the reader
 // and migrator logins, and the collector's exporter to that database, which
 // inserts as the writer login.
 func clickHouseInit(config func(string) string) (obsinit.Store, error) {
@@ -121,9 +121,9 @@ func databaseOr(db string) string {
 var clickHouseSettings = []Setting{
 	{Key: "clickhouse.url", Description: "ClickHouse HTTP URL the trace store is at: an http(s) URL with no login, query or fragment. Its certificate is verified for https; http sends the logins' passwords and spans unencrypted, so use it only on a private network."},
 	{Key: "clickhouse.database", Default: clickhouse.DefaultDatabase, Description: "The database the span table is in: letters, digits and underscores. The collector init configures writes to it, and the users file init writes grants on it."},
-	{Key: "clickhouse.user", Description: "The reader login, which observability-query reads traces as; required with url."},
+	{Key: "clickhouse.user", Description: "The reader login, which amp-observer reads traces as; required with url."},
 	{Key: "clickhouse.password", Description: "The reader login's password.", Secret: true},
-	{Key: "clickhouse.cleaner-user", Description: "The login observability-query deletes a deleted agent's spans as; unset, they are kept until the TTL."},
+	{Key: "clickhouse.cleaner-user", Description: "The login amp-observer deletes a deleted agent's spans as; unset, they are kept until the TTL."},
 	{Key: "clickhouse.cleaner-password", Description: "The cleaner login's password.", Secret: true},
 	{Key: "clickhouse.migrator-user", Description: "The login that applies the schema; used only by `amp-observability migrate`."},
 	{Key: "clickhouse.migrator-password", Description: "The migrator login's password.", Secret: true},

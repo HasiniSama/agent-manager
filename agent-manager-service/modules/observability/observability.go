@@ -15,7 +15,7 @@
 // under the License.
 
 // Package observability is an installable module for an organization's
-// traces. Their content is served by observability-query, outside amp.
+// traces. Their content is served by amp-observer, outside amp.
 package observability
 
 import (
@@ -68,7 +68,6 @@ func (module) Manifest() modkit.Manifest {
 			"AI Lead":             {PermTracesRead},
 			"Platform Engineer":   {PermTracesRead},
 		},
-		AuditActions: auditActions,
 		UI: &modkit.UI{Pages: []modkit.Page{
 			{ID: "ai-observability/traces", Permission: PermTracesRead},
 		}},
@@ -77,13 +76,12 @@ func (module) Manifest() modkit.Manifest {
 	}
 }
 
-// QueryWorkload is observability-query, the data plane's query service.
+// QueryWorkload is amp-observer, by its old name, which its credentials hold.
 const QueryWorkload = "observability-query"
 
-// workloads is observability-query, the only data-plane container that
+// workloads is amp-observer, the only data-plane container that
 // heartbeats. It is required: the module is degraded while none is connected.
-// The collector and the key refresher send no heartbeat, so they aren't
-// workloads.
+// The collector sends no heartbeat, so it isn't a workload.
 var workloads = []modkit.WorkloadSpec{
 	{
 		Name: QueryWorkload, Kind: modkit.WorkloadService, Trusted: true, Required: true,
@@ -94,7 +92,7 @@ var workloads = []modkit.WorkloadSpec{
 			{Name: obsproto.EndpointDone, Path: obsproto.PathDone},
 			{Name: obsproto.EndpointReport, Path: obsproto.PathReport},
 		},
-		Description: "Serves trace content to read tokens, deletes a deleted agent's spans and reports the trace store's health; the only holder of the store's reader and cleaner logins",
+		Description: "Serves traces, deletes a deleted agent's spans, reports the trace store's health and keeps the keys file the collector reads; the only holder of the store's reader and cleaner logins",
 	},
 }
 
@@ -133,7 +131,7 @@ func (module) Activate(_ context.Context, rt modkit.Runtime) error {
 
 var _ modkit.HealthReporter = module{}
 
-// Health is observability-query's newest report of the trace store; amp
+// Health is amp-observer's newest report of the trace store; amp
 // itself never reads the store.
 func (module) Health(ctx context.Context, rt modkit.Runtime) map[string]any {
 	return reports{db: rt.DB, log: rt.Logger()}.health(ctx, time.Now())

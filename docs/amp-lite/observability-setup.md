@@ -106,7 +106,7 @@ At first, only agents and browsers on the same machine can connect. To open it t
 
    ```bash
    docker compose up -d --wait
-   docker compose restart observability-query
+   docker compose restart amp-observer
    ```
 
 For production, also [set up a real certificate](observability.md#tls-to-amp-apis-internal-port).
@@ -116,7 +116,7 @@ For production, also [set up a real certificate](observability.md#tls-to-amp-api
 1. Remove the observability containers:
 
    ```bash
-   docker compose rm -sf otel-collector observability-query key-refresher observability-init observability-migrate observability-credential
+   docker compose rm -sf otel-collector amp-observer observability-init observability-migrate observability-credential
    ```
 
 2. In `.env`, delete the address after `MODULE_OBSERVABILITY_CLICKHOUSE_URL=`, and keep the line.
@@ -138,13 +138,13 @@ Traces already saved stay in ClickHouse until they're 30 days old.
 | Step 3 says `observability-credential` didn't complete | Run `docker compose logs observability-credential` to see why. If it says `not active`, observability is switched off: run `docker compose exec amp-api amp module install observability` and repeat step 3. If `amp.yaml` has a `modules:` list, add `observability` to it and run `docker compose restart amp-api` instead of that command. If it can't reach your PostgreSQL database, [give it the database password too](../../deployments/standalone/db/postgres/README.md). |
 | The console has no Traces page | Sign out and sign in again. |
 | An agent gets error 401 | Its key is wrong or expired. Make a new one: open the agent in the console and click **View API key**. |
-| Traces stop loading after Agent Manager's database was reset or restored | Run `docker compose up -d --wait`, then `docker compose restart observability-query`. |
+| Traces stop loading after Agent Manager's database was reset or restored | Run `docker compose up -d --wait`, then `docker compose restart amp-observer`. |
 
 ## Good to know
 
 - **Traces are kept for 30 days.** To change that, set `MODULE_OBSERVABILITY_CLICKHOUSE_TTL_DAYS` in `.env` and repeat step 3.
 - **Passwords never go in `.env`.** Agent Manager makes its own and keeps them in Docker volumes.
 - **Repeat steps 2 and 3** if you delete the Docker volumes (`docker compose down -v`).
-- **To move to another ClickHouse,** change the address, repeat steps 2 and 3, then run `docker compose restart otel-collector observability-query`.
+- **To move to another ClickHouse,** change the address, repeat steps 2 and 3, then run `docker compose restart otel-collector amp-observer`.
 
 More detail: [Traces](observability.md).

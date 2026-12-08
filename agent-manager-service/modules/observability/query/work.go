@@ -84,7 +84,7 @@ func (d *Deleter) once(ctx context.Context) bool {
 	err := d.session.Call(ctx, obsproto.EndpointLease, obsproto.LeaseRequest{Max: obsproto.MaxLease}, &lease)
 	if err != nil {
 		if !errors.Is(err, errStandBy) && ctx.Err() == nil {
-			d.log.Warn("observability-query: leasing span deletes failed", "error", err)
+			d.log.Warn("amp-observer: leasing span deletes failed", "error", err)
 		}
 		return false
 	}
@@ -107,7 +107,7 @@ func (d *Deleter) once(ctx context.Context) bool {
 func (d *Deleter) run(ctx context.Context, task obsproto.DeleteTask) bool {
 	left := task.LeaseExpires.Sub(d.now())
 	if left <= 0 {
-		d.log.Warn("observability-query: skipped a span delete whose lease had passed; it is leased again",
+		d.log.Warn("amp-observer: skipped a span delete whose lease had passed; it is leased again",
 			"task", task.ID, "org", task.OrgID, "agent", task.AgentID)
 		return false
 	}
@@ -115,21 +115,22 @@ func (d *Deleter) run(ctx context.Context, task obsproto.DeleteTask) bool {
 	err := d.cleaner.DeleteAgent(dctx, task.OrgID, task.AgentID)
 	cancel()
 	if err != nil {
-		d.log.Warn("observability-query: deleting an agent's spans failed; it is retried when its lease expires",
+		d.log.Warn("amp-observer: deleting an agent's spans failed; it is retried when its lease expires",
 			"task", task.ID, "org", task.OrgID, "agent", task.AgentID, "attempt", task.Attempt, "error", err)
 		return false
 	}
 	if err := d.session.Call(ctx, obsproto.EndpointDone, obsproto.DoneRequest{ID: task.ID, LeaseID: task.LeaseID}, nil); err != nil {
-		d.log.Warn("observability-query: marking a span delete done failed; it is repeated when its lease expires",
+		d.log.Warn("amp-observer: marking a span delete done failed; it is repeated when its lease expires",
 			"task", task.ID, "error", err)
 		return true
 	}
-	d.log.Info("observability-query: deleted an agent's spans", "task", task.ID, "org", task.OrgID, "agent", task.AgentID)
+	d.log.Info("amp-observer: deleted an agent's spans", "task", task.ID, "org", task.OrgID, "agent", task.AgentID)
 	return true
 }
 
 // Reporter reports the store's health to the core: whether it answers, its
-// newest span of the last day, and how old the keys file is.
+// newest span of the last day, and how long ago the keys were last fetched
+// good.
 type Reporter struct {
 	session *Session
 	name    string
@@ -154,7 +155,7 @@ func (r *Reporter) Run(ctx context.Context) {
 		} else if err := r.session.Call(ctx, obsproto.EndpointReport, r.report(ctx), nil); errors.Is(err, errStandBy) {
 			wait = standByPoll
 		} else if err != nil && ctx.Err() == nil {
-			r.log.Warn("observability-query: reporting the store's health failed", "error", err)
+			r.log.Warn("amp-observer: reporting the store's health failed", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -165,11 +166,11 @@ func (r *Reporter) Run(ctx context.Context) {
 }
 
 // report is the store's health now. A store error is reported as a code,
-// never its text. A keys file stamped ahead, by the writer's clock, is 0
-// seconds old.
+// never its text. The keys' age is from their last good fetch, or from start
+// before one.
 func (r *Reporter) report(ctx context.Context) obsproto.Report {
 	now := r.now()
-	rep := obsproto.Report{Store: r.name, KeysFileAgeSeconds: max(int64(now.Sub(r.keys.modTime()).Seconds()), 0)}
+	rep := obsproto.Report{Store: r.name, KeysFileAgeSeconds: max(int64(now.Sub(r.keys.checkedAt()).Seconds()), 0)}
 	reader, ok := r.traces.(store.NewestSpanReader)
 	if !ok {
 		return rep

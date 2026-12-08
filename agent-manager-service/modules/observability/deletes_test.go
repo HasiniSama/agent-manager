@@ -124,7 +124,7 @@ func leased(t *testing.T, w *httptest.ResponseRecorder) []obsproto.DeleteTask {
 	return resp.Tasks
 }
 
-// TestLeaseAndDone: only observability-query leases; a lease holds a task
+// TestLeaseAndDone: only amp-observer leases; a lease holds a task
 // until it runs out, after which the task is leased again with its attempt
 // counted; done removes a task only under its current lease.
 func TestLeaseAndDone(t *testing.T) {

@@ -14,7 +14,7 @@ services:
   observability-migrate:
     profiles: [observability]
     pull_policy: never
-  observability-query:
+  amp-observer:
     profiles: [observability]
     pull_policy: never
   observability-credential:

@@ -27,7 +27,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -47,7 +46,7 @@ Commands:
   sql [DIR]  do the same (DIR is /out unless given), then print the SQL that
              creates the logins on your own trace store
   migrate    apply the trace store's schema
-  serve      run observability-query, which serves traces to read tokens
+  serve      run amp-observer, which serves traces to signed-in users
 
 Settings come from --config, a YAML file of keys and values, and from
 MODULE_OBSERVABILITY_<KEY> or MODULE_OBSERVABILITY_<KEY>_FILE, which win.
@@ -205,15 +204,6 @@ func initDir(dir string, config func(string) string) (obsinit.Store, error) {
 	cfg := obsinit.Config{
 		Store: s, Owners: owners,
 		AgentKeyIssuer: cmp.Or(config("collector.agent-key-issuer"), obsinit.DefaultAgentKeyIssuer),
-		KeysURL:        config("refresher.jwks-url"),
-	}
-	if s.Exporter != nil {
-		if err := checkKeysURL(cfg.KeysURL); err != nil {
-			return s, err
-		}
-		if u, _ := url.Parse(cfg.KeysURL); u.Scheme == "http" {
-			warn("the key set is fetched unencrypted (" + backends.EnvName("refresher.jwks-url") + " is http); use https beyond a private network")
-		}
 	}
 	if err := obsinit.Write(cfg, dir); err != nil {
 		return s, fmt.Errorf("observability: %w", err)
@@ -232,16 +222,6 @@ func printSetup(stdout io.Writer, dir string, s obsinit.Store) error {
 	}
 	_, err = stdout.Write(sql)
 	return err
-}
-
-// checkKeysURL refuses a key set URL that is not absolute http(s), or that
-// holds a login or fragment; the URL is not printed.
-func checkKeysURL(raw string) error {
-	u, err := url.Parse(raw)
-	if raw == "" || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Fragment != "" {
-		return fmt.Errorf("observability: %s must be set, for the collector's keys, to an http(s) URL with no login or fragment", backends.EnvName("refresher.jwks-url"))
-	}
-	return nil
 }
 
 // fileOwners are the owners of each reader's folder, from the file-owner settings.
