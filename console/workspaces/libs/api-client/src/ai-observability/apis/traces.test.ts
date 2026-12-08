@@ -92,7 +92,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("observability-query calls", () => {
+describe("amp-observer calls", () => {
   it("send the user token as a bearer, with no cookies", async () => {
     await getTraceList(BASE, reader);
     const { init } = sent();
@@ -115,17 +115,17 @@ describe("observability-query calls", () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
-  it("fail with the reader's error, asking observability-query nothing", async () => {
+  it("fail with the reader's error, asking amp-observer nothing", async () => {
     const err = new Error("HTTP error! status: 404");
     await expect(getTraceList(BASE, () => Promise.reject(err))).rejects.toBe(err);
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it("say observability-query is not reachable when no response comes back", async () => {
+  it("say amp-observer is not reachable when no response comes back", async () => {
     const cause = new TypeError("Failed to fetch");
     mockFetch.mockRejectedValueOnce(cause);
     await expect(getTraceList(BASE, reader)).rejects.toMatchObject({
-      message: "observability-query is not reachable, or doesn't allow this console's address",
+      message: "amp-observer is not reachable, or doesn't allow this console's address",
       cause,
     });
   });
@@ -136,7 +136,7 @@ describe("observability-query calls", () => {
     await expect(getTraceList(BASE, reader)).rejects.toBe(abort);
   });
 
-  it("fail with observability-query's message when it gives one", async () => {
+  it("fail with amp-observer's message when it gives one", async () => {
     mockFetch.mockResolvedValueOnce(
       new Response(JSON.stringify({ error: "Forbidden", message: "the permission to read traces is required" }), { status: 403 }),
     );

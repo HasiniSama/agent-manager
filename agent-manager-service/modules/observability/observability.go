@@ -15,7 +15,7 @@
 // under the License.
 
 // Package observability is an installable module for an organization's
-// traces. Their content is served by observability-query, outside amp.
+// traces. Their content is served by amp-observer, outside amp.
 package observability
 
 import (
@@ -76,10 +76,10 @@ func (module) Manifest() modkit.Manifest {
 	}
 }
 
-// QueryWorkload is observability-query, the data plane's query service.
+// QueryWorkload is amp-observer, by its old name, which its credentials hold.
 const QueryWorkload = "observability-query"
 
-// workloads is observability-query, the only data-plane container that
+// workloads is amp-observer, the only data-plane container that
 // heartbeats. It is required: the module is degraded while none is connected.
 // The collector sends no heartbeat, so it isn't a workload.
 var workloads = []modkit.WorkloadSpec{
@@ -131,7 +131,7 @@ func (module) Activate(_ context.Context, rt modkit.Runtime) error {
 
 var _ modkit.HealthReporter = module{}
 
-// Health is observability-query's newest report of the trace store; amp
+// Health is amp-observer's newest report of the trace store; amp
 // itself never reads the store.
 func (module) Health(ctx context.Context, rt modkit.Runtime) map[string]any {
 	return reports{db: rt.DB, log: rt.Logger()}.health(ctx, time.Now())

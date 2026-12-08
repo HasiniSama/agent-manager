@@ -21,7 +21,7 @@ package obsproto
 
 import "time"
 
-// Protocol is the version observability-query speaks in its heartbeats.
+// Protocol is the version amp-observer speaks in its heartbeats.
 const Protocol = "amp-observability/v1"
 
 // Module is the module's name, as tokens name it.
@@ -36,9 +36,9 @@ const UserTracesScope = "amp:" + Module + ":trace:read"
 
 // Scopes of the tokens the core issues for the module.
 const (
-	// ScopeTracesDelete is observability-query's: it leases span deletes.
+	// ScopeTracesDelete is amp-observer's: it leases span deletes.
 	ScopeTracesDelete = "traces.delete"
-	// ScopeHealthReport is observability-query's: it reports the store's health.
+	// ScopeHealthReport is amp-observer's: it reports the store's health.
 	ScopeHealthReport = "health.report"
 )
 
@@ -52,7 +52,7 @@ const (
 	TokenAudience = "amp-module:" + Module
 )
 
-// The module's internal routes for observability-query, under the module's
+// The module's internal routes for amp-observer, under the module's
 // internal root. The heartbeat response gives each as an absolute URL by its
 // endpoint name.
 const (
@@ -94,7 +94,7 @@ type DoneRequest struct {
 	LeaseID string `json:"leaseId"`
 }
 
-// Report is observability-query's view of the trace store: aggregates only.
+// Report is amp-observer's view of the trace store: aggregates only.
 type Report struct {
 	// Store names the store, as its backend names itself.
 	Store string `json:"store"`

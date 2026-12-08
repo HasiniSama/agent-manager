@@ -47,7 +47,7 @@ type answer struct {
 }
 
 // traceServers are a fake amp, which names the query URL and the IDs, and a
-// fake observability-query.
+// fake amp-observer.
 type traceServers struct {
 	amp, query *httptest.Server
 
@@ -129,7 +129,7 @@ func TestTracesReadsWithTheUserToken(t *testing.T) {
 		}
 	}
 	if len(s.queries) != 1 || s.queries[0].Get("projectId") != testProjectID || s.queries[0].Get("agentId") != testAgentID {
-		t.Errorf("observability-query got %v, want the project and agent IDs", s.queries)
+		t.Errorf("amp-observer got %v, want the project and agent IDs", s.queries)
 	}
 	saved, err := os.ReadFile(filepath.Join(dir, "traces.json"))
 	if err != nil {
@@ -165,7 +165,7 @@ func TestTracesWhileTheServerIsDown(t *testing.T) {
 				t.Fatal(err)
 			}
 			if q := s.queries[len(s.queries)-1]; q.Get("projectId") != testProjectID || q.Get("agentId") != testAgentID {
-				t.Errorf("observability-query got %v, want the saved IDs", q)
+				t.Errorf("amp-observer got %v, want the saved IDs", q)
 			}
 			if _, err := f.Traces(ctx, "triage", "another"); err == nil {
 				t.Error("an agent never read before worked while the server is down")
@@ -249,11 +249,11 @@ func TestTracesErrorFromResponse(t *testing.T) {
 	}
 	s.query.Close()
 	_, err = client.ListTraces(context.Background(), &observersvc.ListTracesParams{})
-	if got := TracesErrorFromResponse(err); got.Code != clierr.Transport || !strings.Contains(got.Message, "observability-query is not reachable") {
+	if got := TracesErrorFromResponse(err); got.Code != clierr.Transport || !strings.Contains(got.Message, "amp-observer is not reachable") {
 		t.Errorf("unreachable: %s %q", got.Code, got.Message)
 	}
 	got := TracesErrorFromResponse(&observersvc.HTTPError{StatusCode: http.StatusForbidden})
-	if got.Code != clierr.Forbidden || got.Message != "observability-query returned 403" {
+	if got.Code != clierr.Forbidden || got.Message != "amp-observer returned 403" {
 		t.Errorf("403 without a body: %s %q", got.Code, got.Message)
 	}
 	got = TracesErrorFromResponse(&observersvc.HTTPError{StatusCode: http.StatusForbidden, Body: &observersvc.ErrorResponse{Message: "the permission to read traces is required"}})

@@ -27,7 +27,7 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/query/querytest"
 )
 
-// TestInitWritesTheQueryServicesSettings: observability-query's folder gets
+// TestInitWritesTheQueryServicesSettings: amp-observer's folder gets
 // the reader login, the store, and its own settings, which load as they are.
 func TestInitWritesTheQueryServicesSettings(t *testing.T) {
 	clearSettings(t)
@@ -186,7 +186,7 @@ func TestSplitList(t *testing.T) {
 // TestServeWarnsOnceOfAnHTTPStore: an http store URL logs one warning at
 // start; an https one, none.
 func TestServeWarnsOnceOfAnHTTPStore(t *testing.T) {
-	const warning = "observability-query: the store's passwords are sent unencrypted; use https beyond the bundled ClickHouse"
+	const warning = "amp-observer: the store's passwords are sent unencrypted; use https beyond the bundled ClickHouse"
 	for url, want := range map[string]int{"http://127.0.0.1:1": 1, "https://127.0.0.1:1": 0} {
 		clearSettings(t)
 		t.Setenv("MODULE_OBSERVABILITY_CLICKHOUSE_URL", url)

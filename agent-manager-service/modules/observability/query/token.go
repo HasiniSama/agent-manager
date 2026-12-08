@@ -160,7 +160,7 @@ type UserTokens struct {
 	Audiences []string
 }
 
-// userClaims are the claims of a user token observability-query reads.
+// userClaims are the claims of a user token amp-observer reads.
 type userClaims struct {
 	jwt.RegisteredClaims
 	Scope string `json:"scope"`

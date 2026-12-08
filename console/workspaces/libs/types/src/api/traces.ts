@@ -269,6 +269,6 @@ export type ExportTracesPathParams = {
 export interface AgentSetup {
   /** The OTLP/HTTP base URL, without /v1/traces. */
   otlpEndpoint: string;
-  /** observability-query's base URL. */
+  /** amp-observer's base URL. */
   queryUrl: string;
 }

@@ -2,36 +2,36 @@
 # smoke-observability.sh — smoke-test the observability data plane
 # (`make up-observability` or `make dev-up-observability`, with the bundled
 # ClickHouse or your own): an agent sends spans straight to the OTel collector
-# with its agent key, and they are read back from observability-query with the
+# with its agent key, and they are read back from amp-observer with the
 # token of a signed-in user.
 #
 #   scripts/smoke-observability.sh [--key-checks]
 #
 # Signs in as admin, creates a project and an external agent and issues the
 # agent's key, as smoke.sh does. Then it checks that:
-#   - the collector's and observability-query's ports are published on
+#   - the collector's and amp-observer's ports are published on
 #     127.0.0.1 only and the bundled ClickHouse's on no address; the
-#     collector shares no network with amp-api, and observability-query
+#     collector shares no network with amp-api, and amp-observer
 #     shares one only with amp-api and ThunderID;
 #   - amp-api and amp-init mount no data-plane folder and hold no store
-#     setting; observability-query never mounts amp-api's data, runs as 1000
+#     setting; amp-observer never mounts amp-api's data, runs as 1000
 #     with a read-only root filesystem, and its credential is 0600, owned by
 #     1000, and kept when its step runs again;
-#   - observability-query alone writes the keys folder, which the collector
+#   - amp-observer alone writes the keys folder, which the collector
 #     mounts read-only: the folder 0755 and the keys file 0644, both owned
 #     by 1000, and the file holds the keys amp-api serves;
-#   - observability-query skips the check of amp-api's self-signed
+#   - amp-observer skips the check of amp-api's self-signed
 #     certificate only because its setting says so, logged that warning
 #     once, and connected without a restart;
 #   - the schema step applied the schema reading only its own folder;
 #   - the module shows agents the collector's address and the console
-#     observability-query's, and amp-api serves no trace route;
+#     amp-observer's, and amp-api serves no trace route;
 #   - a raw OTLP/HTTP span sent with the key is stored under the key's
 #     organization, project and agent, whatever the span itself claims, and
 #     is read back with a user token; a user of another organization reads
 #     none of it, and no token, an agent key, a workload token or a bad user
 #     token reads nothing;
-#   - `amp module health observability` shows observability-query connected,
+#   - `amp module health observability` shows amp-observer connected,
 #     and no other workload, the store answering and a newest span no older
 #     than this run, and names the collector and the keys' last fetch from
 #     its report;
@@ -39,17 +39,17 @@
 #     keys from other issuers or signed by another key, an expired key and a
 #     key with an unknown kid, and drops a span whose key names no agent;
 #   - with amp-api stopped, the user token still reads; with
-#     observability-query stopped, the module is degraded;
+#     amp-observer stopped, the module is degraded;
 #   - no store password, credential, agent key or user token is in any
 #     container's logs.
 # --key-checks also checks the keys (about 3 minutes; it stops and recreates
 # amp-api, and restores its signing keys at the end): an unknown kid makes no
 # one fetch amp-api's keys sooner; while amp-api is down spans are accepted, and
-# observability-query and the collector restart from the keys file and serve;
-# observability-query reconnects once amp-api is back; and a signing key
+# amp-observer and the collector restart from the keys file and serve;
+# amp-observer reconnects once amp-api is back; and a signing key
 # rotation in the documented order reaches the keys file.
 # Last, it deletes the agent and checks in ClickHouse itself that
-# observability-query deleted the agent's spans once their delete was queued.
+# amp-observer deleted the agent's spans once their delete was queued.
 # Those store checks run clickhouse-client as ClickHouse's default user inside
 # STORE_CONTAINER (your own ClickHouse's container), else inside the bundled
 # ClickHouse; with neither, they are skipped. They never use a store password.
@@ -95,7 +95,7 @@ API_C=$(container amp-api)
 INIT_C=$(container amp-init -a)
 THUNDER_C=$(container thunder)
 COLLECTOR_C=$(container otel-collector)
-QUERY_C=$(container observability-query)
+QUERY_C=$(container amp-observer)
 MIGRATE_C=$(container observability-migrate -a)
 OBS_INIT_C=$(container observability-init -a)
 CREDENTIAL_C=$(container observability-credential -a)
@@ -158,7 +158,7 @@ healthy() { # CONTAINER: waits up to 2 minutes for it to be healthy
   return 1
 }
 jwks_fetches() { docker logs "$API_C" 2>&1 | grep -c 'GetJWKS request received'; }
-# The kids, sorted, in the keys file observability-query keeps, and in the key
+# The kids, sorted, in the keys file amp-observer keeps, and in the key
 # set amp-api serves.
 file_kids() { docker exec "$QUERY_C" cat /amp/keys/jwks.json 2>/dev/null | jq -r '[.keys[].kid] | sort | join(",")'; }
 api_kids() { curl -s "$API/auth/external/jwks.json" | jq -r '[.keys[].kid] | sort | join(",")'; }
@@ -176,7 +176,7 @@ keys_file_current() {
   return 1
 }
 # Whether CONTAINER logged that it connected to the core since SINCE, waiting
-# up to 90 seconds, past observability-query's retry backoff: CONTAINER SINCE.
+# up to 90 seconds, past amp-observer's retry backoff: CONTAINER SINCE.
 reconnected() {
   local _
   for _ in $(seq 90); do
@@ -268,7 +268,7 @@ send() {
   curl -s -o /dev/null -w '%{http_code}' ${auth[@]+"${auth[@]}"} -H 'Content-Type: application/json' \
     --data-binary "@$DIR/span.json" "$OTLP/v1/traces"
 }
-# Reads from observability-query: HEADER_FILE|- PATH.
+# Reads from amp-observer: HEADER_FILE|- PATH.
 read_query() {
   local auth=()
   [ "$1" != - ] && auth=(-H "@$1")
@@ -325,7 +325,7 @@ cleanup() {
       rm -f $JWT_DIR/private-key-2.pem $JWT_DIR/public-key-2.pem"
     "${COMPOSE[@]}" up -d --no-deps --wait amp-api >/dev/null 2>&1 || echo "WARN amp-api did not come back up" >&2
     API_C=$(container amp-api)
-    keys_file_current || echo "WARN observability-query did not fetch the restored keys" >&2
+    keys_file_current || echo "WARN amp-observer did not fetch the restored keys" >&2
   fi
   if [ "$CREATED" = yes ]; then
     signin
@@ -369,7 +369,7 @@ for c in "$API_C" "$INIT_C"; do
   check "$name-mounts-no-data-plane-folder" "" "$(volumes_of "$c" | grep -E '^observability-' | tr '\n' ' ')"
   check "$name-holds-no-store-setting" "" "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" | grep -E '^MODULE_OBSERVABILITY_CLICKHOUSE_' | cut -d= -f1 | tr '\n' ' ')"
 done
-# observability-query never mounts amp-api's data or secrets, runs as 1000
+# amp-observer never mounts amp-api's data or secrets, runs as 1000
 # with a read-only root filesystem, and reads its credential, 0600 and owned
 # by 1000.
 check query-mounts-no-amp-data "" "$(volumes_of "$QUERY_C" | grep -E '^amp-(data|secrets|shared-secrets)$' | tr '\n' ' ')"
@@ -383,14 +383,14 @@ before=$(credential_sum)
 "${COMPOSE[@]}" run --rm --no-deps observability-credential > "$DIR/credential.out" 2>&1
 check credential-rerun-keeps-it yes "$(yes_no grep -q 'kept the credential already in' "$DIR/credential.out")"
 check credential-unchanged "$before" "$(credential_sum)"
-# observability-query skips the check of amp-api's self-signed certificate
+# amp-observer skips the check of amp-api's self-signed certificate
 # only because its setting says so, logged that warning once since it last
 # started, and connected without a restart.
 check query-skips-core-cert-check-by-setting true "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$QUERY_C" | sed -n 's/^MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY=//p')"
 check query-warned-of-skipped-cert-check-once 1 "$(docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "$QUERY_C")" "$QUERY_C" 2>&1 | grep -c "not checking amp-api's certificate (MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY)")"
 check query-restarts 0 "$(docker inspect -f '{{.RestartCount}}' "$QUERY_C")"
 check query-connected-to-core yes "$(yes_no grep -q 'connected to the core' <(docker logs "$QUERY_C" 2>&1))"
-# observability-query alone writes the keys folder; the collector reads it.
+# amp-observer alone writes the keys folder; the collector reads it.
 keys_rw() { docker inspect -f '{{range .Mounts}}{{if eq .Destination "/amp/keys"}}{{.RW}}{{end}}{{end}}' "$1"; }
 check query-writes-keys true "$(keys_rw "$QUERY_C")"
 check collector-reads-keys false "$(keys_rw "$COLLECTOR_C")"
@@ -454,7 +454,7 @@ check span-agent-from-key "$(claim component_uid)" "$(res agent-manager/agent-ui
 check span-environment-from-key "$(claim environment_uid)" "$(res agent-manager/environment-uid)"
 check span-agent-version-kept smoke-1.2.3 "$(res agent-manager/agent-version)"
 check span-spoofed-org-gone no "$(yes_no grep -q spoofed-org "$BODY")"
-# observability-query reads only with a user token, for one agent.
+# amp-observer reads only with a user token, for one agent.
 check query-no-token 401 "$(read_query - "$LIST")"
 check query-agent-key 401 "$(read_query "$DIR/agent.h" "$LIST")"
 check query-no-agent 400 "$(read_query "$DIR/user.h" "/traces?$WINDOW")"
@@ -478,7 +478,7 @@ check other-org-reads-not-our-span 404 "$(read_query "$DIR/user-b.h" "/traces/$T
 check naming-our-org-reads-none-either no "$(LIST="$LIST&organization=$(claim org_id)&orgId=$(claim org_id)" stored "$TRACE" 1 "$DIR/user-b.h")"
 
 # --- Health ------------------------------------------------------------------------
-# observability-query reports every 30 seconds; waits for a report with the
+# amp-observer reports every 30 seconds; waits for a report with the
 # span sent above.
 check health-query-connected yes "$(yes_no grep -Eq '^observability +ok +observability-query \(required\) +[^- ]' <(module_health))"
 check health-lists-only-query 1 "$(module_health | awk '$1 == "observability" && $2 != "reports:"' | wc -l | tr -d ' ')"
@@ -561,8 +561,8 @@ docker start "$API_C" >/dev/null && STOPPED=no
 healthy "$API_C"
 signin
 
-# --- observability-query down: the module is degraded ---------------------------------------
-echo "== stopping observability-query"
+# --- amp-observer down: the module is degraded ---------------------------------------
+echo "== stopping amp-observer"
 docker stop "$QUERY_C" >/dev/null && QUERY_STOPPED=yes
 check health-degraded-without-query degraded "$(status_becomes degraded)"
 docker start "$QUERY_C" >/dev/null && QUERY_STOPPED=no
@@ -571,7 +571,7 @@ check health-ok-with-query-back ok "$(status_becomes ok)"
 
 if [ "$KEY_CHECKS" = yes ]; then
   # --- An unknown kid fetches nothing --------------------------------------------------
-  # observability-query fetches the keys every 10 seconds, and no sooner.
+  # amp-observer fetches the keys every 10 seconds, and no sooner.
   before=$(jwks_fetches)
   keys_before=$(keys_sum)
   refused=0 started=$SECONDS
@@ -588,9 +588,9 @@ if [ "$KEY_CHECKS" = yes ]; then
   check unknown-kids-keep-keys-file "$keys_before" "$(keys_sum)"
 
   # --- amp-api down: the data plane carries on from the keys file -----------------------
-  # Half a minute with amp-api stopped, then observability-query and the
+  # Half a minute with amp-api stopped, then amp-observer and the
   # collector restarted while it still is: both start from the keys file,
-  # accept spans and serve reads. Then amp-api is back and observability-query
+  # accept spans and serve reads. Then amp-api is back and amp-observer
   # reconnects.
   echo "== stopping amp-api"
   docker stop "$API_C" >/dev/null && STOPPED=yes
@@ -603,7 +603,7 @@ if [ "$KEY_CHECKS" = yes ]; then
     sleep 10
   done
   check spans-accepted-while-api-down 3 "$accepted"
-  echo "== restarting observability-query and the collector with amp-api down"
+  echo "== restarting amp-observer and the collector with amp-api down"
   docker restart "$QUERY_C" "$COLLECTOR_C" >/dev/null
   check query-healthy-with-api-down ok "$(healthy "$QUERY_C" && echo ok)"
   t=$(openssl rand -hex 16)
@@ -623,7 +623,7 @@ if [ "$KEY_CHECKS" = yes ]; then
 
   # --- Rotating the signing key, in the documented order ---------------------------------
   # 1. Add the new key to the public keys, restart amp-api, and wait for
-  #    observability-query to write it to the keys file.
+  #    amp-observer to write it to the keys file.
   echo "== rotating the signing key"
   docker exec "$API_C" sh -c "umask 077 && cp $JWT_DIR/public-keys-config.json $JWT_DIR/public-keys-config.json.smoke &&
     openssl genrsa -out $JWT_DIR/private-key-2.pem 2048 2>/dev/null &&
@@ -666,7 +666,7 @@ EOF
 fi
 
 # --- Deleting the agent ------------------------------------------------------------
-# agent.deleted queues the agent's span delete; observability-query leases it
+# agent.deleted queues the agent's span delete; amp-observer leases it
 # and deletes the spans with its cleaner login.
 ORG_ID=$(claim org_id)
 NO_STORE="no ClickHouse container to read: set STORE_CONTAINER to your own ClickHouse's"
@@ -687,7 +687,7 @@ else
 fi
 
 # --- No secret in any log -------------------------------------------------------------
-# The store's passwords, observability-query's credential, and every agent key
+# The store's passwords, amp-observer's credential, and every agent key
 # and user token, looked for as fixed strings in every container of the project.
 {
   in_volumes_of "$OBS_INIT_C" sh -c 'for f in /out/*/*-password; do cat "$f"; echo; done'

@@ -89,8 +89,8 @@ func TestHealthShowsTheNewestReport(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	assert.Equal(t, map[string]any{
 		"report":         noReport,
-		"otel-collector": "unknown: observability-query has not reported yet",
-		"keys":           "unknown: observability-query has not reported yet",
+		"otel-collector": "unknown: amp-observer has not reported yet",
+		"keys":           "unknown: amp-observer has not reported yet",
 	}, h.health(ctx, now))
 
 	yes, no := true, false

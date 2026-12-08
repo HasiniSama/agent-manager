@@ -130,11 +130,11 @@ define up-observability
 endef
 
 # Prints one line when the observability module is active but no
-# observability-query is connected. $(1) is the compose command, $(2)
+# amp-observer is connected. $(1) is the compose command, $(2)
 # amp-api's amp CLI, $(3) the target that runs one.
 define note-no-query
 	@if $(1) exec -T amp-api $(2) module health observability 2>/dev/null | grep -Eq '^observability +[a-z]+ +observability-query \(required\) +- '; then \
-		echo "ℹ️  The observability module is installed but no observability-query is connected, so no traces are read; make $(3) runs one"; \
+		echo "ℹ️  The observability module is installed but no amp-observer is connected, so no traces are read; make $(3) runs one"; \
 	fi
 endef
 

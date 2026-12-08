@@ -43,7 +43,7 @@ type traceTarget struct {
 	AgentID   string `json:"agentId"`
 }
 
-// traces is a client for observability-query that reads one agent's traces
+// traces is a client for amp-observer that reads one agent's traces
 // with the signed-in user's token.
 func (f *Factory) traces(ctx context.Context, project, agent string) (*observersvc.Client, error) {
 	token, err := f.Token(ctx)
@@ -121,7 +121,7 @@ func (f *Factory) findTraceTarget(ctx context.Context, project, agent string) (t
 	return traceTarget{QueryURL: queryURL, ProjectID: projectID.String(), AgentID: agentID.String()}, nil
 }
 
-// queryURL asks the observability module for observability-query's URL.
+// queryURL asks the observability module for amp-observer's URL.
 func (f *Factory) queryURL(ctx context.Context) (string, error) {
 	base, edit, err := f.apiBase(ctx, ModuleBase("observability"))
 	if err != nil {
@@ -151,7 +151,7 @@ func (f *Factory) queryURL(ctx context.Context) (string, error) {
 	}
 	if err := json.Unmarshal(raw, &setup); err != nil || !isQueryURL(setup.QueryURL) {
 		return "", clierr.Newf(clierr.ServerInvalid,
-			"the server named %q as observability-query's URL; it must be an http(s) URL with no login, query or fragment", setup.QueryURL)
+			"the server named %q as amp-observer's URL; it must be an http(s) URL with no login, query or fragment", setup.QueryURL)
 	}
 	return setup.QueryURL, nil
 }

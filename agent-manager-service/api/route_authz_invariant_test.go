@@ -94,11 +94,11 @@ var unguardedRouteAllowlist = map[routeKey]string{
 		"RouteRegistrar.HandleModuleRoute, which applies the permission the route names.",
 	{"observabilityControlRoutes", "Handle", "http.MethodGet"}: "the observability module's control routes, mounted with modkit.Runtime.Handle: the module host " +
 		"registers each route through RouteRegistrar.HandleModuleRoute, which applies the permission the route names.",
-	{"observabilityQueryRoutes", "HandleFunc", "GET pattern"}: "observability-query's trace routes, in the amp-observability binary, never linked into amp: " +
+	{"observabilityQueryRoutes", "HandleFunc", "GET pattern"}: "amp-observer's trace routes, in the amp-observability binary, never linked into amp: " +
 		"each is wrapped in Server.authorized, which verifies the user token and its permission to read traces, and reads only the token's organization.",
-	{"observabilityQueryRoutes", "HandleFunc", "OPTIONS pattern"}: "observability-query's CORS preflights, outside amp: they answer only the configured console origins " +
+	{"observabilityQueryRoutes", "HandleFunc", "OPTIONS pattern"}: "amp-observer's CORS preflights, outside amp: they answer only the configured console origins " +
 		"and read nothing.",
-	{"observabilityQueryRoutes", "HandleFunc", "GET /healthz"}:          "observability-query's liveness check, outside amp: it says only that the server answers.",
+	{"observabilityQueryRoutes", "HandleFunc", "GET /healthz"}:          "amp-observer's liveness check, outside amp: it says only that the server answers.",
 	{"registerJWKSRoute", "HandleFunc", "GET /auth/external/jwks.json"}: "publishes public signing keys and must be unauthenticated.",
 	{"registerFileAuthRoutes", "Handle", "POST /auth/login"}: "file-mode sign-in: this is where a caller goes to obtain a token, so it cannot " +
 		"require one. It verifies a bcrypt password against the configured user file and answers 404 when file mode is off; both outcomes are " +
@@ -216,7 +216,7 @@ var declaredButUnenforcedPermissions = map[string]string{
 	"gwperm.MCPServerAPIKeyManage":         "NOT ENFORCED: no route consults it",
 
 	// --- ENFORCED OUTSIDE AMP ----------------------------------------------
-	"observability.TracesRead": "ENFORCED BY OBSERVABILITY-QUERY: it refuses a user token without the scope, and " +
+	"observability.TracesRead": "ENFORCED BY AMP-OBSERVER: it refuses a user token without the scope, and " +
 		"TestUserTracesScope checks the scope is this permission's.",
 
 	// --- NOT SERVED --------------------------------------------------------

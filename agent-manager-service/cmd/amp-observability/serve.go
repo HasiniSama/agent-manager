@@ -36,7 +36,7 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/store/backends"
 )
 
-// defaultListen is observability-query's address unless configured.
+// defaultListen is amp-observer's address unless configured.
 const defaultListen = ":8080"
 
 // fileLoginIssuer and fileLoginAudience are in the tokens amp-api gives users
@@ -46,7 +46,7 @@ const (
 	fileLoginAudience = "urn:wso2:amp"
 )
 
-// listen opens observability-query's listener; tests hand in one already open.
+// listen opens amp-observer's listener; tests hand in one already open.
 var listen = net.Listen
 
 const (
@@ -58,7 +58,7 @@ const (
 	maxHeaderBytes = 32 << 10
 )
 
-// serve runs observability-query until ctx ends. It refuses to start while
+// serve runs amp-observer until ctx ends. It refuses to start while
 // the store's schema is behind this build. It serves at once from a good keys
 // file; without one it listens only once the core's keys are downloaded.
 func serve(ctx context.Context, config func(string) string, log *slog.Logger) error {
@@ -69,7 +69,7 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 		return fmt.Errorf("observability: no trace store configured: set %s", backends.Keys())
 	}
 	if w := unencrypted(b, config); w != "" {
-		log.Warn("observability-query: " + w)
+		log.Warn("amp-observer: " + w)
 	}
 	if b.Open == nil {
 		return fmt.Errorf("observability: the %s store can't be read", b.Name)
@@ -131,16 +131,16 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 	if cleaner != nil {
 		go query.NewDeleter(session, cleaner, log).Run(ctx)
 	} else {
-		log.Warn("observability-query: no cleaner login; a deleted agent's spans stay until they expire")
+		log.Warn("amp-observer: no cleaner login; a deleted agent's spans stay until they expire")
 	}
-	log.Info("observability-query: serving", "addr", ln.Addr().String(), "store", b.Name)
+	log.Info("amp-observer: serving", "addr", ln.Addr().String(), "store", b.Name)
 	return listenAndServe(ctx, srv, ln)
 }
 
 // version is reported in heartbeats; the image sets it at build time.
 var version = "dev"
 
-// newSession is observability-query's session with the core, from the
+// newSession is amp-observer's session with the core, from the
 // heartbeat URL, the credential file and whether to check the core's
 // certificate.
 func newSession(config func(string) string, log *slog.Logger) (*query.Session, error) {
@@ -157,7 +157,7 @@ func newSession(config func(string) string, log *slog.Logger) (*query.Session, e
 		return nil, fmt.Errorf("observability: %s: %w", backends.EnvName("query.heartbeat-url"), err)
 	}
 	if skipVerify {
-		log.Warn("observability-query: not checking amp-api's certificate (" + backends.EnvName("query.core-insecure-skip-verify") + "); give amp-api a real certificate in production")
+		log.Warn("amp-observer: not checking amp-api's certificate (" + backends.EnvName("query.core-insecure-skip-verify") + "); give amp-api a real certificate in production")
 	}
 	credential, err := readCredential(config("query.credential-file"))
 	if err != nil {

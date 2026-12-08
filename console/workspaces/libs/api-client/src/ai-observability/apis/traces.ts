@@ -29,11 +29,11 @@ import type {
 } from "@agent-management-platform/types";
 import type { TraceReader } from "./traceAccess";
 
-/** What a trace call says when observability-query gives no answer at all. */
+/** What a trace call says when amp-observer gives no answer at all. */
 const QUERY_UNREACHABLE =
-  "observability-query is not reachable, or doesn't allow this console's address";
+  "amp-observer is not reachable, or doesn't allow this console's address";
 
-/** GETs path from observability-query for the reader's agent, with the user token, no cookies. */
+/** GETs path from amp-observer for the reader's agent, with the user token, no cookies. */
 async function queryGET(
   path: string,
   searchParams: Record<string, string>,
@@ -51,7 +51,7 @@ async function queryGET(
     throw Object.assign(new Error(QUERY_UNREACHABLE), { cause });
   });
   if (!res.ok) {
-    // observability-query's error body says why, as {"message": "..."}.
+    // amp-observer's error body says why, as {"message": "..."}.
     const body = await res.json().catch(() => undefined);
     const message =
       typeof body?.message === "string" && body.message

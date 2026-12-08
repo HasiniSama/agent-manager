@@ -575,7 +575,7 @@ func TestListTraces_OmitsUnsetMissingAndCursor(t *testing.T) {
 	}
 }
 
-// observability-query sends its paging in a pagination object; the client
+// amp-observer sends its paging in a pagination object; the client
 // reads it into the observer's fields, counting the page when no total is sent.
 func TestTraceResponses_ReadTheQueryServicesPagination(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

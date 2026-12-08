@@ -644,7 +644,7 @@ FROM numbers(1000000)`
 	}
 }
 
-// TestQueryServiceReadsOnlyTheTokensOrganization runs observability-query over
+// TestQueryServiceReadsOnlyTheTokensOrganization runs amp-observer over
 // the reader login: two organizations whose project and agent share IDs, and a
 // second agent, each read only with its own organization's token.
 func TestQueryServiceReadsOnlyTheTokensOrganization(t *testing.T) {
@@ -699,7 +699,7 @@ func TestQueryServiceReadsOnlyTheTokensOrganization(t *testing.T) {
 	}
 }
 
-// queryService serves observability-query over the reader login, trusting
+// queryService serves amp-observer over the reader login, trusting
 // tokens the returned signer signs; get reads a route with a token.
 func (e testEnv) queryService(t *testing.T) (core querytest.Signer, get func(path, token string) (int, []byte)) {
 	t.Helper()
@@ -734,7 +734,7 @@ func (e testEnv) queryService(t *testing.T) (core querytest.Signer, get func(pat
 }
 
 // TestQueryServiceFiltersAndPages runs a filter, cursor paging and a trace's
-// status through observability-query over the reader login; another
+// status through amp-observer over the reader login; another
 // organization's cursor is refused.
 func TestQueryServiceFiltersAndPages(t *testing.T) {
 	e := clickhouseEnv(t)

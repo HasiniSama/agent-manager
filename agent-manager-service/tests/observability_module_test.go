@@ -223,7 +223,7 @@ func signIn(t *testing.T, o obsOrg) string {
 	return token
 }
 
-// TestObservabilityUserTokens: observability-query, holding one trace of each
+// TestObservabilityUserTokens: amp-observer, holding one trace of each
 // organization's agent and the core's public keys, reads the token file login
 // gives a user: each reads only their own organization's traces, with the
 // permission to. The core's agent keys and heartbeat tokens, signed with the
@@ -283,7 +283,7 @@ func TestObservabilityUserTokens(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, code, "an agent key: "+body)
 }
 
-// heartbeat signs observability-query in and returns its workload token.
+// heartbeat signs amp-observer in and returns its workload token.
 func (w obsWorld) heartbeat(t *testing.T) string {
 	t.Helper()
 	cred, err := w.host.IssueCredential(audit.WithRecorder(context.Background(), audit.NewNoopRecorder()),
@@ -300,7 +300,7 @@ func (w obsWorld) heartbeat(t *testing.T) string {
 }
 
 // TestObservabilityQueryWorkload: the module is degraded until an
-// observability-query instance heartbeats with its credential; its token then
+// amp-observer instance heartbeats with its credential; its token then
 // carries its scopes, never traces.read.
 func TestObservabilityQueryWorkload(t *testing.T) {
 	w := newObsWorld(t)
@@ -331,9 +331,9 @@ func TestObservabilityQueryWorkload(t *testing.T) {
 	h, err = w.host.Health(ctx, observability.Name)
 	require.NoError(t, err)
 	assert.Equal(t, "ok", h.Status, h.Reasons)
-	assert.Equal(t, "observability-query has not reported yet", h.Detail["report"])
-	assert.Equal(t, "unknown: observability-query has not reported yet", h.Detail["otel-collector"])
-	assert.Equal(t, "unknown: observability-query has not reported yet", h.Detail["keys"])
+	assert.Equal(t, "amp-observer has not reported yet", h.Detail["report"])
+	assert.Equal(t, "unknown: amp-observer has not reported yet", h.Detail["otel-collector"])
+	assert.Equal(t, "unknown: amp-observer has not reported yet", h.Detail["keys"])
 
 	// Its report is the module's health detail; only its token may send one.
 	reachable := true
@@ -354,7 +354,7 @@ func TestObservabilityQueryWorkload(t *testing.T) {
 }
 
 // TestObservabilitySpanDeletes: deleting an agent queues its span delete,
-// which only observability-query's heartbeat token leases and completes; a
+// which only amp-observer's heartbeat token leases and completes; a
 // user token, or another token for the module, is refused there.
 func TestObservabilitySpanDeletes(t *testing.T) {
 	w := newObsWorld(t)

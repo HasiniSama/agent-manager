@@ -42,7 +42,7 @@ import (
 // The output directory has one folder per reader. Each holds only what that
 // reader needs and is given to its uid, so each can be a volume of its own.
 const (
-	// QueryDir is observability-query's: the passwords of the store logins
+	// QueryDir is amp-observer's: the passwords of the store logins
 	// it reads and deletes spans with, and its settings.
 	QueryDir = "query"
 	// MigrateDir is the schema step's: the password of the store login it
@@ -53,8 +53,8 @@ const (
 	// CollectorDir is the OTel collector's: its config and the password of
 	// its login.
 	CollectorDir = "collector"
-	// KeysDir is the public keys file's, which only observability-query
-	// writes: Write gives it observability-query's owner and never writes in
+	// KeysDir is the public keys file's, which only amp-observer
+	// writes: Write gives it amp-observer's owner and never writes in
 	// it. The collector reads the file too.
 	KeysDir = "keys"
 )
@@ -62,7 +62,7 @@ const (
 // privateDirs are the folders only their owner may open.
 var privateDirs = []string{QueryDir, MigrateDir, StoreDir, CollectorDir}
 
-// KeysFile is the public keys file observability-query writes, where every
+// KeysFile is the public keys file amp-observer writes, where every
 // container that reads it mounts the keys folder.
 const KeysFile = "/amp/keys/jwks.json"
 
@@ -140,7 +140,7 @@ type Config struct {
 // may open: each login's password, generated on the first run and kept
 // afterwards, only into its reader's folder, the store's users and setup
 // files, the settings files and the collector's config. It gives the keys
-// folder to observability-query's owner but never writes in it.
+// folder to amp-observer's owner but never writes in it.
 func Write(cfg Config, dir string) error {
 	for _, d := range privateDirs {
 		if err := privateDir(filepath.Join(dir, d), cfg.Owners[d]); err != nil {
@@ -150,7 +150,7 @@ func Write(cfg Config, dir string) error {
 	passwords := map[string]string{}
 	for _, l := range cfg.Store.Logins {
 		if l.Dir != QueryDir && l.Dir != MigrateDir && l.Dir != CollectorDir {
-			return fmt.Errorf("%s login: %q is not observability-query's, the schema step's or the collector's folder", l.Name, l.Dir)
+			return fmt.Errorf("%s login: %q is not amp-observer's, the schema step's or the collector's folder", l.Name, l.Dir)
 		}
 		p, err := initfiles.WriteOnce(filepath.Join(dir, l.Dir, passwordFile(l.Name)), 0o600, cfg.Owners[l.Dir], newPassword)
 		if err != nil {
@@ -179,7 +179,7 @@ func Write(cfg Config, dir string) error {
 	}
 	for _, d := range slices.Sorted(maps.Keys(cfg.Store.Settings)) {
 		if d != QueryDir && d != MigrateDir {
-			return fmt.Errorf("settings: %q is not observability-query's or the schema step's folder", d)
+			return fmt.Errorf("settings: %q is not amp-observer's or the schema step's folder", d)
 		}
 		content, err := renderSettings(cfg.Store.Settings[d])
 		if err != nil {
@@ -209,7 +209,7 @@ func Write(cfg Config, dir string) error {
 }
 
 // keysDir gives the keys folder, mode 0755, and the keys file in it, if any,
-// mode 0644, to observability-query's owner, whoever held them before: the
+// mode 0644, to amp-observer's owner, whoever held them before: the
 // collector, another user, reads the file.
 func keysDir(dir string, o *initfiles.Owner) error {
 	if err := initfiles.ChownDir(dir, o); err != nil {

@@ -15,7 +15,7 @@
 // under the License.
 
 // Package querytest signs tokens as the core does, and writes the keys file
-// that verifies them, for tests of observability-query.
+// that verifies them, for tests of amp-observer.
 package querytest
 
 import (
@@ -72,7 +72,7 @@ func KeySet(tb testing.TB, signers ...Signer) []byte {
 	return b
 }
 
-// WriteKeySet writes the signers' public keys to path, as observability-query does.
+// WriteKeySet writes the signers' public keys to path, as amp-observer does.
 func WriteKeySet(tb testing.TB, path string, signers ...Signer) {
 	tb.Helper()
 	if err := os.WriteFile(path, KeySet(tb, signers...), 0o644); err != nil {
@@ -104,7 +104,7 @@ func AgentKey(org, project, agent string, now time.Time) jwt.MapClaims {
 	}
 }
 
-// Heartbeat are the claims of observability-query's heartbeat token in org.
+// Heartbeat are the claims of amp-observer's heartbeat token in org.
 func Heartbeat(org string, now time.Time) jwt.MapClaims {
 	return jwt.MapClaims{
 		"iss": obsproto.TokenIssuer, "sub": "observability-query", "aud": obsproto.TokenAudience, "jti": "jti-1",

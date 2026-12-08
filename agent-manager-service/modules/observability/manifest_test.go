@@ -24,25 +24,25 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/rbac"
 )
 
-// TestUserTracesScope: the scope observability-query asks of a user token is
+// TestUserTracesScope: the scope amp-observer asks of a user token is
 // the module's permission to read traces.
 func TestUserTracesScope(t *testing.T) {
 	if got := rbac.Permission(TracesRead).Scope(); got != obsproto.UserTracesScope {
-		t.Errorf("a user token carries %q, observability-query asks for %q", got, obsproto.UserTracesScope)
+		t.Errorf("a user token carries %q, amp-observer asks for %q", got, obsproto.UserTracesScope)
 	}
 }
 
-// TestWorkloads: observability-query is the only workload; it is required
+// TestWorkloads: amp-observer is the only workload; it is required
 // and holds only the scopes of its own calls, never traces.read.
 func TestWorkloads(t *testing.T) {
 	ws := (module{}).Manifest().Workloads
 	if len(ws) != 1 || ws[0].Name != QueryWorkload || !ws[0].Required {
-		t.Fatalf("workloads = %+v, want only observability-query, required", ws)
+		t.Fatalf("workloads = %+v, want only amp-observer, required", ws)
 	}
 	if !slices.Equal(ws[0].Scopes, []string{obsproto.ScopeTracesDelete, obsproto.ScopeHealthReport}) {
-		t.Errorf("observability-query's scopes = %v", ws[0].Scopes)
+		t.Errorf("amp-observer's scopes = %v", ws[0].Scopes)
 	}
 	if !slices.Equal(ws[0].Protocols, []string{obsproto.Protocol}) {
-		t.Errorf("observability-query speaks %v", ws[0].Protocols)
+		t.Errorf("amp-observer speaks %v", ws[0].Protocols)
 	}
 }

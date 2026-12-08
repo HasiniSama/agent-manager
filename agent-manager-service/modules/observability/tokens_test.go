@@ -92,7 +92,7 @@ func TestObsprotoNamesTheCoresWorkloadTokens(t *testing.T) {
 	}
 }
 
-// TestObsprotoNamesTheCoresRefusedCredential: observability-query tells a
+// TestObsprotoNamesTheCoresRefusedCredential: amp-observer tells a
 // refused credential by the error code the core's heartbeat answers with.
 func TestObsprotoNamesTheCoresRefusedCredential(t *testing.T) {
 	if obsproto.CredentialRefused != modhost.ErrInvalidCredential {

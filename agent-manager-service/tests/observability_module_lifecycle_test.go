@@ -34,7 +34,7 @@ import (
 
 // TestObservabilityModuleSwitchesOffAndOn: disabled, the module's routes are
 // gone (its public routes answer 404, its internal routes and
-// observability-query's heartbeats 401, so the query service stands by);
+// amp-observer's heartbeats 401, so the query service stands by);
 // enabled again, the same requests give the same results, and a delete
 // queued before is still there.
 func TestObservabilityModuleSwitchesOffAndOn(t *testing.T) {

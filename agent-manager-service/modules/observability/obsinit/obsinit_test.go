@@ -36,7 +36,7 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/pkg/initfiles"
 )
 
-// logins are two logins observability-query reads, one the schema step
+// logins are two logins amp-observer reads, one the schema step
 // reads and one the collector reads.
 var logins = []Login{
 	{Name: "migrator", Dir: MigrateDir},
@@ -223,8 +223,8 @@ func TestEachPasswordOnlyInItsReadersFolder(t *testing.T) {
 }
 
 // TestWriteGivesTheKeysFolderToObservabilityQuery: the keys folder is
-// created empty, mode 0755, with observability-query's owner, and a rerun
-// leaves the file observability-query wrote.
+// created empty, mode 0755, with amp-observer's owner, and a rerun
+// leaves the file amp-observer wrote.
 func TestWriteGivesTheKeysFolderToObservabilityQuery(t *testing.T) {
 	owners, gids := distinctOwners(t)
 	if owners == nil {
@@ -247,11 +247,11 @@ func TestWriteGivesTheKeysFolderToObservabilityQuery(t *testing.T) {
 	file := filepath.Join(KeysDir, filepath.Base(KeysFile))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(fetched), 0o644))
 	require.NoError(t, Write(testConfig(owners), dir))
-	assert.Equal(t, fetched, readFile(t, dir, file), "a rerun changed observability-query's keys file")
+	assert.Equal(t, fetched, readFile(t, dir, file), "a rerun changed amp-observer's keys file")
 }
 
 // TestWriteTakesTheKeysFolderFromTheCollector: a keys folder and file another
-// user held, as the collector's user did, are given to observability-query's
+// user held, as the collector's user did, are given to amp-observer's
 // owner, the folder 0755 and the file 0644 and unchanged; anything but a
 // regular file there is refused.
 func TestWriteTakesTheKeysFolderFromTheCollector(t *testing.T) {
@@ -298,7 +298,7 @@ func TestWriteRefusesAPasswordTheStoreWouldRead(t *testing.T) {
 func TestWriteRefusesSettingsOutsideTheCommandsFolders(t *testing.T) {
 	for _, d := range []string{StoreDir, CollectorDir, "elsewhere"} {
 		err := Write(Config{Store: Store{Settings: map[string]map[string]string{d: {"a": "b"}}}}, t.TempDir())
-		require.ErrorContains(t, err, "is not observability-query's or the schema step's folder", d)
+		require.ErrorContains(t, err, "is not amp-observer's or the schema step's folder", d)
 	}
 }
 
@@ -419,7 +419,7 @@ func TestCollectorConfig(t *testing.T) {
 }
 
 // TestNoCollectorConfigWithoutAnExporter: with no exporter there is no
-// collector config, but observability-query still gets its keys folder.
+// collector config, but amp-observer still gets its keys folder.
 func TestNoCollectorConfigWithoutAnExporter(t *testing.T) {
 	dir := t.TempDir()
 	cfg := testConfig(nil)

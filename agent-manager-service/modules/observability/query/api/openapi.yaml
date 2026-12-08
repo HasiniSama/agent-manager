@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: observability-query API
+  title: amp-observer API
   description: |
-    The trace routes of observability-query, the observability module's query service,
+    The trace routes of amp-observer, the observability module's query service,
     which runs outside Agent Manager. A trace or span has the Agent Manager Observer's
     shape; a list holds its items and a `pagination` object with the page's paging state.
     The trace list and export take the observer's trace filters, with its rules and 400

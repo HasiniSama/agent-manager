@@ -56,13 +56,13 @@ func WithRequestEditor(fn RequestEditorFn) Option {
 }
 
 // WithAPIPrefix sets the path every request starts with: /api/v1 (the
-// default) on the observer, empty on observability-query.
+// default) on the observer, empty on amp-observer.
 func WithAPIPrefix(prefix string) Option {
 	return func(c *Client) { c.apiPrefix = strings.TrimRight(prefix, "/") }
 }
 
 // WithAgent names the project and agent every request reads, by ID, as
-// observability-query needs.
+// amp-observer needs.
 func WithAgent(projectID, agentID string) Option {
 	return func(c *Client) { c.projectID, c.agentID = projectID, agentID }
 }
@@ -208,7 +208,7 @@ func (c *Client) ListTraces(ctx context.Context, p *ListTracesParams) (*TraceOve
 	return &out.TraceOverviewResponse, nil
 }
 
-// queryPaging is the pagination object observability-query sends in place of
+// queryPaging is the pagination object amp-observer sends in place of
 // the observer's top-level paging fields.
 type queryPaging struct {
 	Total      *int   `json:"total"`

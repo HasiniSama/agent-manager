@@ -5,7 +5,7 @@
 #
 # ClickHouse starts with the users file observability-init writes, with
 # password hashes, and is reachable only on internal networks: from the
-# schema step and observability-query on one, and from the collector on
+# schema step and amp-observer on one, and from the collector on
 # another. amp-api reaches neither.
 
 services:
@@ -44,7 +44,7 @@ services:
         condition: service_healthy
     networks: [observability-store]
 
-  observability-query:
+  amp-observer:
     depends_on:
       clickhouse:
         condition: service_healthy
@@ -60,7 +60,7 @@ volumes:
   clickhouse-data:
 
 networks:
-  # ClickHouse, the schema step and observability-query. Internal: no route
+  # ClickHouse, the schema step and amp-observer. Internal: no route
   # out.
   observability-store:
     internal: true

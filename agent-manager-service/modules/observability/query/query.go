@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package query is observability-query: it serves the trace routes, in the
+// Package query is amp-observer: it serves the trace routes, in the
 // observer's shape, to user tokens. It checks each token itself and reads only
 // the token's organization.
 package query
@@ -192,7 +192,7 @@ func (s *Server) logged(next http.Handler) http.Handler {
 		e := &logEntry{}
 		r = r.WithContext(context.WithValue(r.Context(), logEntryKey{}, e))
 		next.ServeHTTP(rec, r)
-		s.log.Info("observability-query: request", "method", r.Method, "route", r.Pattern,
+		s.log.Info("amp-observer: request", "method", r.Method, "route", r.Pattern,
 			"status", rec.status, "ms", time.Since(start).Milliseconds(), "org", e.org, "agent", e.agent)
 	})
 }

@@ -96,7 +96,7 @@ func CheckKeysURL(keysURL string) error {
 func StartKeys(ctx context.Context, keysURL, path string, log *slog.Logger) (keys *Keys, ok bool) {
 	keys, err := LoadKeys(path)
 	if err != nil {
-		log.Warn("observability-query: no good keys file yet; waiting for amp-api's public keys before serving", "error", err)
+		log.Warn("amp-observer: no good keys file yet; waiting for amp-api's public keys before serving", "error", err)
 		keys = NewKeys(path)
 	}
 	go newKeyFetcher("amp-api", keysURL, keysInterval, keys, log).Run(ctx)
@@ -153,7 +153,7 @@ func (f *KeyFetcher) Fetch(ctx context.Context) {
 		return
 	}
 	if changed {
-		f.log.Info("observability-query: wrote "+f.whose+"'s public keys to the keys file", "keys", len(keys))
+		f.log.Info("amp-observer: wrote "+f.whose+"'s public keys to the keys file", "keys", len(keys))
 	}
 	f.enter(fetchGood, nil)
 }
@@ -191,13 +191,13 @@ func (f *KeyFetcher) enter(s fetchState, err error) {
 	const kept = "; kept the last good keys"
 	switch s {
 	case fetchGood:
-		f.log.Info("observability-query: downloading " + f.whose + "'s public keys again")
+		f.log.Info("amp-observer: downloading " + f.whose + "'s public keys again")
 	case fetchFailed:
-		f.log.Warn("observability-query: downloading "+f.whose+"'s public keys failed"+kept, "error", err)
+		f.log.Warn("amp-observer: downloading "+f.whose+"'s public keys failed"+kept, "error", err)
 	case fetchInvalid:
-		f.log.Warn("observability-query: "+f.whose+"'s public keys hold no good key set"+kept, "error", err)
+		f.log.Warn("amp-observer: "+f.whose+"'s public keys hold no good key set"+kept, "error", err)
 	case fetchUnwritable:
-		f.log.Error("observability-query: writing the keys file failed"+kept, "error", err)
+		f.log.Error("amp-observer: writing the keys file failed"+kept, "error", err)
 	}
 }
 
