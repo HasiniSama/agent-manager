@@ -28,7 +28,7 @@ import {
   type PluginActivationState,
   type PluginManifest,
 } from "@agent-management-platform/types";
-import { useUIManifest } from "@agent-management-platform/api-client";
+import { useAgentSetup, useUIManifest } from "@agent-management-platform/api-client";
 import { comingSoon } from "@agent-management-platform/views";
 
 const orgNav = absoluteRouteMap.children.org.children;
@@ -45,6 +45,14 @@ export function useObservabilityModule(): PluginActivationState {
   const { data, isLoading } = useUIManifest();
   if (isLoading) return undefined;
   return data?.modules.some((m) => m.name === "observability") ?? false;
+}
+
+/** Whether observability is on, so there are traces to read. */
+export function useObservabilityOn(): PluginActivationState {
+  const active = useObservabilityModule();
+  const { data, isLoading } = useAgentSetup(active === true);
+  if (!active) return active;
+  return isLoading ? undefined : data?.status === "on";
 }
 
 export const tracesPlugin: PluginManifest = {
@@ -82,7 +90,7 @@ export const tracesPlugin: PluginManifest = {
       id: "overview-observability",
       mountPoint: PLUGIN_MOUNT_POINTS.agentOverviewEnvironment,
       order: 70,
-      useActivation: useObservabilityModule,
+      useActivation: useObservabilityOn,
       load: () => import("./index").then((m) => ({ default: m.EnvObservabilitySection as ComponentType })),
     },
     {
@@ -101,7 +109,7 @@ export const tracesPlugin: PluginManifest = {
       path: observability.children.traces.path,
       useActivation: useObservabilityModule,
       load: () =>
-        import("./Traces.Component").then((m) => ({ default: m.TracesComponent })),
+        import("./TracesPage").then((m) => ({ default: m.TracesPage })),
     },
     {
       type: "agent-tab",
