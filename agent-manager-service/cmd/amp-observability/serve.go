@@ -38,6 +38,13 @@ import (
 // defaultListen is observability-query's address unless configured.
 const defaultListen = ":8080"
 
+// fileLoginIssuer and fileLoginAudience are in the tokens amp-api gives users
+// who sign in with file login.
+const (
+	fileLoginIssuer   = "amp-file-auth"
+	fileLoginAudience = "urn:wso2:amp"
+)
+
 // listen opens observability-query's listener; tests hand in one already open.
 var listen = net.Listen
 
@@ -46,8 +53,8 @@ const (
 	schemaCheckTimeout = 10 * time.Second
 	// shutdownTimeout is how long requests in flight get on shutdown.
 	shutdownTimeout = 10 * time.Second
-	// maxHeaderBytes caps a request's headers; a token is at most 8 KiB.
-	maxHeaderBytes = 16 << 10
+	// maxHeaderBytes caps a request's headers; a token is at most 16 KiB.
+	maxHeaderBytes = 32 << 10
 )
 
 // serve runs observability-query until ctx ends. It refuses to start while
@@ -100,7 +107,7 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 	}
 	srv := &http.Server{
 		Addr:              cmp.Or(config("query.listen"), defaultListen),
-		Handler:           query.NewServer(traces, keys, origins, log).Handler(),
+		Handler:           query.NewServer(traces, userTokens(config, keys), origins, log).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      90 * time.Second,
@@ -152,6 +159,15 @@ func newSession(config func(string) string, log *slog.Logger) (*query.Session, e
 		instance = "default"
 	}
 	return query.NewSession(heartbeat, credential, instance, version, client, log), nil
+}
+
+// userTokens are the user tokens serve accepts, signed with keys.
+func userTokens(config func(string) string, keys *query.Keys) query.UserTokens {
+	return query.UserTokens{
+		Keys:      keys,
+		Issuers:   splitList(cmp.Or(config("query.key-manager-issuer"), fileLoginIssuer)),
+		Audiences: splitList(cmp.Or(config("query.key-manager-audience"), fileLoginAudience)),
+	}
 }
 
 // urlSetting is the URL in key, which must be set to one keys can be

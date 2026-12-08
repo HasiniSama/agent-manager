@@ -34,6 +34,9 @@ const Module = "observability"
 // doesn't hold: unknown, revoked, or for a workload no longer declared.
 const CredentialRefused = "invalid_credential"
 
+// UserTracesScope is the scope a user token needs to read traces.
+const UserTracesScope = "amp:observability:trace:read"
+
 // Scopes of the tokens the core issues for the module.
 const (
 	// ScopeTracesRead is a read token's: it reads one agent's traces from

@@ -65,7 +65,7 @@ func notFound(what string) error {
 	return &statusError{status: http.StatusNotFound, msg: what + " not found"}
 }
 
-// traceQuery parses a trace list or export request: its token's scope, the
+// traceQuery parses a trace list or export request: its scope, the
 // window, and the filters and paging as a store query.
 func (h handlers) traceQuery(r *http.Request, limit int) (store.Scope, window, store.TraceQuery, error) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
