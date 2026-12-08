@@ -418,7 +418,7 @@ POST /api/internal/v1/workloads/heartbeat
   | 409 | `unsupported_protocol` | The module doesn't accept this protocol; `protocols` lists what it does | Stops: deploy a matching version |
 
   Internal routes answer `401 module_inactive` too while the module is inactive, `401 invalid_token` for a missing or bad token, and `403 insufficient_scope` for a token of another module or without the route's scope.
-- **Standing by.** Every module's data plane follows one standard. On `module_inactive` or `invalid_credential`, from a heartbeat or an internal route, it stands by **and stops serving the module's traffic** until the core accepts it again. On any other failure (the core unreachable, a timeout, a 5xx, any other code) it keeps its last known good state, so a core outage or restart doesn't stop the data plane. Observability's, for example, refuses every span and read after two such refusals in a row ([Traces](observability.md#disabling-the-module)). The AI Gateway's runtime doesn't follow it yet: it keeps serving its last configuration while the module is off.
+- **Standing by.** Every module's data plane follows one standard. On `module_inactive` or `invalid_credential`, from a heartbeat or an internal route, it stands by **and stops serving the module's traffic** until the core accepts it again. On any other failure (the core unreachable, a timeout, a 5xx, any other code) it keeps its last known good state, so a core outage or restart doesn't stop the data plane. Observability's, for example, refuses every span and read after two such refusals in a row ([Traces](observability.md#off-and-on)). The AI Gateway's runtime doesn't follow it yet: it keeps serving its last configuration while the module is off.
 
 ### Health
 
@@ -458,12 +458,12 @@ The `ai-gateway` module runs on this contract alone. What it does as a module, i
 
 The `observability` module is split as the AI Gateway is: the binary holds only its control part, and its data plane, `amp-observability`, runs outside it and links only `pkg/` and the module's own data-plane packages, never the core or the control part ([Traces](observability.md)). The control part:
 
-- serves `GET /setup` (where agents send spans and where amp-observer is);
-- declares amp-observer as a required service workload with the scopes `traces.delete` and `health.report`; the collector sends no heartbeat, so it isn't declared, and its Health names it from amp-observer's report;
+- serves `GET /setup` (where agents send spans and where amp-observer is) and, for an admin of the platform organization, `/connection`: how observability is set up, its Public URL, the switch that turns it off and on, and amp-observer's credential ([The connection to Agent Manager](observability.md#the-connection-to-agent-manager));
+- declares amp-observer as a service workload with the scopes `traces.delete` and `health.report`; the collector sends no heartbeat, so it isn't declared, and its Health names it from amp-observer's report;
 - queues a delete of a deleted agent's spans on `agent.deleted`, in its own table, which amp-observer leases (`/internal/deletes/lease` and `/internal/deletes/done`) and runs as the store's cleaner login;
-- keeps amp-observer's last report (`/internal/report`) and shows the newest in its Health.
+- keeps amp-observer's last report (`/internal/report`), shows the newest in its Health and on the console's Observability page, and answers it with whether observability is off.
 
-It opens no store and holds no store setting or password: its settings are `otlp-endpoint` and `query-url`. A test fails the build if `cmd/amp` or `cmd/amp-core` links the trace store, the query service or the data plane's init, or if `cmd/amp-observability` links the control part or the core.
+It opens no store and holds no store setting or password: its settings are `otlp-endpoint`, `query-url`, `image` and `setup-token-file`. A test fails the build if `cmd/amp` or `cmd/amp-core` links the trace store, the query service or the data plane's init, or if `cmd/amp-observability` links the control part or the core.
 
 Other modules will read traces through amp-observer's HTTP API as the `traces.read/v1` capability. That needs workload tokens that can name another module's audience, which the core doesn't mint yet; until then amp-observer accepts only user tokens. The evaluation module adds it.
 

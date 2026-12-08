@@ -2,149 +2,150 @@
 
 Observability saves your agents' traces in your own ClickHouse database and shows them in the Agent Manager console.
 
-Setup has three steps:
+You can run it in two places:
 
-1. [Add your ClickHouse address](#step-1-add-your-clickhouse-address)
-2. [Create the ClickHouse logins](#step-2-create-the-clickhouse-logins)
-3. [Start it](#step-3-start-it)
-
-If Agent Manager is already running, it keeps running while you do this.
+- [On Agent Manager's machine](#on-agent-managers-machine): three lines in `.env`.
+- [On another machine](#on-another-machine): three commands that the console gives you.
 
 ## Before you start
 
 You need:
 
-- the Agent Manager release bundle, unpacked, with a `.env` file in its `standalone` folder (if there isn't one, run `cp .env.example .env`);
-- a ClickHouse server that this machine can reach;
-- an admin login for that ClickHouse, used once, in step 2;
-- `clickhouse-client`, ClickHouse's command-line tool.
+- **a ClickHouse server** that the machine can reach, and an admin login for it. Only the first start needs the admin login, to create observability's own four logins. Agent Manager never sees it. If you'd rather not share one, [create the logins yourself](#create-the-clickhouse-logins-yourself).
+- **to be an admin**, if you use the console: an Agent Manager Admin in the first organization. There's one observability for every organization, so the admins of the others can't change it. If people sign in with your own identity provider, name that first organization in [`platform.admin_ou_id`](configuration.md#identity-provider).
 
-Run every command below in the `standalone` folder.
+## On Agent Manager's machine
 
-## Step 1: Add your ClickHouse address
+Do this when you first install Agent Manager, or later. A running Agent Manager keeps running.
 
-Open `.env`, find this line and put your address after the `=`:
-
-```bash
-MODULE_OBSERVABILITY_CLICKHOUSE_URL=https://clickhouse.example.com:8443
-```
-
-Edit the line that's already there. Adding a new one at the end of the file doesn't work.
-
-- **Which port?** ClickHouse's HTTP one: usually `8443` for `https`, or `8123` for `http`. Use `http` only on a private network: passwords and traces aren't encrypted.
-- **Is ClickHouse on this same machine?** Use the machine's network address, such as `http://192.168.1.20:8123`. `localhost` doesn't work here.
-
-## Step 2: Create the ClickHouse logins
-
-You do this once. It gives Agent Manager its own ClickHouse logins, so it never needs your admin password.
-
-**Make the SQL file:**
-
-```bash
-docker compose run --rm observability-init sql > observability-setup.sql
-```
-
-It may show a few warnings. That's normal.
-
-**Run it on your ClickHouse:**
-
-```bash
-clickhouse-client --host clickhouse.example.com --secure --user <admin> --ask-password --multiquery < observability-setup.sql
-```
-
-After `--host`, put your ClickHouse's host name, without `https://` or the port. After `--user`, put your admin login. It asks for that login's password, which isn't saved anywhere.
-
-- **Does your address start with `http://`?** Leave out `--secure`.
-- **Can't connect?** This command uses a different port from step 1: usually `9440`, or `9000` without `--secure`. If yours is another one, add `--port`.
-- **Does someone else manage your ClickHouse?** Send them `observability-setup.sql` to run. It has no passwords in it, only their hashes.
-- **Is your ClickHouse outside your private network, such as a cloud service?** The logins work only from private network addresses, so [change the allowed addresses](observability.md#real-installs) in the file before you run it.
-- **On Windows?** Use Command Prompt or WSL for this step, not PowerShell.
-
-## Step 3: Start it
-
-```bash
-docker compose up -d --wait
-```
-
-Use this same command every time you start Agent Manager.
-
-Then sign out of the console and sign in again, so you can see traces.
-
-**Is Agent Manager on another machine, such as a VM?** Traces won't load in your browser until you [let other machines connect](#let-other-machines-connect).
-
-## Check that it works
-
-1. Run this. The status should be `ok` (until the first trace, it also says no spans have arrived):
+1. In the `standalone` folder, fill in these lines in `.env`. If there's no `.env`, run `cp .env.example .env` first.
 
    ```bash
-   docker compose exec amp-api amp module health observability
+   MODULE_OBSERVABILITY_CLICKHOUSE_URL=https://clickhouse.example.com:8443
+   MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_USER=admin
+   MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD='your password'
    ```
 
-2. In the console, open an agent, click **View API key** and follow the steps to send a trace.
-3. Open the agent's **Traces** page. The trace is there.
-
-## Let other machines connect
-
-At first, only agents and browsers on the same machine can connect. To open it to others:
-
-1. Put an HTTPS proxy with rate limiting in front of these two addresses:
-
-   | Address on this machine | Used for | Example public address |
-   |---|---|---|
-   | `http://127.0.0.1:4318` | Agents send traces | `https://otel.example.com` |
-   | `http://127.0.0.1:9098` | The console reads traces | `https://traces.example.com` |
-
-2. In `.env`, find these three lines, remove the `#` in front, and put in your public addresses. The last one is the console's:
+2. Start it:
 
    ```bash
-   MODULE_OBSERVABILITY_OTLP_ENDPOINT=https://otel.example.com
-   MODULE_OBSERVABILITY_QUERY_URL=https://traces.example.com
+   docker compose up -d
+   ```
+
+3. In the console, open **Observability**, under **Infrastructure**. It says **Connected**.
+
+About the three lines:
+
+- **The address** is ClickHouse's HTTP one: usually port `8443` for `https`, or `8123` for `http`. Use `http` only on a private network, because it doesn't encrypt passwords and traces.
+- **If ClickHouse is on this same machine,** use the machine's network address, such as `http://192.168.1.20:8123`. `localhost` doesn't work here.
+- **The password** goes between single quotes. If it has a `'` in it, write `\'`.
+
+## On another machine
+
+You need Docker on that machine, and:
+
+- **a way to reach Agent Manager**: its address, usually port `9000`, and its internal port, `9243`;
+- **an https address for observability**, such as `https://observability.example.com`, called the Public URL. Agents send traces to it, and browsers read traces from it. Your https proxy, which should also limit how often it can be called, sends:
+
+  | Path | To, on that machine |
+  |---|---|
+  | `/v1/traces` | `http://127.0.0.1:4318` |
+  | Everything else | `http://127.0.0.1:9098` |
+
+Then:
+
+1. In the console, open **Observability**, under **Infrastructure**, and click **Set up observability**.
+2. Type the Public URL and click **Continue**.
+3. Open the **Another machine** tab and copy its commands, **Download**, **Configure** and **Start**, to that machine. Before you start it, fill in the three ClickHouse lines in `.env`, [as above](#on-agent-managers-machine).
+
+The page then changes to **Connected**.
+
+Copy the Configure command before you leave the page. It holds the credential, a secret that isn't shown again. If you lose it, click [Reconfigure](#get-a-new-credential).
+
+## After the first start
+
+- **Delete the admin login** from `.env`, if you like: the `ADMIN_USER` and `ADMIN_PASSWORD` lines. Keep the address, and run `docker compose up -d` again.
+- **See a trace.** Open an agent in the console, click **View API key** and follow the steps. The trace is on the agent's **Traces** page.
+
+## Change it later
+
+This is on the console's **Observability** page.
+
+### Turn it off or on
+
+Use the switch. While it's off, new spans are refused and nobody can read traces, but saved traces are kept. It takes up to 20 seconds.
+
+### Let other machines connect
+
+On Agent Manager's machine, only agents and browsers on that machine can reach observability at first. To open it to others:
+
+1. Put an https proxy in front of it, as [on another machine](#on-another-machine).
+2. Click **Edit** and type the proxy's address as the Public URL.
+3. If people don't open the console at `http://localhost:9000`, add its address to `.env`, and run `docker compose up -d` and `docker compose restart amp-observer`:
+
+   ```bash
    MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS=https://agent-manager.example.com
    ```
 
-3. Apply them. This restarts Agent Manager briefly:
-
-   ```bash
-   docker compose up -d --wait
-   docker compose restart amp-observer
-   ```
+To use two addresses instead of one, set `MODULE_OBSERVABILITY_OTLP_ENDPOINT`, where agents send traces, and `MODULE_OBSERVABILITY_QUERY_URL`, where people read them, in Agent Manager's `.env`, and run `docker compose up -d`. The page then shows them, and you can't edit them there.
 
 For production, also [set up a real certificate](observability.md#tls-to-amp-apis-internal-port).
 
-## Turn it off
+### Get a new credential
 
-1. Remove the observability containers:
+Click **Reconfigure**. The old credential stops working at once.
+
+- **On Agent Manager's machine**, observability gets the new one by itself.
+- **On another machine**, run the commands on the page. Until you do, spans are refused and traces can't be read. The ClickHouse lines in `.env` stay as they are.
+
+### Move it to another ClickHouse
+
+Change the address in `.env`, put an admin login back, and run `docker compose up -d` and `docker compose restart otel-collector amp-observer`. Traces in the old ClickHouse stay there.
+
+### Remove it
+
+In `.env`, delete the address after `MODULE_OBSERVABILITY_CLICKHOUSE_URL=`, and run `docker compose up -d --remove-orphans`. On another machine, run `docker compose down -v` in the `amp-observability` folder instead.
+
+Saved traces stay in ClickHouse until they're 30 days old.
+
+## Create the ClickHouse logins yourself
+
+Do this instead of putting an admin login in `.env`.
+
+1. Put only the address in `.env`.
+2. Make the SQL file. It holds hashes of the logins' passwords, not the passwords.
 
    ```bash
-   docker compose rm -sf otel-collector amp-observer observability-init observability-migrate observability-credential
+   docker compose run --rm observability-init sql > observability-setup.sql
    ```
 
-2. In `.env`, delete the address after `MODULE_OBSERVABILITY_CLICKHOUSE_URL=`, and keep the line.
+   On Windows, use Command Prompt or WSL, not PowerShell.
 
-Agents can't send traces now, and the console's **Traces** page can't load any. To hide that page too, run `docker compose exec amp-api amp module disable observability`.
+3. Run it on your ClickHouse, as an admin. For plain `http`, remove `--secure`. If ClickHouse is outside your private network, such as a cloud service, first [change the addresses the logins work from](observability.md#clickhouses-logins).
 
-Traces already saved stay in ClickHouse until they're 30 days old.
+   ```bash
+   clickhouse-client --host clickhouse.example.com --secure --user <admin> --ask-password --multiquery < observability-setup.sql
+   ```
 
-**To turn it on again,** put the address back and repeat [step 3](#step-3-start-it). If you hid the page, also run `docker compose exec amp-api amp module enable observability`.
+4. Start it: `docker compose up -d`.
 
 ## If something goes wrong
 
 | What you see | What to do |
 |---|---|
-| `.env` doesn't have the line in step 1 | It came from an older version. Rename it to keep a copy, run `cp .env.example .env`, and make your own changes again in the new file. |
-| Step 2 says `no trace store configured` | The address is missing from `.env`. Go back to step 1. |
-| Step 3 runs, but nothing new starts | The address is on a new line at the end of `.env`. Move it to the line that was already there. |
-| Step 3 says `observability-migrate` didn't complete | ClickHouse can't be reached or refused the login. Check the address, and that step 2's SQL ran. `docker compose logs observability-migrate` shows the reason. |
-| Step 3 says `observability-credential` didn't complete | Run `docker compose logs observability-credential` to see why. If it says `not active`, observability is switched off: run `docker compose exec amp-api amp module install observability` and repeat step 3. If `amp.yaml` has a `modules:` list, add `observability` to it and run `docker compose restart amp-api` instead of that command. If it can't reach your PostgreSQL database, [give it the database password too](../../deployments/standalone/db/postgres/README.md). |
-| The console has no Traces page | Sign out and sign in again. |
-| An agent gets error 401 | Its key is wrong or expired. Make a new one: open the agent in the console and click **View API key**. |
-| Traces stop loading after Agent Manager's database was reset or restored | Run `docker compose up -d --wait`, then `docker compose restart amp-observer`. |
+| `docker compose up -d` says `observability-migrate` didn't complete | Run `docker compose logs observability-migrate`. It says what's wrong with ClickHouse and what to do. Then run `docker compose up -d` again. Agent Manager itself works meanwhile. |
+| `docker compose up -d` says `observability-init` didn't complete | A setting in `.env` is wrong. `docker compose logs observability-init` says which. |
+| The page says **Not connected** | `docker compose logs amp-observer` says why. On another machine, check that it can reach Agent Manager. |
+| The page says your browser can't reach observability | Check the Public URL, your https proxy, and `MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS` in observability's `.env`. |
+| Agent Manager's database was reset | On Agent Manager's machine, observability connects again by itself. On another machine, click **Reconfigure** and run the commands. Type the Public URL again, if you had one. |
+| The console has no **Observability** page | Sign out and in again. If `amp.yaml` has a `modules:` list, it must name `observability`. |
+| An agent gets error 401 | Its key is wrong or expired, or observability is off. |
 
 ## Good to know
 
-- **Traces are kept for 30 days.** To change that, set `MODULE_OBSERVABILITY_CLICKHOUSE_TTL_DAYS` in `.env` and repeat step 3.
-- **Passwords never go in `.env`.** Agent Manager makes its own and keeps them in Docker volumes.
-- **Repeat steps 2 and 3** if you delete the Docker volumes (`docker compose down -v`).
-- **To move to another ClickHouse,** change the address, repeat steps 2 and 3, then run `docker compose restart otel-collector amp-observer`.
+- **Traces are kept for 30 days.** To change that, set `MODULE_OBSERVABILITY_CLICKHOUSE_TTL_DAYS` in `.env` and run `docker compose up -d`.
+- **If Agent Manager goes down,** spans are still saved and `amctl` still reads traces.
+- **If ClickHouse goes down,** spans wait on disk, up to 1 GB of them, and are saved when it's back.
+- **`docker compose down -v` deletes the passwords of observability's ClickHouse logins.** The next start then says which logins to drop from ClickHouse.
 
 More detail: [Traces](observability.md).
