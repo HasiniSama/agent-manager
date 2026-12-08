@@ -361,6 +361,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The collector restarts until amp-observer has written the keys file.
+for _ in $(seq 90); do
+  [ "$(send - "$(openssl rand -hex 16)")" = 401 ] && break
+  sleep 1
+done
+
 # --- Network ---------------------------------------------------------------------
 check otlp-port-published "127.0.0.1:$OTLP_PORT" "$(docker port "$COLLECTOR_C" 4318/tcp | tr '\n' ' ' | sed 's/ $//')"
 check query-port-published "127.0.0.1:$QUERY_PORT" "$(docker port "$QUERY_C" 8080/tcp | tr '\n' ' ' | sed 's/ $//')"
