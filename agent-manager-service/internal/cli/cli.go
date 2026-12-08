@@ -63,11 +63,9 @@ const usage = `Usage: %[1]s [--config amp.yaml] <command>
   %[1]s module disable <name>
   %[1]s module uninstall <name> [--purge]            deactivate a module; its data is kept, or with
                                                      --purge emptied (tables, secrets, workload credentials)
-  %[1]s module credential <name> <workload> [--subject S] [--out FILE] [--install]
+  %[1]s module credential <name> <workload> [--subject S] [--out FILE]
                                                      mint a credential for a module's service workload; it is
-                                                     printed once, or written to FILE (kept if FILE exists);
-                                                     --install first installs a module that was never installed,
-                                                     unless a modules: list is declared
+                                                     printed once, or written to FILE (kept if FILE exists)
   %[1]s module health [<name>]                       report ok, degraded or inactive, with connected workloads
   %[1]s secret list                                  list the generated secrets (names only)
   %[1]s secret show <name>                           print a generated secret, such as admin-password
@@ -286,7 +284,6 @@ type moduleArgs struct {
 	purge    bool
 	subject  string
 	out      string
-	install  bool
 }
 
 func parseModuleArgs(cmd string, args []string) (moduleArgs, error) {
@@ -314,8 +311,6 @@ func parseModuleArgs(cmd string, args []string) (moduleArgs, error) {
 			a.subject, err = takeValue()
 		case name == "--out" && cmd == "credential":
 			a.out, err = takeValue()
-		case name == "--install" && !hasValue && cmd == "credential":
-			a.install = true
 		case strings.HasPrefix(args[i], "-"):
 			return a, errUsage
 		default:
@@ -389,7 +384,7 @@ func moduleCmd(args []string) error {
 // credential mints a workload credential and prints it once, or writes it
 // to --out. An --out file whose credential the database still holds for the
 // workload is kept, so a bootstrap step can run on every start; any other is
-// replaced. With --install, a module never installed is installed first.
+// replaced.
 func credential(ctx context.Context, h *modhost.Host, module, workload string, a moduleArgs) error {
 	if a.out != "" {
 		kept, err := keptCredential(ctx, h, module, workload, a.out)
@@ -399,11 +394,6 @@ func credential(ctx context.Context, h *modhost.Host, module, workload string, a
 		if kept {
 			fmt.Fprintf(os.Stderr, "kept the credential already in %s\n", a.out)
 			return nil
-		}
-	}
-	if a.install {
-		if err := installNew(ctx, h, module); err != nil {
-			return err
 		}
 	}
 	subject := a.subject
@@ -431,22 +421,6 @@ func credential(ctx context.Context, h *modhost.Host, module, workload string, a
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "wrote credential %s for %s/%s (subject %s) to %s\n", cred.ID, module, workload, subject, a.out)
-	return nil
-}
-
-// installNew installs a module that was never installed, unless a modules list is declared.
-func installNew(ctx context.Context, h *modhost.Host, module string) error {
-	mods, err := config.GetModules()
-	if err != nil || mods.Declared {
-		return err
-	}
-	steps, err := h.InstallDefaults(ctx, []string{module})
-	if err != nil {
-		return err
-	}
-	if len(steps) > 0 {
-		fmt.Fprintf(os.Stderr, "installed module %s\n", module)
-	}
 	return nil
 }
 

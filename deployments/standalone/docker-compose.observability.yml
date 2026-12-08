@@ -18,9 +18,8 @@
 #
 # Startup order: observability-init writes the files; observability-migrate
 # applies the trace store's schema; once amp-api is healthy,
-# observability-credential installs the observability module, if it was never
-# installed, and mints amp-observer's workload credential; then amp-observer
-# starts and downloads amp-api's public keys into the keys file. The collector
+# observability-credential mints amp-observer's workload credential; then
+# amp-observer starts and downloads amp-api's public keys into the keys file. The collector
 # starts after it, and restarts until that file is there. amp-observer reaches
 # amp-api's internal port over TLS.
 
@@ -82,9 +81,8 @@ services:
         condition: service_completed_successfully
     networks: [observability-migrate]
 
-  # Installs the observability module if it was never installed, then mints
-  # amp-observer's workload credential into a volume only amp-observer reads,
-  # 0600 and owned by 1000, the user both run as.
+  # Mints amp-observer's workload credential into a volume only amp-observer
+  # reads, 0600 and owned by 1000, the user both run as.
   # The amp image as amp-api's user, with amp-api's database: it must stay
   # that user to write the SQLite database. A credential already in the
   # volume is kept, so it runs on every start.
@@ -93,7 +91,7 @@ services:
     profiles: [observability]
     user: "1000:1000"
     entrypoint: ["amp"]
-    command: ["module", "credential", "observability", "observability-query", "--out", "/amp/credential/observability-query", "--install"]
+    command: ["module", "credential", "observability", "observability-query", "--out", "/amp/credential/observability-query"]
     environment:
       AMP_CONFIG: /etc/amp/amp.yaml
       AMP_DATA_DIR: /var/lib/agent-manager

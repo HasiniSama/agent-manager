@@ -22,7 +22,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,7 +30,6 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/wso2/agent-manager/agent-manager-service/audit"
-	"github.com/wso2/agent-manager/agent-manager-service/config"
 	dbmigrations "github.com/wso2/agent-manager/agent-manager-service/db_migrations"
 	"github.com/wso2/agent-manager/agent-manager-service/internal/modhost"
 	"github.com/wso2/agent-manager/agent-manager-service/modkit"
@@ -58,15 +56,6 @@ func (credModule) Activate(context.Context, modkit.Runtime) error { return nil }
 // credHost is a host on a fresh SQLite database with credModule installed.
 func credHost(t *testing.T) *modhost.Host {
 	t.Helper()
-	h := newCredHost(t)
-	_, err := h.Install(context.Background(), "t-cred", false)
-	require.NoError(t, err)
-	return h
-}
-
-// newCredHost is credHost with credModule never installed.
-func newCredHost(t *testing.T) *modhost.Host {
-	t.Helper()
 	// Not t.TempDir: the host's pollers may still touch the database as the
 	// test ends, which would fail its removal.
 	dir, err := os.MkdirTemp("", "cli-credential-")
@@ -85,6 +74,8 @@ func newCredHost(t *testing.T) *modhost.Host {
 	_, err = h.Migrate(ctx)
 	require.NoError(t, err)
 	require.NoError(t, h.Boot(ctx))
+	_, err = h.Install(ctx, "t-cred", false)
+	require.NoError(t, err)
 	return h
 }
 
@@ -119,141 +110,4 @@ func TestKeptCredentialIsOnlyOneTheDatabaseHolds(t *testing.T) {
 	kept, err = keptCredential(ctx, h, "t-cred", "svc", file(cred.Secret))
 	require.NoError(t, err)
 	assert.False(t, kept, "a revoked credential")
-}
-
-// loadConfig loads fresh settings with modules as the modules list.
-func loadConfig(t *testing.T, modules string) {
-	t.Helper()
-	firstRunEnv(t, "file")
-	t.Setenv("ENCRYPTION_KEY", strings.Repeat("0123456789abcdef", 4))
-	t.Setenv("AMP_MODULES", modules)
-	require.NoError(t, config.LoadUnchecked(""))
-}
-
-// moduleState is credModule's state.
-func moduleState(h *modhost.Host) string {
-	for _, m := range h.List() {
-		if m.Name == "t-cred" {
-			return m.State
-		}
-	}
-	return ""
-}
-
-// captureStderr returns what fn writes to stderr.
-func captureStderr(t *testing.T, fn func()) string {
-	t.Helper()
-	f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
-	require.NoError(t, err)
-	old := os.Stderr
-	os.Stderr = f
-	defer func() { os.Stderr = old }()
-	fn()
-	require.NoError(t, f.Close())
-	out, err := os.ReadFile(f.Name())
-	require.NoError(t, err)
-	return string(out)
-}
-
-// TestCredentialInstall: --install installs only a module never installed, with no modules list declared.
-func TestCredentialInstall(t *testing.T) {
-	ctx := context.Background()
-	install := func(t *testing.T, h *modhost.Host) {
-		t.Helper()
-		_, err := h.Install(ctx, "t-cred", false)
-		require.NoError(t, err)
-	}
-	for name, tc := range map[string]struct {
-		setup     func(t *testing.T, h *modhost.Host)
-		modules   string
-		noFlag    bool
-		installs  bool
-		wantState string
-		wantErr   string
-	}{
-		"never installed": {installs: true, wantState: modhost.StateActive},
-		"purged": {setup: func(t *testing.T, h *modhost.Host) {
-			install(t, h)
-			require.NoError(t, h.Uninstall(ctx, "t-cred", true))
-		}, installs: true, wantState: modhost.StateActive},
-		"active": {setup: install, wantState: modhost.StateActive},
-		"disabled": {setup: func(t *testing.T, h *modhost.Host) {
-			install(t, h)
-			require.NoError(t, h.Disable(ctx, "t-cred"))
-		}, wantState: modhost.StateDisabled, wantErr: "t-cred is disabled, not active"},
-		"uninstalled": {setup: func(t *testing.T, h *modhost.Host) {
-			install(t, h)
-			require.NoError(t, h.Uninstall(ctx, "t-cred", false))
-		}, wantState: modhost.StateUninstalled, wantErr: "t-cred is uninstalled, not active"},
-		"a modules list without it": {modules: "none", wantState: modhost.StateAvailable, wantErr: "t-cred is available, not active"},
-		"a modules list with it":    {modules: "t-cred", wantState: modhost.StateAvailable, wantErr: "t-cred is available, not active"},
-		"a bad modules list":        {modules: "t-cred=maybe", wantState: modhost.StateAvailable, wantErr: "AMP_MODULES"},
-		"no flag":                   {noFlag: true, wantState: modhost.StateAvailable, wantErr: "t-cred is available, not active"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			loadConfig(t, tc.modules)
-			h := newCredHost(t)
-			if tc.setup != nil {
-				tc.setup(t, h)
-			}
-			out := filepath.Join(t.TempDir(), "credential")
-			var err error
-			stderr := captureStderr(t, func() {
-				err = credential(ctx, h, "t-cred", "svc", moduleArgs{out: out, install: !tc.noFlag})
-			})
-			if tc.wantErr == "" {
-				require.NoError(t, err)
-				assert.FileExists(t, out)
-			} else {
-				require.ErrorContains(t, err, tc.wantErr)
-				assert.NoFileExists(t, out)
-			}
-			assert.Equal(t, tc.wantState, moduleState(h))
-			want := 0
-			if tc.installs {
-				want = 1
-			}
-			assert.Equal(t, want, strings.Count(stderr, "installed module t-cred\n"), stderr)
-		})
-	}
-}
-
-// TestCredentialInstallKeepsACredential: with a kept credential, a disabled module stays disabled.
-func TestCredentialInstallKeepsACredential(t *testing.T) {
-	loadConfig(t, "")
-	ctx := context.Background()
-	h := newCredHost(t)
-	out := filepath.Join(t.TempDir(), "credential")
-	args := moduleArgs{out: out, install: true}
-	require.NoError(t, credential(ctx, h, "t-cred", "svc", args))
-	before, err := os.ReadFile(out)
-	require.NoError(t, err)
-
-	require.NoError(t, h.Disable(ctx, "t-cred"))
-	require.NoError(t, credential(ctx, h, "t-cred", "svc", args))
-	after, err := os.ReadFile(out)
-	require.NoError(t, err)
-	assert.Equal(t, before, after)
-	assert.Equal(t, modhost.StateDisabled, moduleState(h))
-}
-
-// TestCredentialInstallAfterADatabaseReset: --install reinstalls the module and replaces the old credential.
-func TestCredentialInstallAfterADatabaseReset(t *testing.T) {
-	loadConfig(t, "")
-	ctx := context.Background()
-	out := filepath.Join(t.TempDir(), "credential")
-	require.NoError(t, credential(ctx, newCredHost(t), "t-cred", "svc", moduleArgs{out: out, install: true}))
-	before, err := os.ReadFile(out)
-	require.NoError(t, err)
-
-	reset := newCredHost(t)
-	require.ErrorContains(t, credential(ctx, reset, "t-cred", "svc", moduleArgs{out: out}), "t-cred is available, not active")
-	require.NoError(t, credential(ctx, reset, "t-cred", "svc", moduleArgs{out: out, install: true}))
-	after, err := os.ReadFile(out)
-	require.NoError(t, err)
-	assert.NotEqual(t, before, after)
-	assert.Equal(t, modhost.StateActive, moduleState(reset))
-	kept, err := keptCredential(ctx, reset, "t-cred", "svc", out)
-	require.NoError(t, err)
-	assert.True(t, kept, "the new credential is the reset database's")
 }

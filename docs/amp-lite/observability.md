@@ -28,7 +28,7 @@ Both start the `observability` profile of [`docker-compose.observability.yml`](.
 |---|---|
 | `observability-init` | Runs `amp-observability init`: writes each reader's passwords, settings and files into a volume only that reader mounts, then exits |
 | `observability-migrate` | Applies the trace schema as the migrator login, then exits |
-| `observability-credential` | Installs the observability module if it was never installed, unless `amp.yaml` has a `modules:` list, which then decides. Then mints amp-observer's workload credential into a volume only amp-observer reads, then exits; a credential already there is kept while `amp-api` still holds it, and replaced when it doesn't (after a database reset, for example) |
+| `observability-credential` | Mints amp-observer's workload credential into a volume only amp-observer reads, then exits; a credential already there is kept while `amp-api` still holds it, and replaced when it doesn't (after a database reset, for example) |
 | `amp-observer` | Serves traces to signed-in users on `http://localhost:9098` (`AMP_QUERY_PORT`, on `127.0.0.1` only), and keeps Agent Manager's public keys in the keys file |
 | `otel-collector` | Receives spans over OTLP/HTTP on `http://localhost:4318` (`AMP_OTLP_PORT`, on `127.0.0.1` only); on a first start, restarts until amp-observer has the keys |
 | `clickhouse` | The bundled trace store, on internal networks only |
@@ -64,7 +64,7 @@ The data plane can run apart from Agent Manager. Give it:
 - `query.heartbeat-url`: `amp-api`'s internal port as the data plane reaches it, `https://<amp-host>:9243/api/internal/v1/workloads/heartbeat`;
 - `query.keys-url`: Agent Manager's public keys, `https://<amp-host>/auth/external/jwks.json` at its public address. Use https: whoever answers there decides which agent keys and user tokens are accepted;
 - your identity provider's address, if users sign in with one ([With an identity provider](#with-an-identity-provider));
-- `query.credential-file`: a credential minted on Agent Manager's side with `amp module credential observability observability-query --out FILE --install`, which also installs the module, copied as a `0600` file owned by amp-observer's user;
+- `query.credential-file`: a credential minted on Agent Manager's side with `amp module credential observability observability-query --out FILE`, copied as a `0600` file owned by amp-observer's user;
 - a real certificate on `amp-api`'s internal port, one the data plane trusts for `<amp-host>`, with `query.core-insecure-skip-verify` left off ([TLS to amp-api's internal port](#tls-to-amp-apis-internal-port)).
 
 Set `otlp-endpoint` and `query-url` in the observability module's config in `amp.yaml` to the collector's and amp-observer's addresses as agents and browsers reach them.
