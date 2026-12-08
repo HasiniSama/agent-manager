@@ -90,6 +90,11 @@ export function useCreateObservabilityCredential() {
     gcTime: 0,
     showError: false,
     onSuccess: () => {
+      // What was connected used the old one.
+      queryClient.setQueryData<ObservabilityConnection>(
+        CONNECTION_KEY,
+        (c) => c && { ...c, connected: false },
+      );
       void queryClient.invalidateQueries({ queryKey: CONNECTION_KEY });
       void queryClient.invalidateQueries({ queryKey: ["observability-setup"] });
     },

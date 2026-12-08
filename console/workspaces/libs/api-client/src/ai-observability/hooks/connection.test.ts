@@ -151,13 +151,14 @@ describe("useUpdateObservabilityConnection", () => {
 
 describe("useCreateObservabilityCredential", () => {
   it("gives the credential to its caller alone", async () => {
-    client.setQueryData(KEY, {});
+    client.setQueryData(KEY, { connected: true });
     const result = await render(useCreateObservabilityCredential);
     let made: unknown;
     await act(async () => {
       made = await result.current.mutateAsync();
     });
     expect(made).toEqual({ credential: "id.secret" });
+    expect(client.getQueryData(KEY)).toEqual({ connected: false });
     expect(client.getQueryState(KEY)?.isInvalidated).toBe(true);
     await act(async () => root.render(null));
     await wait(1000);
