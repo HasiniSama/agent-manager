@@ -41,6 +41,15 @@ type client struct {
 	http     *http.Client
 }
 
+// transport drops an idle connection sooner than ClickHouse does (after 10
+// seconds by default), so no request goes out on one it is closing.
+var transport = &http.Transport{
+	Proxy:               http.ProxyFromEnvironment,
+	ForceAttemptHTTP2:   true,
+	TLSHandshakeTimeout: 10 * time.Second,
+	IdleConnTimeout:     5 * time.Second,
+}
+
 // validDatabase is a database name safe to put in SQL unquoted.
 var validDatabase = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -85,7 +94,7 @@ func newClient(rawURL, database, user, password string) (*client, error) {
 		database: database,
 		user:     user,
 		password: password,
-		http:     &http.Client{Timeout: 30 * time.Second},
+		http:     &http.Client{Transport: transport, Timeout: 30 * time.Second},
 	}, nil
 }
 
