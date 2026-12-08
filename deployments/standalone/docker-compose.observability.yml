@@ -1,8 +1,8 @@
 # The observability data plane, against your own ClickHouse: the OTel
 # collector receives agents' spans and writes them to the trace store, and
-# observability-query serves them to read tokens. amp-api keeps only the
-# control part: it tells agents where to send spans, mints read tokens and
-# queues a deleted agent's span deletes, and never opens the trace store. For
+# observability-query serves them to signed-in users. amp-api keeps only the
+# control part: it tells agents where to send spans and queues a deleted
+# agent's span deletes, and never opens the trace store. For
 # development, `make up-observability` and `make dev-up-observability` add
 # docker-compose.observability-clickhouse.yml, a bundled ClickHouse, unless
 # .env names your own or they run with STORE=own. Everything here is in the
@@ -118,14 +118,13 @@ services:
         condition: service_healthy
     networks: [amp]
 
-  # Serves traces to read tokens, checked against the keys file, on
-  # 127.0.0.1 only (AMP_QUERY_PORT, 9098 by default). Heartbeats to amp-api's
-  # internal port with its credential, and downloads amp-api's public keys
-  # into the keys file, which only it writes; it serves
-  # at once from a keys file it wrote before, and with none it waits for
-  # amp-api's keys before it listens. It also leases span deletes and reports
-  # the store's health. The only holder of the store's reader and cleaner
-  # logins; it never mounts amp-api's data.
+  # Serves traces to signed-in users on 127.0.0.1 only (AMP_QUERY_PORT, 9098
+  # by default). Heartbeats to amp-api's internal port with its credential,
+  # and downloads amp-api's public keys into the keys file, which only it
+  # writes; it serves at once from a keys file it wrote before, and with none
+  # it waits for amp-api's keys before it listens. It also leases span deletes
+  # and reports the store's health. The only holder of the store's reader and
+  # cleaner logins; it never mounts amp-api's data.
   observability-query:
     <<: *observability-image
     user: *query-user

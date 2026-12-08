@@ -2,10 +2,10 @@
 
 The observability module stores your agents' traces and shows them in the console. It is split the way the AI Gateway is: Agent Manager keeps only the control part, and everything that touches span content runs outside it, in the observability data plane.
 
-- **The control part**, in `amp-api`: it tells agents where to send spans and the console where to read them (`GET /m/observability/setup`), mints short-lived read tokens for one agent's traces (`POST /m/observability/read-token`), and queues a deleted agent's span delete. It never opens the trace store and holds none of its passwords.
+- **The control part**, in `amp-api`: it tells agents where to send spans and the console where to read them (`GET /m/observability/setup`), and queues a deleted agent's span delete. It never opens the trace store and holds none of its passwords.
 - **The data plane**, from the `amp-observability` image and the OTel collector's:
   - the **OTel collector** receives spans over OTLP/HTTP, checks each agent key itself and writes the spans to the trace store;
-  - **observability-query** serves traces to read tokens, checked against Agent Manager's public keys, keeps those keys in the keys file the collector reads, deletes a deleted agent's spans and reports the store's health;
+  - **observability-query** serves traces to signed-in users, whose tokens it checks itself, keeps Agent Manager's public keys in the keys file the collector reads, deletes a deleted agent's spans and reports the store's health;
   - `amp-observability init` writes each container's files, and `amp-observability migrate` applies the trace store's schema.
 
 The trace store is ClickHouse. There are two ways to run it:
@@ -29,7 +29,7 @@ Both add [`docker-compose.observability.yml`](../../deployments/standalone/docke
 | `observability-init` | Runs `amp-observability init`: writes each reader's passwords, settings and files into a volume only that reader mounts, then exits |
 | `observability-migrate` | Applies the trace schema as the migrator login, then exits |
 | `observability-credential` | Mints observability-query's workload credential into a volume only observability-query reads, then exits; a credential already there is kept while `amp-api` still holds it, and replaced when it doesn't (after a database reset, for example) |
-| `observability-query` | Serves traces to read tokens on `http://localhost:9098` (`AMP_QUERY_PORT`, on `127.0.0.1` only), and keeps Agent Manager's public keys in the keys file |
+| `observability-query` | Serves traces to signed-in users on `http://localhost:9098` (`AMP_QUERY_PORT`, on `127.0.0.1` only), and keeps Agent Manager's public keys in the keys file |
 | `otel-collector` | Receives spans over OTLP/HTTP on `http://localhost:4318` (`AMP_OTLP_PORT`, on `127.0.0.1` only); on a first start, restarts until observability-query has the keys |
 | `clickhouse` | The bundled trace store, on internal networks only |
 
@@ -78,14 +78,15 @@ Each password is generated once and kept in its reader's volume, so the SQL stay
 
 Each login logs in only from loopback or a private network (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`). A ClickHouse on another network may see the stack's public address instead (behind NAT, for example) and refuse every login. Then change the `HOST` list of each `CREATE USER` in your copy of the SQL to the address it sees, such as `HOST IP '203.0.113.7'`, before applying it. The printed SQL uses `OR REPLACE`, so applying it again resets the hosts: keep your edited copy and apply that instead.
 
-The collector, `observability-migrate` and `observability-query` reach your ClickHouse through networks of their own with a route out. The collector shares no network with `amp-api`; observability-query shares one internal network with `amp-api` alone.
+The collector, `observability-migrate` and `observability-query` reach your ClickHouse through networks of their own with a route out. The collector shares no network with `amp-api`; observability-query shares one internal network with `amp-api` and ThunderID alone.
 
 ### The data plane on another host
 
 The data plane can run apart from Agent Manager. Give it:
 
 - `query.heartbeat-url`: `amp-api`'s internal port as the data plane reaches it, `https://<amp-host>:9243/api/internal/v1/workloads/heartbeat`;
-- `query.keys-url`: Agent Manager's public keys, `https://<amp-host>/auth/external/jwks.json` at its public address. Use https: whoever answers there decides which agent keys and read tokens are accepted;
+- `query.keys-url`: Agent Manager's public keys, `https://<amp-host>/auth/external/jwks.json` at its public address. Use https: whoever answers there decides which agent keys and user tokens are accepted;
+- your identity provider's address, if users sign in with one ([With an identity provider](#with-an-identity-provider));
 - `query.credential-file`: a credential minted on Agent Manager's side with `amp module credential observability observability-query --out FILE`, copied as a `0600` file owned by observability-query's user;
 - a real certificate on `amp-api`'s internal port, one the data plane trusts for `<amp-host>`, with `query.core-insecure-skip-verify` left off ([TLS to amp-api's internal port](#tls-to-amp-apis-internal-port)).
 
@@ -172,14 +173,14 @@ Pass the key from a secret or an env file, not in the Compose file.
 
 ## Read traces
 
-Open the agent in the console and choose **Traces**, or run `amctl agent traces <agent>`. Both read from observability-query with a read token:
+Open the agent in the console and choose **Traces**, or run `amctl agent traces <agent>`. Both read from observability-query with the token you got when you signed in. It must have the permission to read traces, `observability:trace:read`; if you signed in before the module was installed, sign in again.
 
-1. `POST /m/observability/read-token` with `{"project": "...", "agent": "...", "environment": "..."}` (the environment is optional) and the `observability:trace:read` permission returns `{token, expiresAt, queryUrl}`. The names are resolved in the caller's organization, and an unknown one answers 404. Each mint is audited (`observability:read_token:issue`).
-2. `GET <queryUrl>/traces?startTime=...&endTime=...` with `Authorization: Bearer <token>`, and the other trace routes of observability-query's [API document](../../agent-manager-service/modules/observability/query/api/openapi.yaml). It reads only the token's organization, project and agent (and environment, when the token names one); a query parameter naming another answers 403. The trace list and export take the observer's trace filters (`status`, `minDurationMs`, `minTokens`, `minSpanCount`, `model`, `conversationId`, `tool`, `toolError`, `mcpServer`, `missing`), and the list pages by `pagination.nextCursor`: a cursor works only with a token for the same organization, project, agent and environment and with the filters it was issued for, and any other answers 400. Each trace in the list and export has `models`, `tools`, `failedTools` and `mcpServers`: the names the `model`, `tool`, `toolError` and `mcpServer` filters match, sorted, at most 10 each, and empty lists when it has none.
+1. Agent Manager says where to read and what the agent's IDs are: `GET /m/observability/setup` returns observability-query's address, `queryUrl`, and the IDs are the `metadata.uid` of `GET /api/v1/projects/<project>` and of `GET /api/v1/agents/<agent>?project=<project>`.
+2. `GET <queryUrl>/traces?projectId=...&agentId=...&startTime=...&endTime=...` with `Authorization: Bearer <token>`, and the other trace routes of observability-query's [API document](../../agent-manager-service/modules/observability/query/api/openapi.yaml). It reads only that project's agent, and only in the token's organization, whatever the request says. The trace list and export take the observer's trace filters (`status`, `minDurationMs`, `minTokens`, `minSpanCount`, `model`, `conversationId`, `tool`, `toolError`, `mcpServer`, `missing`), and the list pages by `pagination.nextCursor`: a cursor works only for the organization, project, agent and filters it was issued for, and any other answers 400. Each trace in the list and export has `models`, `tools`, `failedTools` and `mcpServers`: the names the `model`, `tool`, `toolError` and `mcpServer` filters match, sorted, at most 10 each, and empty lists when it has none.
 
-A read token lasts 15 minutes and is signed by Agent Manager's key. observability-query checks it against the keys file alone: it never calls `amp-api` to read, so reads go on while `amp-api` is down, until the token expires. A sign-in token, an agent key and a workload's heartbeat token are refused. The console keeps read tokens in memory only, one per organization, project, agent and environment, renews each at two-thirds of its lifetime and once more after a 401, and drops them all on sign-out and when the user or organization changes. amctl mints one per command and writes none.
+observability-query checks the token itself: its signature, issuer, audience and expiry, and the permission to read traces. An agent key and a workload's heartbeat token are refused. It never calls `amp-api` to read.
 
-observability-query answers browsers only from the origins in `query.allowed-origins` (in the Compose overlay, the console's, as `make up` and `make console` serve it). It takes a read token from the `Authorization` header only, never from a cookie, and the console sends it none.
+observability-query answers browsers only from the origins in `query.allowed-origins` (in the Compose overlay, the console's, as `make up` and `make console` serve it). It takes a token from the `Authorization` header only, never from a cookie, and the console sends it none.
 
 ### With an identity provider
 
@@ -197,8 +198,8 @@ For another provider, set its own, and `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_A
 - `amp-api` publishes Agent Manager's public keys at `/auth/external/jwks.json`, where the AI Gateway fetches them. observability-query downloads them from there every 5 minutes, and 10 seconds after a failed download (`query.keys-url`), with no credential. It replaces the keys file (`/amp/keys/jwks.json`, a JWK Set), by rename, only when the keys changed and hold an RSA signing key of at least 2048 bits; otherwise, such as while `amp-api` is down, it keeps the last good file and logs once. The collector reloads the file when it changes.
 - observability-query starts from the keys file it wrote before, so it and the collector restart and serve while `amp-api` is down. With no keys file, as on a first start, observability-query waits for `amp-api`'s keys before it listens, and the collector restarts until they are there.
 - Neither the collector nor observability-query downloads keys because of a request, so no request to them makes them call `amp-api`.
-- A key is accepted when one of those public keys verifies its signature (the collector tries each; it doesn't pick one by `kid`), its issuer is exactly `collector.agent-key-issuer` (`agent-manager-service`, which must match the core's `JWT_SIGNING_ISSUER`), and it hasn't expired. The audience isn't checked. Anything else, such as a sign-in token or a read token, gets 401.
-- The span's organization, project, agent and environment come only from the key. The collector deletes those labels (`agent-manager/org-id`, `project-uid`, `agent-uid`, `environment-uid`, `organization`, `project`, `agent`) wherever the sender set them, on the resource and on each span, and drops spans whose key names no organization, project or agent. Other `agent-manager/*` attributes, such as `agent-manager/agent-version`, are kept. observability-query scopes reads by `agent-manager/org-id`, `project-uid`, `agent-uid` and `environment-uid` as stored, so whatever writes spans to the trace store, this collector or a gateway in its place, must set them from the verified key and drop what the sender set.
+- A key is accepted when one of those public keys verifies its signature (the collector tries each; it doesn't pick one by `kid`), its issuer is exactly `collector.agent-key-issuer` (`agent-manager-service`, which must match the core's `JWT_SIGNING_ISSUER`), and it hasn't expired. The audience isn't checked. Anything else, such as a user token, gets 401.
+- The span's organization, project, agent and environment come only from the key. The collector deletes those labels (`agent-manager/org-id`, `project-uid`, `agent-uid`, `environment-uid`, `organization`, `project`, `agent`) wherever the sender set them, on the resource and on each span, and drops spans whose key names no organization, project or agent. Other `agent-manager/*` attributes, such as `agent-manager/agent-version`, are kept. observability-query scopes reads by `agent-manager/org-id`, `project-uid` and `agent-uid` as stored, so whatever writes spans to the trace store, this collector or a gateway in its place, must set them from the verified key and drop what the sender set.
 - The collector never logs request headers and caps a request at 20 MiB.
 
 ### Rotating the signing key
@@ -241,17 +242,17 @@ In production:
 
 ## Before exposing the data plane beyond localhost
 
-The collector and observability-query listen on `127.0.0.1` only. Before agents or browsers on other machines reach them, put TLS in front of both, since every request carries an agent key or a read token as a bearer token, and rate limit them: the collector caps request size but not request rate, and observability-query has no rate limit. Add the console's origin to `query.allowed-origins`.
+The collector and observability-query listen on `127.0.0.1` only. Before agents or browsers on other machines reach them, put TLS in front of both, since every request carries an agent key or a user token as a bearer token, and rate limit them: the collector caps request size but not request rate, and observability-query has no rate limit. Add the console's origin to `query.allowed-origins`.
 
 ## Accepted gaps
 
 - Expiry is checked with no clock leeway: a 90-day key can be refused up to 30 seconds early when the clocks differ.
-- While `amp-api` is down, the collector and observability-query keep the last keys they got, and restart with them: spans are accepted, and reads go on with read tokens minted before, until they expire.
+- While `amp-api` is down, the collector and observability-query keep the last keys they got, and restart with them, so spans are accepted. Reading traces needs `amp-api`: the console and amctl ask it where an agent's traces are.
 - A key removed from the core stops working once observability-query downloads the new list for the collector: within 5 minutes after `amp-api` serves it, or at once when observability-query restarts; a new signing key must be in the keys file before keys are signed with it (step 2 above).
-- A read token works until it expires (15 minutes), even after the user loses access to the agent.
-- A deleted agent's key works until it expires; spans it sends after the delete are kept until the TTL removes them; nobody can read them, since no read token names a deleted agent.
+- A user token reads traces until it expires (8 hours with file login), even after the user loses the permission to.
+- A deleted agent's key works until it expires; spans it sends after the delete are kept until the TTL removes them, and only someone who may read the organization's traces and knows the agent's ID can read them.
 - In the Compose stack, observability-query doesn't check `amp-api`'s internal certificate unless `.env` turns the check on ([TLS to amp-api's internal port](#tls-to-amp-apis-internal-port)).
-- Disabling or uninstalling the module stops new read tokens and delete tasks, but the collector keeps storing spans sent with valid agent keys while it runs: it checks keys on its own against the last keys file observability-query wrote, and `amp-api` never calls the data plane. To stop ingest, stop the data plane (see [Turn it off](#turn-it-off)).
+- Disabling or uninstalling the module takes the traces page and the delete tasks away, but while the data plane runs, the collector keeps storing spans sent with valid agent keys, and observability-query keeps serving user tokens that may read traces: both check tokens on their own, and `amp-api` never calls the data plane. To stop them, stop the data plane (see [Turn it off](#turn-it-off)).
 
 ## The trace store
 
@@ -272,4 +273,4 @@ docker compose exec amp-api amp module disable observability
 docker compose exec amp-api su-exec 1000:1000 ./tmp/agent-manager-service module disable observability
 ```
 
-observability-query then stands by: `amp-api` refuses its heartbeats until the module is enabled again (`module enable observability`). The collector keeps storing spans sent with valid agent keys until you stop the data plane, as above. `amp module uninstall observability --purge` forgets the module, its queued deletes and observability-query's credential, but leaves the spans in ClickHouse until the span TTL (`clickhouse.ttl-days`, 30 days) removes them; `make reset` deletes them with the rest of the stack's data (the bundled ClickHouse's only).
+observability-query then stands by: `amp-api` refuses its heartbeats until the module is enabled again (`module enable observability`). The collector keeps storing spans sent with valid agent keys, and observability-query keeps serving traces, until you stop the data plane, as above. `amp module uninstall observability --purge` forgets the module, its queued deletes and observability-query's credential, but leaves the spans in ClickHouse until the span TTL (`clickhouse.ttl-days`, 30 days) removes them; `make reset` deletes them with the rest of the stack's data (the bundled ClickHouse's only).

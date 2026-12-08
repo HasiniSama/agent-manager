@@ -33,7 +33,7 @@ Both call `cli.Main`, so they share every command. The Dockerfile builds one or 
 | Core | Modules |
 |---|---|
 | Organizations (the token's; the core keeps only their rows, and sets up the trial org at startup with file sign-in), projects, environments, the agent registry | The AI Gateway (`ai-gateway`): gateways, LLM and MCP proxies, A2A, agent API keys, agent identity pages |
-| Users, roles and RBAC, the permission registry | `observability`: the control part of traces (where agents send spans, read tokens, deleted agents' span deletes); its data plane runs outside the binary |
+| Users, roles and RBAC, the permission registry | `observability`: the control part of traces (where agents send spans and people read them, deleted agents' span deletes); its data plane runs outside the binary |
 | Audit log, settings, secrets, agent tokens and JWKS | The AI Hub (`ai-hub`, optional): subscription plans and subscriptions, copied in from a developer portal and synced to the gateways |
 | HTTP edge and authentication, the module host, migrations, hooks and events, workload credentials, the embedded console shell | Later: evaluation, agent identity, A2A and other product areas as they are split out |
 
@@ -204,9 +204,7 @@ Inside a handler or MCP tool:
 
 Tokens are RS256, signed with the core's agent-token key, with issuer `agent-manager-service/workload`, audience `amp-module:<name>` and type `amp-workload+jwt`. The public API refuses them.
 
-A module may also mint one for a user with `rt.IssueToken`: subject `user:<principal>`, no workload name or instance (`wl` and `inst` empty), and a scope of its own that no internal route accepts. The observability module's read tokens are such tokens: a signed-in user gets one for one agent's traces and presents it to observability-query, which checks it against the core's public keys and refuses any token that names a workload.
-
-`rt.PublicKeys(ctx)` is the core's public key set, a JWK Set as `/auth/external/jwks.json` serves it, with its keys ordered by `kid`, so the same keys are always the same bytes. A module can hand it to its workloads on an internal route, as the observability module does for observability-query's keys file.
+A module may also mint one for a user with `rt.IssueToken`: subject `user:<principal>`, no workload name or instance (`wl` and `inst` empty), and a scope of its own that no internal route accepts.
 
 #### Route options
 
@@ -459,15 +457,14 @@ The `ai-gateway` module runs on this contract alone. What it does as a module, i
 
 The `observability` module is split as the AI Gateway is: the binary holds only its control part, and its data plane, `amp-observability`, runs outside it and links only `pkg/` and the module's own data-plane packages, never the core or the control part ([Traces](observability.md)). The control part:
 
-- serves `GET /setup` (where agents send spans and where observability-query is) and `POST /read-token`, which mints a 15-minute read token for one agent's traces with `rt.IssueToken` (audited as a credential issue);
-- declares observability-query as a required service workload with the scopes `traces.delete`, `health.report` and `keys.read`; the collector sends no heartbeat, so it isn't declared, and its Health names it from observability-query's report;
-- answers observability-query's key fetches (`/internal/keys`, scope `keys.read`, after each heartbeat) with `rt.PublicKeys`, never cached and recording no audit event; observability-query writes them to the keys file the collector reads;
+- serves `GET /setup` (where agents send spans and where observability-query is);
+- declares observability-query as a required service workload with the scopes `traces.delete` and `health.report`; the collector sends no heartbeat, so it isn't declared, and its Health names it from observability-query's report;
 - queues a delete of a deleted agent's spans on `agent.deleted`, in its own table, which observability-query leases (`/internal/deletes/lease` and `/internal/deletes/done`) and runs as the store's cleaner login;
 - keeps observability-query's last report (`/internal/report`) and shows the newest in its Health.
 
 It opens no store and holds no store setting or password: its settings are `otlp-endpoint` and `query-url`. A test fails the build if `cmd/amp` or `cmd/amp-core` links the trace store, the query service or the data plane's init, or if `cmd/amp-observability` links the control part or the core.
 
-Other modules will read traces through observability-query's HTTP API as the `traces.read/v1` capability. That needs workload tokens that can name another module's audience, which the core doesn't mint yet; until then observability-query accepts only read tokens minted for a user. The evaluation module adds it.
+Other modules will read traces through observability-query's HTTP API as the `traces.read/v1` capability. That needs workload tokens that can name another module's audience, which the core doesn't mint yet; until then observability-query accepts only user tokens. The evaluation module adds it.
 
 ### Modules and vaults
 
@@ -644,7 +641,6 @@ The contract follows the public proof of concept, [a5anka/amp-modular-poc](https
 | [`modkit.EmitAlso`](#events) | A route declares one event with `Emits`; a module route whose change is sometimes also a second event (an update that changes placement) raises it from the handler, after the response, instead of declaring a second route. |
 | [`Runtime.PublishTx`](#events) | An event written in the module's own transaction is delivered only if that transaction commits. |
 | [`Runtime.Track`](#routes) | The core reports feature usage per route; module routes report theirs the same way. It does nothing when reporting is off. |
-| [`Runtime.PublicKeys`](#routes) | A module's workload gets the core's public keys over its own heartbeat session, so no separate container fetches `/auth/external/jwks.json` for it. |
 | [`Runtime.IssueCredential`, `RevokeCredential`](#credentials) | A module mints workload credentials for the runtimes it registers itself, not only through `amp module credential`. |
 | [`Runtime.HandleWebhook`](#webhooks) | A module receives signed deliveries from a sender outside the installation (the AI Hub's developer portal webhook), which can't present a workload token. |
 | [`Runtime.HandleInternalAt`](#fixed-internal-paths-temporary) | Time-boxed: keeps the AI Gateway's released controllers working on their fixed `/api/internal/v1` paths until they can register as workloads (#2493). A test lists the modules allowed to call it. |
@@ -658,8 +654,8 @@ The contract follows the public proof of concept, [a5anka/amp-modular-poc](https
 | [`WorkloadSpec.Endpoints`](#workloads) and endpoints in the heartbeat response | A workload learns every URL from its heartbeat, so it holds no module paths and follows a module's internal API when it moves. |
 | [`modkit.APIDescriber`](#api-document) | Each module describes its routes in its own OpenAPI document, kept out of the core's. |
 | [`modkit.InitComponent`](#optional-interfaces) | A module writes its own `amp init` files (the gateway's controller configuration). |
-| [`rt.IssueToken` for a signed-in user](#routes): subject `user:<principal>`, empty `wl` and `inst`, a scope of the module's own | A service outside amp serves a user's reads without calling amp, as observability's read tokens do: amp checks the user's permission and mints a short-lived token, scoped by the module, that the service checks against the core's public keys. |
-| [A workload checks core-signed tokens itself, offline](observability.md#how-the-key-is-checked), against the core's public keys from a file it keeps, fetched over its heartbeat session; it refuses an unknown key without fetching | observability-query checks a read token on every request without calling amp, so reads go on while amp-api is down, and no request makes it fetch keys. |
+| [`rt.IssueToken` for a signed-in user](#routes): subject `user:<principal>`, empty `wl` and `inst`, a scope of the module's own | A service outside amp serves a user's reads without calling amp: amp checks the user's permission and mints a short-lived token, scoped by the module, that the service checks against the core's public keys. |
+| [A workload checks core-signed tokens itself, offline](observability.md#how-the-key-is-checked), against the core's public keys (`/auth/external/jwks.json`) from a file it keeps; it refuses an unknown key without fetching | observability-query checks a user token on every request without calling amp, and no request makes it fetch keys. |
 | [A module's data plane as its own binary under `cmd/`](#the-observability-module) (`cmd/amp-observability`), linking only `pkg/` and the module's data-plane packages, kept out of `cmd/amp` and `cmd/amp-core` by a test | Span content never passes through amp-api, so a data plane can run in the customer's network. The PoC's precedent: `cmd/amp-eval-worker`, a workload binary outside the core. |
 | [The trial organization exists at `Activate`](#activate-and-the-runtime) | Lite is multi-organization and sets organizations up on first use; a module that seeds rows for the trial organization (the gateway's bundled gateway) needs it to exist before its routes are mounted. |
 | [Distribution default modules](#what-a-module-is) | A full install should run the AI Gateway without an operator step, as before it was a module, while `amp module disable` or `uninstall` still sticks across restarts; a reconciled default list would undo those on every boot. |
