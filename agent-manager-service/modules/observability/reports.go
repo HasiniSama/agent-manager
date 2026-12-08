@@ -38,8 +38,7 @@ const (
 	// observability-query reports every 30 seconds.
 	staleReport = 90 * time.Second
 	// staleKeys is how long ago observability-query may have last fetched the
-	// keys good before Health says so; it fetches them after every heartbeat,
-	// every 10 seconds.
+	// keys good before Health says so; it fetches them every 10 seconds.
 	staleKeys = time.Minute
 	// keepReports is how long an instance's last report is kept: an instance
 	// silent for longer, such as a replaced container, is forgotten.

@@ -86,13 +86,12 @@ const QueryWorkload = "observability-query"
 var workloads = []modkit.WorkloadSpec{
 	{
 		Name: QueryWorkload, Kind: modkit.WorkloadService, Trusted: true, Required: true,
-		Scopes:    []string{obsproto.ScopeTracesDelete, obsproto.ScopeHealthReport, obsproto.ScopeKeysRead},
+		Scopes:    []string{obsproto.ScopeTracesDelete, obsproto.ScopeHealthReport},
 		Protocols: []string{obsproto.Protocol},
 		Endpoints: []modkit.Endpoint{
 			{Name: obsproto.EndpointLease, Path: obsproto.PathLease},
 			{Name: obsproto.EndpointDone, Path: obsproto.PathDone},
 			{Name: obsproto.EndpointReport, Path: obsproto.PathReport},
-			{Name: obsproto.EndpointKeys, Path: obsproto.PathKeys},
 		},
 		Description: "Serves trace content to read tokens, deletes a deleted agent's spans, reports the trace store's health and keeps the keys file the collector reads; the only holder of the store's reader and cleaner logins",
 	},
@@ -128,7 +127,6 @@ func (module) Activate(_ context.Context, rt modkit.Runtime) error {
 	rt.HandleInternal(http.MethodPost, obsproto.PathLease, obsproto.ScopeTracesDelete, d.lease)
 	rt.HandleInternal(http.MethodPost, obsproto.PathDone, obsproto.ScopeTracesDelete, d.done)
 	rt.HandleInternal(http.MethodPost, obsproto.PathReport, obsproto.ScopeHealthReport, reports{db: rt.DB, log: rt.Logger()}.report)
-	rt.HandleInternal(http.MethodPost, obsproto.PathKeys, obsproto.ScopeKeysRead, publicKeys{keys: rt.PublicKeys, log: rt.Logger()}.serve)
 	return nil
 }
 

@@ -113,7 +113,7 @@ func Read(org, project, agent string, now time.Time) Claims {
 func Heartbeat(org string, now time.Time) Claims {
 	c := Read(org, "shop", "bot", now)
 	c.Name, c.Instance, c.Subject = "observability-query", "q-1", "observability-query"
-	c.Scope = obsproto.ScopeTracesDelete + " " + obsproto.ScopeHealthReport + " " + obsproto.ScopeKeysRead
+	c.Scope = obsproto.ScopeTracesDelete + " " + obsproto.ScopeHealthReport
 	c.Extra = nil
 	return c
 }
