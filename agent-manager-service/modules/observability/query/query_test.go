@@ -139,7 +139,7 @@ func TestReadsNeedAUserToken(t *testing.T) {
 }
 
 // TestReadsWaitForTheFirstKeys: with no keys to check tokens with, a read is
-// a 503, not a 401 that would sign the user out.
+// a 503, not a 401.
 func TestReadsWaitForTheFirstKeys(t *testing.T) {
 	srv, core, _ := testServer(t)
 	srv.users.Keys = NewKeys("")
