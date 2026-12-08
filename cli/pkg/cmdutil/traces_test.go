@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -40,7 +42,8 @@ const (
 	testAgentID   = "22222222-2222-2222-2222-222222222222"
 )
 
-// answer is a status and body that replace a fake server's own.
+// answer is a status and body that replace a fake server's own; status 0 drops
+// the connection.
 type answer struct {
 	status int
 	body   string
@@ -77,6 +80,9 @@ func newTraceServers(t *testing.T) *traceServers {
 		s.ampAuth = append(s.ampAuth, r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		if a, ok := s.answers[r.URL.Path]; ok {
+			if a.status == 0 {
+				panic(http.ErrAbortHandler)
+			}
 			w.WriteHeader(a.status)
 			_, _ = w.Write([]byte(a.body))
 			return
@@ -144,6 +150,11 @@ func TestTracesWhileTheServerIsDown(t *testing.T) {
 	ctx := context.Background()
 	for name, stop := range map[string]func(*traceServers){
 		"unreachable": func(s *traceServers) { s.amp.Close() },
+		"dropped": func(s *traceServers) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.answers["/api/v1/agents/bot"] = answer{}
+		},
 		"bad gateway": func(s *traceServers) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -189,6 +200,35 @@ func TestTracesUsesNothingSavedWhileTheServerAnswers(t *testing.T) {
 		if _, err := f.Traces(ctx, "triage", "bot"); err == nil {
 			t.Errorf("%d: the saved IDs were used", status)
 		}
+	}
+}
+
+// A certificate amctl refuses, or a cancelled command, doesn't mean the server
+// is down, so the token goes nowhere.
+func TestTracesUsesNothingSavedWithoutTrust(t *testing.T) {
+	s := newTraceServers(t)
+	f, _ := traceFactory(t, s.amp.URL)
+	if _, err := f.Traces(context.Background(), "triage", "bot"); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := f.Traces(cancelled, "triage", "bot"); !strings.Contains(fmt.Sprint(err), "canceled") {
+		t.Errorf("a cancelled command: err = %v", err)
+	}
+
+	untrusted := httptest.NewUnstartedServer(s.amp.Config.Handler)
+	untrusted.Config.ErrorLog = log.New(io.Discard, "", 0)
+	untrusted.StartTLS()
+	t.Cleanup(untrusted.Close)
+	f, _ = traceFactory(t, untrusted.URL)
+	file, key, err := f.savedTarget("triage", "bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveTarget(file, key, traceTarget{QueryURL: s.query.URL, ProjectID: testProjectID, AgentID: testAgentID})
+	if _, err := f.Traces(context.Background(), "triage", "bot"); !strings.Contains(fmt.Sprint(err), "certificate") {
+		t.Errorf("an untrusted certificate: err = %v", err)
 	}
 }
 

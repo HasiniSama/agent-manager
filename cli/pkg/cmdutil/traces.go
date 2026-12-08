@@ -22,11 +22,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	amsvc "github.com/wso2/agent-manager/cli/pkg/clients/amsvc/gen"
 	"github.com/wso2/agent-manager/cli/pkg/clients/observersvc"
@@ -102,14 +104,14 @@ func (f *Factory) findTraceTarget(ctx context.Context, project, agent string) (t
 	}
 	proj, err := client.GetProjectWithResponse(ctx, project)
 	if err != nil {
-		return traceTarget{}, clierr.Newf(clierr.Transport, "%v", err)
+		return traceTarget{}, transportError(err)
 	}
 	if proj.JSON200 == nil {
 		return traceTarget{}, ErrorFromServer(proj.HTTPResponse, FirstNonNil(proj.JSON404, proj.JSON500))
 	}
 	ag, err := client.GetAgentWithResponse(ctx, agent, &amsvc.GetAgentParams{Project: project})
 	if err != nil {
-		return traceTarget{}, clierr.Newf(clierr.Transport, "%v", err)
+		return traceTarget{}, transportError(err)
 	}
 	if ag.JSON200 == nil {
 		return traceTarget{}, ErrorFromServer(ag.HTTPResponse, FirstNonNil(ag.JSON404, ag.JSON500))
@@ -136,12 +138,12 @@ func (f *Factory) queryURL(ctx context.Context) (string, error) {
 	}
 	resp, err := f.HTTPClient().Do(req)
 	if err != nil {
-		return "", clierr.Newf(clierr.Transport, "get the observability setup: %v", err)
+		return "", transportError(fmt.Errorf("get the observability setup: %w", err))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSetupResponse))
 	if err != nil {
-		return "", clierr.Newf(clierr.Transport, "get the observability setup: %v", err)
+		return "", transportError(fmt.Errorf("get the observability setup: %w", err))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", setupError(resp.StatusCode, raw)
@@ -186,9 +188,31 @@ func isQueryURL(raw string) bool {
 		u.User == nil && u.RawQuery == "" && u.Fragment == ""
 }
 
-// serverDown reports whether err means the server, or a proxy in front of it,
+// unreachable is the error of a server that can't be reached.
+type unreachable struct{ clierr.CLIError }
+
+func (e unreachable) Unwrap() error { return e.CLIError }
+
+// transportError is err as a CLIError, unreachable when no server answered. A
+// refused certificate or a cancelled command doesn't mean that.
+func transportError(err error) error {
+	cerr := clierr.Newf(clierr.Transport, "%v", err)
+	var op *net.OpError
+	dial := errors.As(err, &op) && op.Op == "dial"
+	dropped := errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)
+	if (dial || dropped) && !errors.Is(err, context.Canceled) {
+		return unreachable{cerr}
+	}
+	return cerr
+}
+
+// serverDown reports whether err means the server, or the one behind a proxy,
 // can't be reached.
 func serverDown(err error) bool {
+	var down unreachable
+	if errors.As(err, &down) {
+		return true
+	}
 	var cerr clierr.CLIError
 	if !errors.As(err, &cerr) {
 		return false
@@ -197,7 +221,7 @@ func serverDown(err error) bool {
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return true
 	}
-	return cerr.Code == clierr.Transport
+	return false
 }
 
 // savedTarget is the file that holds saved targets, beside amctl's config, and
