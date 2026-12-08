@@ -202,11 +202,19 @@ type TraceStatus struct {
 	ErrorCount int
 }
 
-// TokenUsage is a trace's token usage, as the minTokens filter counts it.
+// TokenUsage is a span's token usage, or a trace's as the minTokens filter counts it.
 type TokenUsage struct {
 	InputTokens  int64
 	OutputTokens int64
 	TotalTokens  int64
+}
+
+// SpanTokens is a span's token usage, or nil when neither count is positive.
+func SpanTokens(in, out int64) *TokenUsage {
+	if in <= 0 && out <= 0 {
+		return nil
+	}
+	return &TokenUsage{InputTokens: in, OutputTokens: out, TotalTokens: in + out}
 }
 
 // SpanPage is one page of a trace's spans, with the trace's total.
@@ -232,6 +240,8 @@ type Span struct {
 	ResourceAttributes map[string]any
 	// Source is the span's AttrSpanSource attribute, read even without its other attributes.
 	Source string
+	// Tokens is nil when the span reports no token usage; a list without attributes has it too.
+	Tokens *TokenUsage
 }
 
 // SpanStatus is a span's OTel status.
@@ -254,4 +264,6 @@ type SpanDetails struct {
 	ResourceAttributes map[string]any
 	// Source is the span's AttrSpanSource attribute.
 	Source string
+	// Tokens is nil when the span reports no token usage.
+	Tokens *TokenUsage
 }

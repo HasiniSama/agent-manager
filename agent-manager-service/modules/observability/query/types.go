@@ -117,6 +117,8 @@ type SpanSummary struct {
 	StatusMessage string    `json:"statusMessage,omitempty"`
 	// Source is "gateway" for a gateway's span, else "agent".
 	Source string `json:"source"`
+	// TokenUsage has no CacheReadInputTokens; nil when the span reports no usage.
+	TokenUsage *LLMTokenUsage `json:"tokenUsage,omitempty"`
 }
 
 // Span is one span with its attributes.

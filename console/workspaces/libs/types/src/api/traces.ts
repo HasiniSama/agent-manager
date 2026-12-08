@@ -196,6 +196,8 @@ export interface TraceSpanSummary {
   error?: boolean;
   statusMessage?: string;
   source?: SpanSource;
+  /** Absent when the span reports no usage. */
+  tokenUsage?: LLMTokenUsage;
 }
 
 export interface TraceSpanSummaryListResponse {

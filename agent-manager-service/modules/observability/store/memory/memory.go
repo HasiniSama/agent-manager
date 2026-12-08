@@ -244,7 +244,7 @@ func spansOf(e entry, q store.SpanQuery) *store.SpanPage {
 		sp := store.Span{
 			SpanID: d.SpanID, SpanName: d.SpanName, ParentSpanID: d.ParentSpanID,
 			StartTime: d.StartTime, EndTime: d.EndTime, DurationNs: d.DurationNs,
-			Kind: d.Kind, Status: d.Status, Source: sourceOf(d),
+			Kind: d.Kind, Status: d.Status, Source: sourceOf(d), Tokens: tokensOf(d),
 		}
 		if q.IncludeAttributes {
 			sp.Attributes, sp.ResourceAttributes = d.Attributes, d.ResourceAttributes
@@ -279,7 +279,7 @@ func (m *Store) GetSpanDetails(_ context.Context, s store.Scope, traceID, spanID
 	}
 	for _, d := range e.spans {
 		if d.SpanID == spanID {
-			d.Source = sourceOf(d)
+			d.Source, d.Tokens = sourceOf(d), tokensOf(d)
 			return &d, nil
 		}
 	}
@@ -290,6 +290,11 @@ func (m *Store) GetSpanDetails(_ context.Context, s store.Scope, traceID, spanID
 func sourceOf(d store.SpanDetails) string {
 	s, _ := d.Attributes[store.AttrSpanSource].(string)
 	return s
+}
+
+// tokensOf is the token usage a span's attributes report.
+func tokensOf(d store.SpanDetails) *store.TokenUsage {
+	return store.SpanTokens(store.StringAttrs(d.Attributes).Usage())
 }
 
 // find returns the Scope's trace with traceID.
