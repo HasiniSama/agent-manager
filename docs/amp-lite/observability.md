@@ -74,7 +74,13 @@ Run the release bundle against your own ClickHouse. The bundle ships `docker-com
    docker compose up -d --wait
    ```
 
-A stack that ran the `key-refresher` or `observability-query` container (amp-observer's old name) before starts as it is: `observability-init` gives the keys folder and file to amp-observer's user, and amp-observer uses the keys file already there. Step 4 removes the old containers; `docker volume rm <project>_observability-refresher-files` removes the key refresher's volume. `MODULE_OBSERVABILITY_REFRESHER_JWKS_URL` is no longer read: `amp-observability` logs a warning when it is set and ignores it.
+A stack that ran the `key-refresher` or `observability-query` container (amp-observer's old name) before needs these first:
+
+- If users sign in with an identity provider, set it for amp-observer too ([With an identity provider](#with-an-identity-provider)). If you changed file login's `FILE_AUTH_ISSUER` or `FILE_AUTH_AUDIENCE`, set `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER` or `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE` to the same. Otherwise every read answers 401.
+- In your own Compose override files, rename `observability-query` to `amp-observer`.
+- Upgrade amctl too: an older one can't read traces any more.
+
+Then it starts as it is: `observability-init` gives the keys folder and file to amp-observer's user, and amp-observer uses the keys file already there. Step 4 removes the old containers; `docker volume rm <project>_observability-refresher-files` removes the key refresher's volume. `MODULE_OBSERVABILITY_REFRESHER_JWKS_URL` is no longer read: `amp-observability` logs a warning when it is set and ignores it.
 
 Each password is generated once and kept in its reader's volume, so the SQL stays valid across restarts. Print and apply the SQL again (step 3) before restarting when a password file was deleted, since a new one is generated, and after changing `MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE`, since the SQL grants on that database. Then redo any `HOST` edits (below): the printed SQL resets them.
 
@@ -201,7 +207,7 @@ For another provider, set its own, and `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_A
 - amp-observer starts from the keys file it wrote before, so it and the collector restart and serve while `amp-api` is down. With no keys file, as on a first start, amp-observer waits for `amp-api`'s keys before it listens, and the collector starts only once it does.
 - Neither the collector nor amp-observer downloads keys because of a request, so no request to them makes them call `amp-api`.
 - A key is accepted when one of those public keys verifies its signature (the collector tries each; it doesn't pick one by `kid`), its issuer is exactly `collector.agent-key-issuer` (`agent-manager-service`, which must match the core's `JWT_SIGNING_ISSUER`), and it hasn't expired. The audience isn't checked. Anything else, such as a user token, gets 401.
-- The span's organization, project, agent and environment come only from the key. The collector deletes those labels (`agent-manager/org-id`, `project-uid`, `agent-uid`, `environment-uid`, `organization`, `project`, `agent`) wherever the sender set them, on the resource and on each span, and drops spans whose key names no organization, project or agent. Other `agent-manager/*` attributes, such as `agent-manager/agent-version`, are kept. amp-observer scopes reads by `agent-manager/org-id`, `project-uid`, `agent-uid` and `environment-uid` as stored, so whatever writes spans to the trace store, this collector or a gateway in its place, must set them from the verified key and drop what the sender set.
+- The span's organization, project, agent and environment come only from the key. The collector deletes those labels (`agent-manager/org-id`, `project-uid`, `agent-uid`, `environment-uid`, `organization`, `project`, `agent`) wherever the sender set them, on the resource and on each span, and drops spans whose key names no organization, project or agent. Other `agent-manager/*` attributes, such as `agent-manager/agent-version`, are kept. amp-observer scopes reads by `agent-manager/org-id`, `project-uid` and `agent-uid` as stored, so whatever writes spans to the trace store, this collector or a gateway in its place, must set them from the verified key and drop what the sender set.
 - The collector never logs request headers and caps a request at 20 MiB.
 
 ### Rotating the signing key
