@@ -34,6 +34,8 @@ export function useTraceReaders(): (scope: TraceScope) => TraceReader {
         queryKey: ["trace-source", scope.organization, scope.project, scope.agent],
         queryFn: () => getTraceSource(scope, getToken),
         staleTime: SOURCE_STALE_TIME,
+        // The query reading the traces retries.
+        retry: false,
       });
       return { ...source, token: await getToken() };
     },

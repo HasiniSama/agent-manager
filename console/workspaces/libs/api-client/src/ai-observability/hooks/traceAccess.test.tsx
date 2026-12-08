@@ -95,6 +95,14 @@ describe("useTraceReader", () => {
     await expect(reader()).resolves.toMatchObject(SOURCE);
   });
 
+  it("leaves retries to the query that reads, whatever the app's default", async () => {
+    client = new QueryClient({ defaultOptions: { queries: { retry: 3, retryDelay: 0 } } });
+    mockSource.mockRejectedValue(new Error("HTTP error! status: 500"));
+    render(SCOPE);
+    await expect(reader()).rejects.toThrow("HTTP error! status: 500");
+    expect(mockSource).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses while the scope is incomplete", async () => {
     render({ organization: "org", project: "proj" });
     await expect(reader()).rejects.toThrow("Missing required parameters");
