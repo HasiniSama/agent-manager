@@ -68,7 +68,7 @@ func TestVerifyRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	workload := func(tok *jwt.Token) { tok.Header["typ"] = obsproto.TokenType }
+	workload := func(tok *jwt.Token) { tok.Header["typ"] = "amp-workload+jwt" }
 	users := fileLogin(keys)
 	for name, tc := range map[string]struct {
 		raw  string

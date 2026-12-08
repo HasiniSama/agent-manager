@@ -42,16 +42,6 @@ const (
 	ScopeHealthReport = "health.report"
 )
 
-// The core's workload tokens.
-const (
-	// TokenIssuer is every workload token's iss.
-	TokenIssuer = "agent-manager-service/workload"
-	// TokenType is every workload token's typ header.
-	TokenType = "amp-workload+jwt"
-	// TokenAudience is the module's audience; a token for the module includes it.
-	TokenAudience = "amp-module:" + Module
-)
-
 // The module's internal routes for amp-observer, under the module's
 // internal root. The heartbeat response gives each as an absolute URL by its
 // endpoint name.
