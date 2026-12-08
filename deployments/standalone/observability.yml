@@ -1,0 +1,3 @@
+# docker-compose.yml includes this while .env sets no
+# MODULE_OBSERVABILITY_CLICKHOUSE_URL: no observability.
+services: {}

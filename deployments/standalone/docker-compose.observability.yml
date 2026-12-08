@@ -1,31 +1,21 @@
 # The observability data plane, against your own ClickHouse: the OTel
-# collector receives agents' spans and writes them to the trace store, and
-# amp-observer serves them to signed-in users. amp-api keeps only the
-# control part: it tells agents where to send spans and queues a deleted
-# agent's span deletes, and never opens the trace store. For
-# development, `make up-observability` and `make dev-up-observability` add
-# docker-compose.observability-clickhouse.yml, a bundled ClickHouse, unless
-# .env names your own or they run with STORE=own.
+# collector receives agents' spans and writes them to ClickHouse, and
+# amp-observer serves them to signed-in users.
 #
-# docker-compose.yml includes this file, so don't add it with -f. Everything
-# here is in the observability profile, which .env turns on when it sets your
-# ClickHouse's URL.
+# On Agent Manager's machine, docker-compose.yml includes this file once .env
+# sets MODULE_OBSERVABILITY_CLICKHOUSE_URL, so don't add it with -f. On another
+# machine it runs alone, with the settings the console's Observability page
+# gives for .env; `amp-observability compose` prints it.
 #
-# observability-init runs `amp-observability init`, which writes each
-# reader's files into a folder of its own; each folder is a volume that only
-# its reader mounts, so no container gets another's password. amp-api and
-# amp-init mount none of them and hold no store setting.
-#
-# Startup order: observability-init writes the files; observability-migrate
-# applies the trace store's schema; once amp-api is healthy,
-# observability-credential mints amp-observer's workload credential; then
-# amp-observer starts and downloads amp-api's public keys into the keys file. The collector
-# starts after it, and restarts until that file is there. amp-observer reaches
-# amp-api's internal port over TLS.
+# observability-init writes each reader's files into a folder of its own; each
+# folder is a volume that only its reader mounts, so no container gets
+# another's password. Then observability-migrate creates ClickHouse's logins
+# and tables, and amp-observer starts and downloads Agent Manager's public keys
+# into the keys file. The collector starts after it, and restarts until that
+# file is there.
 
 x-observability-image: &observability-image
   image: ${AMP_OBSERVABILITY_IMAGE:-amp-observability:lite}
-  profiles: [observability]
 
 services:
   # Writes the data plane's files from the settings below. Runs as root, to
@@ -35,23 +25,26 @@ services:
     user: "0:0"
     command: ["init", "/out"]
     environment:
-      # Your own ClickHouse, from .env; the bundled overlay sets its own.
+      # Your ClickHouse, from .env.
       MODULE_OBSERVABILITY_CLICKHOUSE_URL: ${MODULE_OBSERVABILITY_CLICKHOUSE_URL:-}
       MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE: ${MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE:-}
       MODULE_OBSERVABILITY_CLICKHOUSE_TTL_DAYS: ${MODULE_OBSERVABILITY_CLICKHOUSE_TTL_DAYS:-}
       MODULE_OBSERVABILITY_QUERY_FILE_OWNER: &query-user "1000:1000"
       MODULE_OBSERVABILITY_MIGRATE_FILE_OWNER: &migrate-user "65532:65532"
       MODULE_OBSERVABILITY_COLLECTOR_FILE_OWNER: "10001:10001"
-      MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL: https://amp-api:9243/api/internal/v1/workloads/heartbeat
-      MODULE_OBSERVABILITY_QUERY_KEYS_URL: http://amp-api:8080/auth/external/jwks.json
-      MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE: /amp/credential/observability-query
+      # Agent Manager's address, from .env on another machine.
+      MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL: ${AGENT_MANAGER_INTERNAL_URL:-https://amp-api:9243}/api/internal/v1/workloads/heartbeat
+      MODULE_OBSERVABILITY_QUERY_KEYS_URL: ${AGENT_MANAGER_URL:-http://amp-api:8080}/auth/external/jwks.json
+      # Where amp-observer keeps the credential it gets with amp-api's setup
+      # token, when .env gives it none.
+      MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE: /amp/credential/amp-observer
+      MODULE_OBSERVABILITY_QUERY_SETUP_TOKEN_FILE: /amp/setup/token
       # An identity provider your users sign in with, from .env; unset, they
       # sign in with file login.
       MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL: ${MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL:-}
       MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER: ${MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER:-}
       MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE: ${MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE:-}
-      # The console as `make up` serves it, and as `make console` does, unless
-      # .env names your own.
+      # The console's address, unless .env names your own.
       MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS: ${MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS:-http://localhost:${AMP_API_PORT:-9000},http://localhost:${CONSOLE_PORT:-3000}}
     volumes:
       - observability-query-files:/out/query
@@ -61,6 +54,9 @@ services:
       # Owned by amp-observer's user, who alone writes in it; the
       # collector reads the keys file.
       - observability-keys:/out/keys
+      - observability-query-credential:/out/credential
+      # Owned by the user amp-observer and amp-api both run as.
+      - observability-setup:/out/setup
       - observability-queue:/out/queue
     network_mode: none
 
@@ -88,36 +84,10 @@ services:
         condition: service_completed_successfully
     networks: [observability-migrate]
 
-  # Mints amp-observer's workload credential into a volume only amp-observer
-  # reads, 0600 and owned by 1000, the user both run as.
-  # The amp image as amp-api's user, with amp-api's database: it must stay
-  # that user to write the SQLite database. A credential already in the
-  # volume is kept, so it runs on every start.
-  observability-credential:
-    image: ${AMP_API_IMAGE:-amp-api:lite}
-    profiles: [observability]
-    user: "1000:1000"
-    entrypoint: ["amp"]
-    command: ["module", "credential", "observability", "observability-query", "--out", "/amp/credential/observability-query"]
-    environment:
-      AMP_CONFIG: /etc/amp/amp.yaml
-      AMP_DATA_DIR: /var/lib/agent-manager
-      DB_SSL_MODE: disable
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    read_only: true
-    volumes:
-      - ./amp.yaml:/etc/amp/amp.yaml:ro
-      - amp-data:/var/lib/agent-manager
-      - amp-secrets:/var/lib/agent-manager/secrets
-      - observability-query-credential:/amp/credential
-    depends_on:
-      amp-api:
-        condition: service_healthy
-    networks: [amp]
-
   # Serves traces to signed-in users on 127.0.0.1 only (AMP_QUERY_PORT, 9098
-  # by default). Heartbeats to amp-api's internal port with its credential,
+  # by default). Heartbeats to amp-api's internal port with its credential:
+  # the one in .env, or else one it gets itself with the setup token amp-api
+  # leaves in observability-setup. It keeps the last one it got,
   # and downloads amp-api's public keys into the keys file, which only it
   # writes; it serves at once from a keys file it wrote before, and with none
   # it waits for amp-api's keys before it listens. While amp-api says the
@@ -133,6 +103,7 @@ services:
     environment:
       MODULE_OBSERVABILITY_CLICKHOUSE_PASSWORD_FILE: /amp/query/reader-password
       MODULE_OBSERVABILITY_CLICKHOUSE_CLEANER_PASSWORD_FILE: /amp/query/cleaner-password
+      MODULE_OBSERVABILITY_CREDENTIAL: ${MODULE_OBSERVABILITY_CREDENTIAL:-}
       # amp-api's internal certificate is self-signed for localhost, so this
       # defaults to true; production gives amp-api a real certificate and sets
       # it to false in .env.
@@ -145,11 +116,10 @@ services:
     volumes:
       - observability-query-files:/amp/query:ro
       - observability-keys:/amp/keys
-      - observability-query-credential:/amp/credential:ro
+      - observability-query-credential:/amp/credential
+      - observability-setup:/amp/setup:ro
     depends_on:
       observability-migrate:
-        condition: service_completed_successfully
-      observability-credential:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null"]
@@ -164,7 +134,6 @@ services:
   # (AMP_OTLP_PORT, 4318 by default).
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.166.0
-    profiles: [observability]
     ports:
       - "127.0.0.1:${AMP_OTLP_PORT:-4318}:4318"
     volumes:
@@ -187,8 +156,10 @@ services:
     pull_policy: never
     network_mode: none
   observability-query: *removed
+  observability-credential: *removed
 
 volumes:
+  observability-setup:
   observability-query-credential:
   observability-query-files:
   observability-migrate-files:
@@ -198,8 +169,8 @@ volumes:
   observability-queue:
 
 networks:
-  # amp-observer with amp-api, for its heartbeats, work and public keys,
-  # and with ThunderID, for its public keys. Internal.
+  # On Agent Manager's machine, amp-observer with amp-api, for its heartbeats,
+  # work and public keys, and with ThunderID, for its public keys. Internal.
   observability-core:
     internal: true
   # amp-observer alone, for its published port and its route out to

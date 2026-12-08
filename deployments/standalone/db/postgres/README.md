@@ -69,7 +69,7 @@ db:
 
 `host`, `name`, `user` and `password` are required. The configuration reference lists the pool and timeout settings.
 
-A `${file:...}` path is read inside the container, so the file must exist there. With Docker Compose, mount it read-only into the services that read `amp.yaml`: `amp-init`, `amp-api` and, with observability on, `observability-credential`. For example, in a `docker-compose.override.yml` next to `docker-compose.yml`:
+A `${file:...}` path is read inside the container, so the file must exist there. With Docker Compose, mount it read-only into the services that read `amp.yaml`: `amp-init` and `amp-api`. For example, in a `docker-compose.override.yml` next to `docker-compose.yml`:
 
 ```yaml
 services:
@@ -79,12 +79,9 @@ services:
   amp-api:
     volumes:
       - ./secrets/amp-db-password:/run/secrets/amp-db-password:ro
-  observability-credential:   # only with observability on
-    volumes:
-      - ./secrets/amp-db-password:/run/secrets/amp-db-password:ro
 ```
 
-Or leave `password` out of `amp.yaml` and set `DB_PASSWORD` in the environment of `amp-api` and, with observability on, `observability-credential` instead.
+Or leave `password` out of `amp.yaml` and set `DB_PASSWORD` in the environment of `amp-api` instead.
 
 ## Upgrades
 

@@ -17,10 +17,10 @@
 
 name: amp-lite
 
-# The observability data plane, in the observability profile: off unless .env
-# sets your ClickHouse's URL.
+# docker-compose.observability.yml, the observability data plane, once .env sets
+# your ClickHouse's URL; until then observability.yml, which is empty.
 include:
-  - docker-compose.observability.yml
+  - ${MODULE_OBSERVABILITY_CLICKHOUSE_URL:+docker-compose.}observability.yml
 
 x-thunder: &thunder
   image: ${THUNDER_IMAGE:-ghcr.io/thunder-id/thunderid:1.0.2}
@@ -160,12 +160,17 @@ services:
       # amp.yaml and the module's defaults work otherwise.
       MODULE_OBSERVABILITY_OTLP_ENDPOINT:
       MODULE_OBSERVABILITY_QUERY_URL:
+      # For the commands the console gives to set up observability.
+      MODULE_OBSERVABILITY_IMAGE: ${AMP_OBSERVABILITY_IMAGE:-amp-observability:lite}
+      # What an amp-observer on this machine gets its credential with.
+      MODULE_OBSERVABILITY_SETUP_TOKEN_FILE: /amp/observability-setup/token
     volumes:
       - ./amp.yaml:/etc/amp/amp.yaml:ro
       - amp-data:/var/lib/agent-manager
       - amp-secrets:/var/lib/agent-manager/secrets
       - gateway-config:/amp/gw:ro
       - fileauth-config:/amp/fileauth:ro
+      - observability-setup:/amp/observability-setup
     depends_on:
       thunder:
         condition: service_healthy
@@ -174,8 +179,8 @@ services:
       test: ["CMD", "amp", "health"]
       interval: 3s
       retries: 60
-    # observability-core is always here, so turning observability on never
-    # recreates amp-api.
+    # observability-core and observability-setup are always here, so turning
+    # observability on never recreates amp-api.
     networks: [amp, observability-core]
     restart: unless-stopped
 
@@ -235,6 +240,11 @@ volumes:
   gateway-config:
   gateway-data:
   fileauth-config:
+  # As in docker-compose.observability.yml.
+  observability-setup:
 
 networks:
   amp:
+  # As in docker-compose.observability.yml.
+  observability-core:
+    internal: true

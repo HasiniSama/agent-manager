@@ -47,9 +47,8 @@ inputs:
     description: >
       Add the observability data plane with the bundled ClickHouse
       (docker-compose.observability-build.yml and
-      docker-compose.observability-clickhouse.yml, in the observability
-      profile), as `make up-observability` runs it: one `up`, which also
-      installs the observability module.
+      docker-compose.observability-clickhouse.yml), as `make up-observability`
+      runs it.
     required: false
     default: "false"
 runs:
@@ -101,7 +100,7 @@ runs:
         }
         if [ "$OBSERVABILITY" = "true" ]; then
           COMPOSE_FILE="$COMPOSE_FILE:docker-compose.observability-build.yml:docker-compose.observability-clickhouse.yml"
-          export COMPOSE_PROFILES=observability
+          export MODULE_OBSERVABILITY_CLICKHOUSE_URL=http://clickhouse:8123
         fi
         # The images Compose would pull (none it builds), with retries: a
         # registry can rate limit a shared runner address or drop a pull.

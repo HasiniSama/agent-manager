@@ -1,22 +1,15 @@
 # Builds the observability data plane's image from this checkout. Add it
-# after docker-compose.yml, with docker-compose.build.yml, to run the
-# observability profile, as the make targets do. The release bundle leaves it
-# out.
+# after docker-compose.yml, with docker-compose.build.yml, when
+# MODULE_OBSERVABILITY_CLICKHOUSE_URL is set, as the make targets do. The
+# release bundle leaves it out.
 
 services:
-  # amp-observability, built once, here; the credential step runs the amp
-  # image amp-api builds.
   observability-init:
-    profiles: [observability]
     build:
       context: ../../agent-manager-service
       dockerfile: cmd/amp-observability/Dockerfile
+  # Built by observability-init above; never pulled.
   observability-migrate:
-    profiles: [observability]
     pull_policy: never
   amp-observer:
-    profiles: [observability]
-    pull_policy: never
-  observability-credential:
-    profiles: [observability]
     pull_policy: never

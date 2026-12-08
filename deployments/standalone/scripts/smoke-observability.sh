@@ -13,10 +13,10 @@
 #     127.0.0.1 only and the bundled ClickHouse's on no address; the
 #     collector shares no network with amp-api, and amp-observer
 #     shares one only with amp-api and ThunderID;
-#   - amp-api and amp-init mount no data-plane folder and hold no store
-#     setting; amp-observer never mounts amp-api's data, runs as 1000
-#     with a read-only root filesystem, and its credential is 0600, owned by
-#     1000, and kept when its step runs again;
+#   - amp-api mounts no data-plane folder but the setup token's and amp-init
+#     none, and neither holds a store setting; amp-observer never mounts
+#     amp-api's data, and runs as 1000 with a read-only root filesystem; its
+#     credential and amp-api's setup token are 0600, owned by 1000;
 #   - amp-observer alone writes the keys folder, which the collector
 #     mounts read-only: the folder 0755 and the keys file 0644, both owned
 #     by 1000, and the file holds the keys amp-api serves;
@@ -39,10 +39,13 @@
 #     keys from other issuers or signed by another key, an expired key and a
 #     key with an unknown kid, and drops a span whose key names no agent;
 #   - with amp-api stopped, the user token still reads; with
-#     amp-observer stopped, the module is degraded;
-#   - with the module disabled, the collector refuses the agent key within 30
-#     seconds and amp-observer the user token; enabled again, the key is
-#     accepted and its span stored, and the token reads;
+#     amp-observer stopped, the console's page shows it isn't connected;
+#   - once an admin makes another credential, amp-observer gets itself a new
+#     one and reconnects;
+#   - with observability turned off, and with the module disabled, the
+#     collector refuses the agent key within 30 seconds and amp-observer the
+#     user token; on again, the key is accepted and its span stored, and the
+#     token reads;
 #   - no store password, credential, agent key or user token is in any
 #     container's logs.
 # --key-checks also checks the keys (about 3 minutes; it stops and recreates
@@ -103,11 +106,10 @@ COLLECTOR_C=$(container otel-collector)
 QUERY_C=$(container amp-observer)
 MIGRATE_C=$(container observability-migrate -a)
 OBS_INIT_C=$(container observability-init -a)
-CREDENTIAL_C=$(container observability-credential -a)
 BUNDLED_C=$(container clickhouse)
 STORE_C=${STORE_CONTAINER:-$BUNDLED_C}
 if [ -z "$API_C" ] || [ -z "$COLLECTOR_C" ] || [ -z "$QUERY_C" ] ||
-  [ -z "$MIGRATE_C" ] || [ -z "$OBS_INIT_C" ] || [ -z "$CREDENTIAL_C" ]; then
+  [ -z "$MIGRATE_C" ] || [ -z "$OBS_INIT_C" ]; then
   echo "The observability data plane of Compose project $PROJECT is not running (make up-observability)" >&2
   exit 2
 fi
@@ -124,11 +126,12 @@ label() { docker inspect -f "{{index .Config.Labels \"com.docker.compose.project
 COMPOSE=(docker compose -p "$PROJECT" --project-directory "$(label working_dir)")
 IFS=, read -ra files <<<"$(label config_files)"
 for f in "${files[@]}"; do COMPOSE+=(-f "$f"); done
-# The images the stack runs, so the services it runs or recreates use them
-# whatever the environment says.
+# The images and the store the stack runs, so the services it runs or
+# recreates use them whatever the environment says.
 AMP_API_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$INIT_C")
 AMP_OBSERVABILITY_IMAGE=$OBS_IMAGE
-export AMP_API_IMAGE AMP_OBSERVABILITY_IMAGE
+MODULE_OBSERVABILITY_CLICKHOUSE_URL=$(sed -n 's/^clickhouse.url: *//p' <<<"$MIGRATE_SETTINGS" | tr -d "\"'")
+export AMP_API_IMAGE AMP_OBSERVABILITY_IMAGE MODULE_OBSERVABILITY_CLICKHOUSE_URL
 
 umask 077
 DIR=$(mktemp -d)
@@ -137,7 +140,7 @@ JWT_DIR=/var/lib/agent-manager/secrets/jwt
 SIGNING_KEY=$JWT_DIR/private.pem
 P=obs-smoke-$RANDOM
 AG=obs-agent-$RANDOM
-CREATED=no DELETED=no ROTATING=no STOPPED=no QUERY_STOPPED=no DISABLED=no
+CREATED=no DELETED=no ROTATING=no STOPPED=no QUERY_STOPPED=no DISABLED=no OFF=no
 pass=0 fail=0 skipped=0
 
 check() { # NAME WANT GOT
@@ -320,11 +323,13 @@ spans_gone() {
 AMP_CLI=(amp)
 docker exec "$API_C" sh -c 'command -v amp' >/dev/null 2>&1 || AMP_CLI=(su-exec 1000:1000 ./tmp/agent-manager-service)
 module_health() { docker exec "$API_C" "${AMP_CLI[@]}" module health observability 2>/dev/null; }
-# The module's status, ok or degraded, waiting up to 60 seconds for WANT: WANT.
-status_becomes() {
+# Whether the console's page shows amp-observer connected, true or false,
+# waiting up to 2 minutes for WANT: WANT.
+connected_becomes() {
   local _ got=
-  for _ in $(seq 30); do
-    got=$(module_health | awk '$1 == "observability" { print $2; exit }')
+  for _ in $(seq 60); do
+    api "$API/m/observability/connection" >/dev/null
+    got=$(jq -r .connected "$BODY")
     [ "$got" = "$1" ] && break
     sleep 2
   done
@@ -334,6 +339,7 @@ status_becomes() {
 cleanup() {
   if [ "$QUERY_STOPPED" = yes ]; then docker start "$QUERY_C" >/dev/null; healthy "$QUERY_C"; fi
   if [ "$STOPPED" = yes ]; then docker start "$API_C" >/dev/null; healthy "$API_C"; fi
+  if [ "$OFF" = yes ]; then api -X PATCH "$API/m/observability/connection" -d '{"enabled":true}' >/dev/null; fi
   if [ "$DISABLED" = yes ]; then
     docker exec "$API_C" "${AMP_CLI[@]}" module enable observability >/dev/null 2>&1 ||
       echo "WARN the observability module was not enabled again" >&2
@@ -380,28 +386,24 @@ for target in amp-api:8080 "$API_IP:8080"; do
 done
 
 # --- What amp holds ----------------------------------------------------------------
-# amp-api and amp-init mount no data-plane folder, and hold no store setting
-# or password.
+# amp-api and amp-init mount no data-plane folder but the setup token's, and
+# hold no store setting or password.
 volumes_of() { docker inspect -f '{{range .Mounts}}{{if .Name}}{{.Name}} {{end}}{{end}}' "$1" | tr ' ' '\n' | sed '/^$/d' | sed "s/^${PROJECT}_//" | sort; }
 for c in "$API_C" "$INIT_C"; do
   name=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$c")
-  check "$name-mounts-no-data-plane-folder" "" "$(volumes_of "$c" | grep -E '^observability-' | tr '\n' ' ')"
+  check "$name-mounts-no-data-plane-folder" "" "$(volumes_of "$c" | grep -E '^observability-' | grep -vx observability-setup | tr '\n' ' ')"
   check "$name-holds-no-store-setting" "" "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" | grep -E '^MODULE_OBSERVABILITY_CLICKHOUSE_' | cut -d= -f1 | tr '\n' ' ')"
 done
-# amp-observer never mounts amp-api's data or secrets, runs as 1000
-# with a read-only root filesystem, and reads its credential, 0600 and owned
-# by 1000.
+# amp-observer never mounts amp-api's data or secrets, and runs as 1000 with a
+# read-only root filesystem. Its credential and amp-api's setup token are 0600
+# and owned by 1000.
 check query-mounts-no-amp-data "" "$(volumes_of "$QUERY_C" | grep -E '^amp-(data|secrets|shared-secrets)$' | tr '\n' ' ')"
 check query-user 1000:1000 "$(docker inspect -f '{{.Config.User}}' "$QUERY_C")"
 check query-read-only true "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$QUERY_C")"
-check credential-file "600 1000:1000" "$(in_volumes_of "$QUERY_C" stat -c '%a %u:%g' /amp/credential/observability-query)"
-check credential-step-done 0 "$(docker inspect -f '{{.State.ExitCode}}' "$CREDENTIAL_C")"
-# Run again, the credential step keeps the credential.
-credential_sum() { in_volumes_of "$QUERY_C" sha256sum /amp/credential/observability-query | cut -d' ' -f1; }
-before=$(credential_sum)
-"${COMPOSE[@]}" run --rm --no-deps observability-credential > "$DIR/credential.out" 2>&1
-check credential-rerun-keeps-it yes "$(yes_no grep -q 'kept the credential already in' "$DIR/credential.out")"
-check credential-unchanged "$before" "$(credential_sum)"
+check credential-file "600 1000:1000" "$(in_volumes_of "$QUERY_C" stat -c '%a %u:%g' /amp/credential/amp-observer)"
+check credential-folder "700 1000:1000" "$(in_volumes_of "$QUERY_C" stat -c '%a %u:%g' /amp/credential)"
+check setup-token-file "600 1000:1000" "$(in_volumes_of "$QUERY_C" stat -c '%a %u:%g' /amp/setup/token)"
+check setup-token-folder "700 1000:1000" "$(in_volumes_of "$QUERY_C" stat -c '%a %u:%g' /amp/setup)"
 # amp-observer skips the check of amp-api's self-signed certificate
 # only because its setting says so, logged that warning once since it last
 # started, and connected without a restart.
@@ -423,7 +425,7 @@ check keys-file-holds-api-keys "$(api_kids)" "$(file_kids)"
 check schema-step-applied 0 "$(docker inspect -f '{{.State.ExitCode}}' "$MIGRATE_C")"
 check schema-step-mounts-only-its-folder "/amp/migrate:false" "$(docker inspect -f '{{range .Mounts}}{{.Destination}}:{{.RW}} {{end}}' "$MIGRATE_C" | sed 's/ $//')"
 check schema-step-read-only true "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$MIGRATE_C")"
-check schema-step-env-holds-no-password "" "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$MIGRATE_C" | grep -iE '^[^=]*(PASSWORD|SECRET|TOKEN)=' | cut -d= -f1 | tr '\n' ' ')"
+check schema-step-env-holds-no-password "" "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$MIGRATE_C" | grep -iE '^[^=]*(PASSWORD|SECRET|TOKEN)=.' | cut -d= -f1 | tr '\n' ' ')"
 check schema-step-settings-hold-no-password "" "$(grep -v '^#' <<<"$MIGRATE_SETTINGS" | cut -d: -f1 | grep -iE '(PASSWORD|SECRET|TOKEN)' | tr '\n' ' ')"
 check schema-step-settings-name-store yes "$(yes_no grep -q '^clickhouse.url: ' <<<"$MIGRATE_SETTINGS")"
 
@@ -497,9 +499,9 @@ check other-org-reads-not-our-span 404 "$(read_query "$DIR/user-b.h" "/traces/$T
 check naming-our-org-reads-none-either no "$(LIST="$LIST&organization=$(claim org_id)&orgId=$(claim org_id)" stored "$TRACE" 1 "$DIR/user-b.h")"
 
 # --- Health ------------------------------------------------------------------------
-# amp-observer reports every 30 seconds; waits for a report with the
+# amp-observer reports every 10 seconds; waits for a report with the
 # span sent above.
-check health-query-connected yes "$(yes_no grep -Eq '^observability +ok +observability-query \(required\) +[^- ]' <(module_health))"
+check health-query-connected yes "$(yes_no grep -Eq '^observability +ok +observability-query +[^- ]' <(module_health))"
 check health-lists-only-query 1 "$(module_health | awk '$1 == "observability" && $2 != "reports:"' | wc -l | tr -d ' ')"
 # Both are UTC YYYY-MM-DDTHH:MM:SSZ once the fraction is dropped, so they compare as strings.
 for _ in $(seq 25); do
@@ -580,13 +582,36 @@ docker start "$API_C" >/dev/null && STOPPED=no
 healthy "$API_C"
 signin
 
-# --- amp-observer down: the module is degraded ---------------------------------------
+# --- amp-observer down: the page shows it isn't connected -------------------------------
+check page-connected true "$(connected_becomes true)"
 echo "== stopping amp-observer"
 docker stop "$QUERY_C" >/dev/null && QUERY_STOPPED=yes
-check health-degraded-without-query degraded "$(status_becomes degraded)"
+check page-not-connected false "$(connected_becomes false)"
 docker start "$QUERY_C" >/dev/null && QUERY_STOPPED=no
 healthy "$QUERY_C"
-check health-ok-with-query-back ok "$(status_becomes ok)"
+check page-connected-again true "$(connected_becomes true)"
+
+# --- Another credential ends the old one ------------------------------------------------
+# amp-observer on amp-api's machine gets itself a new one and reconnects.
+credential() { in_volumes_of "$QUERY_C" cat /amp/credential/amp-observer; }
+before=$(credential)
+echo "$before" >> "$DIR/tokens"
+check credential-made 201 "$(api -X POST "$API/m/observability/connection/credential")"
+jq -r .credential "$BODY" >> "$DIR/tokens"
+: > "$BODY"
+check reconnects-with-a-new-credential true "$(connected_becomes true)"
+check credential-replaced yes "$(yes_no test "$(credential)" != "$before")"
+
+# --- Turned off: ingest and reads stop, and saved traces stay ---------------------------
+check off-by-an-admin 200 "$(api -X PATCH "$API/m/observability/connection" -d '{"enabled":false}')" && OFF=yes
+echo "== turned off"
+check off-agent-key-refused yes "$(refuses)"
+check off-read-refused 503 "$(read_query "$DIR/user.h" "$LIST")"
+check on-by-an-admin 200 "$(api -X PATCH "$API/m/observability/connection" -d '{"enabled":true}')" && OFF=no
+ON=$(openssl rand -hex 16)
+check on-agent-key-accepted yes "$(accepts_again "$ON")"
+check on-span-stored yes "$(stored "$ON")"
+check on-saved-trace-kept yes "$(stored "$TRACE" 5)"
 
 # --- Module disabled: ingest and reads stop ---------------------------------------------
 # amp-observer refuses reads, and writes a key set that verifies no token, after
@@ -724,7 +749,10 @@ fi
 # and user token, looked for as fixed strings in every container of the project.
 {
   in_volumes_of "$OBS_INIT_C" sh -c 'for f in /out/*/*-password; do cat "$f"; echo; done'
-  in_volumes_of "$QUERY_C" cat /amp/credential/observability-query
+  credential
+  echo
+  in_volumes_of "$QUERY_C" cat /amp/setup/token
+  echo
   cat "$DIR/tokens"
   echo
 } | sed '/^[[:space:]]*$/d' > "$DIR/secrets"
