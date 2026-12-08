@@ -77,6 +77,7 @@ export const SCOPE_RULES: Record<keyof FeatureAccessConfig, ScopeRule> = {
   subscription_plan_create: { anyOf: ['amp:ai_hub:plan:create'] },
   subscription_plan_update: { anyOf: ['amp:ai_hub:plan:update'] },
   subscription_plan_delete: { anyOf: ['amp:ai_hub:plan:delete'] },
+  observability_setup: { anyOf: ['amp:observability:observability_setup:update'] },
   evaluator_read: evaluator.read,
   evaluator_write: evaluator.write,
   monitor_read: monitor.read,

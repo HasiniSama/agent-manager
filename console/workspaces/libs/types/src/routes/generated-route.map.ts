@@ -156,6 +156,27 @@ export const generatedRouteMap =  {
             }
           }
         },
+        "observability": {
+          "path": "/org/:orgId/observability",
+          "wildPath": "/org/:orgId/observability/*",
+          "children": {
+            "setup": {
+              "path": "/org/:orgId/observability/setup",
+              "wildPath": "/org/:orgId/observability/setup/*",
+              "children": {}
+            },
+            "reconfigure": {
+              "path": "/org/:orgId/observability/reconfigure",
+              "wildPath": "/org/:orgId/observability/reconfigure/*",
+              "children": {}
+            },
+            "edit": {
+              "path": "/org/:orgId/observability/edit",
+              "wildPath": "/org/:orgId/observability/edit/*",
+              "children": {}
+            }
+          }
+        },
         "subscriptionPlans": {
           "path": "/org/:orgId/subscription-plans",
           "wildPath": "/org/:orgId/subscription-plans/*",

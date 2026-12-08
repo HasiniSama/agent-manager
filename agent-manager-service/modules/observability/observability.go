@@ -79,6 +79,7 @@ func (module) Manifest() modkit.Manifest {
 		},
 		UI: &modkit.UI{Pages: []modkit.Page{
 			{ID: "ai-observability/traces", Permission: PermTracesRead},
+			{ID: "ai-observability/observability", Permission: PermSetup},
 		}},
 		Workloads: workloads,
 		Settings:  controlSettings,

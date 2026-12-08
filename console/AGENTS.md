@@ -117,7 +117,7 @@ The console is split into five **UI modules** under `workspaces/ui-modules/`, ea
 |---|---|
 | `acp-core` | overview, level-resource-listing, add-new-project, add-new-agent (the agent-type picker only), external-agent (Externally-Hosted agent type and its register form), settings (+ events), identities |
 | `ai-gateway` | gateways, llm-providers, mcp-proxies, agent-security (credentials), configure-agent (an agent's LLM, MCP and A2A configuration; serves external agents too) |
-| `ai-observability` | traces, logs, metrics, eval |
+| `ai-observability` | observability (setting it up, and turning it on and off), traces, logs, metrics, eval |
 | `agent-identity` | env-thunders (Agent ID, groups, roles) |
 | `ai-hub` | subscription-plans (an organization's subscription plans: list, create, edit, deprecate). An installable module, not on by default: its pages show only once the backend `ai-hub` module is installed (`amp module install ai-hub`) |
 
@@ -201,7 +201,7 @@ If a change needs `if (module X is installed)` inside another module's page, sto
   | `ai-hub` | all (subscription plans) | none |
   | `ai-gateway` | all except `useTestAgentAPIKey`, which no page uses | Outside UI still shown with the module off (rule 6): ai-observability's evaluator and monitor LLM provider pickers (`EvaluatorLlmProviderSection`, `MonitorLLMProviderDrawer`, `SelectPresetMonitors`). These now load nothing instead of calling the API, but should be hidden. |
   | `agent-runtime` | none | deployments, configurations, deploy settings, model and MCP configs, agent card, A2A proxy (all served by the AI Gateway module). Environments stay ungated on purpose: every module needs them. |
-  | `ai-observability` | none | traces, metrics, runtime logs, monitors, monitor alerts, evaluators |
+  | `ai-observability` | the observability connection | traces, metrics, runtime logs, monitors, monitor alerts, evaluators |
 - **No imports across modules.** A page may import from its own module and from `libs/`. Code two modules need goes to `libs/shared-component` (for example the LLM provider form, MCP ACL helpers), or the owning module adds it as a `panel` at a mount point.
 
 ## Auth (runtime-selected)

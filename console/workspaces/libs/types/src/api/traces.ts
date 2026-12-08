@@ -271,4 +271,35 @@ export interface AgentSetup {
   otlpEndpoint: string;
   /** amp-observer's base URL. */
   queryUrl: string;
+  status: ObservabilityStatus;
+}
+
+/** Whether observability is set up, and on. */
+export type ObservabilityStatus = "not_set_up" | "on" | "off";
+
+/** One of observability's addresses. */
+export interface ObservabilityAddress {
+  url: string;
+  /** The variable that sets it, when .env or amp.yaml does; it can't be edited then. */
+  setting?: string;
+}
+
+/** How observability is set up (GET /m/observability/connection). */
+export interface ObservabilityConnection {
+  status: ObservabilityStatus;
+  /** The address an admin saved, or "". */
+  publicUrl: string;
+  otlpEndpoint: ObservabilityAddress;
+  queryUrl: ObservabilityAddress;
+  /** amp-observability's image, or "". */
+  image: string;
+  connected: boolean;
+  lastReportAt?: string;
+  storeReachable?: boolean;
+  newestSpan?: string;
+}
+
+export interface ObservabilityConnectionUpdate {
+  publicUrl?: string;
+  enabled?: boolean;
 }
