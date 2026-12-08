@@ -37,8 +37,9 @@ const (
 	// staleReport is how old the newest report may be before Health says so;
 	// amp-observer reports every 30 seconds.
 	staleReport = 90 * time.Second
-	// staleKeys is how long ago amp-observer may have last fetched the
-	// keys good before Health says so; it fetches them every 10 seconds.
+	// staleKeys is how long before its report amp-observer may have last
+	// fetched the keys good before Health says so; it fetches them every 10
+	// seconds.
 	staleKeys = time.Minute
 	// keepReports is how long an instance's last report is kept: an instance
 	// silent for longer, such as a replaced container, is forgotten.
@@ -149,7 +150,7 @@ func (h reports) health(ctx context.Context, now time.Time) map[string]any {
 	if now.Sub(r.ReportedAt) > staleReport {
 		notes = append(notes, reportIsStale)
 	}
-	if keysFileAge(r, now) > staleKeys {
+	if time.Duration(r.KeysFileAgeSeconds)*time.Second > staleKeys {
 		notes = append(notes, keysAreStale)
 	}
 	if r.StoreReachable != nil {

@@ -130,8 +130,8 @@ func TestHealthShowsTheNewestReport(t *testing.T) {
 	assert.Equal(t, "unknown: the store reports no newest span", got["otel-collector"])
 	assert.Equal(t, "fetched 12 s ago", got["keys"])
 
-	// The last good fetch has aged since a recent report: under a minute it
-	// is fine, past one it is stale.
+	// The last good fetch has aged since a recent report; only its age in the
+	// report makes it stale, so a missed report doesn't.
 	put(healthReport{Instance: "q-0", Store: "clickhouse", KeysFileAgeSeconds: 20, ReportedAt: now.Add(-30 * time.Second)})
 	got = h.health(ctx, now)
 	assert.Equal(t, "fetched 50 s ago", got["keys"])
@@ -139,6 +139,10 @@ func TestHealthShowsTheNewestReport(t *testing.T) {
 	put(healthReport{Instance: "q-0", Store: "clickhouse", KeysFileAgeSeconds: 30, ReportedAt: now.Add(-60 * time.Second)})
 	got = h.health(ctx, now)
 	assert.Equal(t, "fetched 1 min ago", got["keys"])
+	assert.Nil(t, got["notes"])
+	put(healthReport{Instance: "q-0", Store: "clickhouse", KeysFileAgeSeconds: 61, ReportedAt: now.Add(-60 * time.Second)})
+	got = h.health(ctx, now)
+	assert.Equal(t, "fetched 2 min ago", got["keys"])
 	assert.ElementsMatch(t, []string{keysAreStale}, got["notes"])
 
 	// Past a stale report the keys may have been fetched since, so their age
