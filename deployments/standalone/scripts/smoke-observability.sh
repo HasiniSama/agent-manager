@@ -40,6 +40,9 @@
 #     key with an unknown kid, and drops a span whose key names no agent;
 #   - with amp-api stopped, the user token still reads; with
 #     amp-observer stopped, the module is degraded;
+#   - with the module disabled, the collector refuses the agent key within 30
+#     seconds and amp-observer the user token; enabled again, the key is
+#     accepted and its span stored, and the token reads;
 #   - no store password, credential, agent key or user token is in any
 #     container's logs.
 # --key-checks also checks the keys (about 3 minutes; it stops and recreates
@@ -134,7 +137,7 @@ JWT_DIR=/var/lib/agent-manager/secrets/jwt
 SIGNING_KEY=$JWT_DIR/private.pem
 P=obs-smoke-$RANDOM
 AG=obs-agent-$RANDOM
-CREATED=no DELETED=no ROTATING=no STOPPED=no QUERY_STOPPED=no
+CREATED=no DELETED=no ROTATING=no STOPPED=no QUERY_STOPPED=no DISABLED=no
 pass=0 fail=0 skipped=0
 
 check() { # NAME WANT GOT
@@ -183,6 +186,16 @@ reconnected() {
   local _
   for _ in $(seq 90); do
     docker logs --since "$2" "$1" 2>&1 | grep -q 'connected to the core' && { echo yes; return; }
+    sleep 1
+  done
+  echo no
+}
+# Whether the collector refuses a span with the agent key, waiting up to 30
+# seconds.
+refuses() {
+  local _
+  for _ in $(seq 30); do
+    [ "$(send "$DIR/agent.h" "$(openssl rand -hex 16)")" = 401 ] && { echo yes; return; }
     sleep 1
   done
   echo no
@@ -321,6 +334,10 @@ status_becomes() {
 cleanup() {
   if [ "$QUERY_STOPPED" = yes ]; then docker start "$QUERY_C" >/dev/null; healthy "$QUERY_C"; fi
   if [ "$STOPPED" = yes ]; then docker start "$API_C" >/dev/null; healthy "$API_C"; fi
+  if [ "$DISABLED" = yes ]; then
+    docker exec "$API_C" "${AMP_CLI[@]}" module enable observability >/dev/null 2>&1 ||
+      echo "WARN the observability module was not enabled again" >&2
+  fi
   if [ "$ROTATING" = yes ]; then
     echo "== restoring amp-api's signing keys"
     docker exec "$API_C" sh -c "mv -f $JWT_DIR/public-keys-config.json.smoke $JWT_DIR/public-keys-config.json &&
@@ -570,6 +587,20 @@ check health-degraded-without-query degraded "$(status_becomes degraded)"
 docker start "$QUERY_C" >/dev/null && QUERY_STOPPED=no
 healthy "$QUERY_C"
 check health-ok-with-query-back ok "$(status_becomes ok)"
+
+# --- Module disabled: ingest and reads stop ---------------------------------------------
+# amp-observer refuses reads, and writes a key set that verifies no token, after
+# two refused heartbeats, and goes on once the module is enabled.
+check reads-before-disable 200 "$(read_query "$DIR/user.h" "$LIST")"
+echo "== disabling the observability module"
+docker exec "$API_C" "${AMP_CLI[@]}" module disable observability >/dev/null && DISABLED=yes
+check disabled-agent-key-refused yes "$(refuses)"
+check disabled-read-refused 503 "$(read_query "$DIR/user.h" "$LIST")"
+docker exec "$API_C" "${AMP_CLI[@]}" module enable observability >/dev/null && DISABLED=no
+ENABLED=$(openssl rand -hex 16)
+check enabled-agent-key-accepted yes "$(accepts_again "$ENABLED")"
+check enabled-span-stored yes "$(stored "$ENABLED")"
+check enabled-reads 200 "$(read_query "$DIR/user.h" "$LIST")"
 
 if [ "$KEY_CHECKS" = yes ]; then
   # --- An unknown kid fetches nothing --------------------------------------------------

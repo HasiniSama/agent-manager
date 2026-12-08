@@ -24,10 +24,12 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -248,7 +250,7 @@ func TestObservabilityUserTokens(t *testing.T) {
 			store.Trace{TraceID: "trace-" + o.handle, StartTime: at}, store.SpanDetails{SpanID: "root", StartTime: at})
 	}
 	users := query.UserTokens{Keys: keys, Issuers: []string{"amp-file-auth"}, Audiences: []string{"urn:wso2:amp"}}
-	srv := query.NewServer(traces, users, nil, slog.New(slog.DiscardHandler)).Handler()
+	srv := query.NewServer(traces, users, nil, nil, slog.New(slog.DiscardHandler)).Handler()
 	list := func(o obsOrg, token string) (int, string) {
 		q := url.Values{
 			"projectId": {o.projectID}, "agentId": {o.agentID},
@@ -351,6 +353,93 @@ func TestObservabilityQueryWorkload(t *testing.T) {
 	assert.Contains(t, h.Detail["notes"], "no spans in the last day: the collector may be down, or no agent is sending")
 	assert.Equal(t, "no spans in the last day", h.Detail["otel-collector"])
 	assert.Equal(t, "fetched 12 s ago", h.Detail["keys"])
+}
+
+// TestObservabilityFollowsTheModule: amp-observer's session, against the core's
+// internal port, refuses reads and writes the disabled key set while the module
+// is disabled, and serves with the core's keys once it is enabled; amp-api
+// answering 500 changes nothing; uninstalling with --purge, which deletes its
+// credential, refuses again.
+func TestObservabilityFollowsTheModule(t *testing.T) {
+	w := newObsWorld(t)
+	ctx := context.Background()
+	_, err := w.host.Install(ctx, observability.Name, false)
+	require.NoError(t, err)
+	w.withAgents(t)
+	token := signIn(t, w.a)
+
+	// amp-api's internal port, answering 500 while failing is set.
+	var failing atomic.Bool
+	var failed atomic.Int32
+	core := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if failing.Load() {
+			failed.Add(1)
+			rw.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.internal.ServeHTTP(rw, r)
+	}))
+	t.Cleanup(core.Close)
+	public := httptest.NewServer(w.a.full)
+	t.Cleanup(public.Close)
+	heartbeat := core.URL + "/api/internal/v1/workloads/heartbeat"
+	client, err := query.CoreClient(heartbeat, true)
+	require.NoError(t, err)
+	cred, err := w.host.IssueCredential(audit.WithRecorder(ctx, audit.NewNoopRecorder()),
+		observability.Name, observability.QueryWorkload, observability.QueryWorkload)
+	require.NoError(t, err)
+	runCtx, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
+	log := slog.New(slog.DiscardHandler)
+	sw := query.NewSwitch(log)
+	keysFile := filepath.Join(t.TempDir(), "jwks.json")
+	keys, ok := query.StartKeys(runCtx, public.URL+"/auth/external/jwks.json", keysFile, sw, log)
+	require.True(t, ok)
+	session := query.NewSession(heartbeat, cred.Secret, "q-0", "test", client, log)
+	go session.Run(runCtx, sw)
+	go query.NewReporter(session, "memory", memory.New(), keys, sw, log).Run(runCtx)
+
+	users := query.UserTokens{Keys: keys, Issuers: []string{"amp-file-auth"}, Audiences: []string{"urn:wso2:amp"}}
+	srv := query.NewServer(memory.New(), users, nil, sw, log).Handler()
+	q := url.Values{
+		"projectId": {w.a.projectID}, "agentId": {w.a.agentID},
+		"startTime": {time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)}, "endTime": {time.Now().UTC().Format(time.RFC3339)},
+	}
+	read := func() int {
+		code, _ := w.call(t, srv, http.MethodGet, "/traces?"+q.Encode(), nil, "Authorization", "Bearer "+token)
+		return code
+	}
+	disabled := func() bool {
+		b, err := os.ReadFile(keysFile)
+		require.NoError(t, err)
+		return strings.Contains(string(b), "observability-disabled")
+	}
+	on := func() bool { return !disabled() && read() == http.StatusOK }
+	off := func() bool { return disabled() && read() == http.StatusServiceUnavailable }
+	// connected heartbeats at once, as any call the core refuses makes it.
+	connected := func() bool {
+		return session.Call(runCtx, obsproto.EndpointReport, obsproto.Report{Store: "memory"}, nil) == nil
+	}
+	const wait, tick = 30 * time.Second, 50 * time.Millisecond
+
+	require.Eventually(t, connected, wait, tick)
+	assert.True(t, on(), "with the module on")
+
+	require.NoError(t, w.host.Disable(ctx, observability.Name))
+	require.False(t, connected())
+	require.Eventually(t, off, wait, tick, "with the module disabled")
+	require.NoError(t, w.host.Enable(ctx, observability.Name))
+	require.Eventually(t, on, wait, tick, "with the module enabled again")
+
+	failing.Store(true)
+	require.Eventually(t, func() bool { _ = connected(); return failed.Load() >= 4 }, wait, tick)
+	assert.True(t, on(), "while amp-api answers 500")
+	failing.Store(false)
+
+	require.Eventually(t, connected, 2*wait, tick, "connected again")
+	require.NoError(t, w.host.Uninstall(audit.WithRecorder(ctx, audit.NewNoopRecorder()), observability.Name, true))
+	require.False(t, connected())
+	require.Eventually(t, off, wait, tick, "with the credential purged")
 }
 
 // TestObservabilitySpanDeletes: deleting an agent queues its span delete,

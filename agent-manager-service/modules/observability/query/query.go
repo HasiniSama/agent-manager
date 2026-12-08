@@ -46,13 +46,15 @@ type Server struct {
 	traces  store.TraceStore
 	users   UserTokens
 	origins []string
+	sw      *Switch
 	log     *slog.Logger
 	now     func() time.Time
 }
 
-// NewServer serves traces to users' tokens, for browsers at origins.
-func NewServer(traces store.TraceStore, users UserTokens, origins []string, log *slog.Logger) *Server {
-	return &Server{traces: traces, users: users, origins: origins, log: log, now: time.Now}
+// NewServer serves traces to users' tokens, for browsers at origins, while sw
+// is on.
+func NewServer(traces store.TraceStore, users UserTokens, origins []string, sw *Switch, log *slog.Logger) *Server {
+	return &Server{traces: traces, users: users, origins: origins, sw: sw, log: log, now: time.Now}
 }
 
 // Handler is the routes, with CORS and the access log.
@@ -98,10 +100,15 @@ func scopeFrom(ctx context.Context) store.Scope {
 
 // authorized runs h with the scope of the request: the organization of its
 // user token, and the project and agent it names. It answers 401 without a
-// valid token, 403 to one that may not read traces, 503 while it has no keys
-// to check one with, and 400 when the project or agent is missing.
+// valid token, 403 to one that may not read traces, 503 while observability is
+// off or it has no keys to check one with, and 400 when the project or agent is
+// missing.
 func (s *Server) authorized(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if s.sw.Off() {
+			writeError(w, http.StatusServiceUnavailable, "observability is off")
+			return
+		}
 		orgID, err := s.users.verify(bearer(r), s.now())
 		switch {
 		case errors.Is(err, errPermission):

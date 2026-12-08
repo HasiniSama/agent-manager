@@ -75,16 +75,20 @@ func NewSession(heartbeatURL, credential, instance, version string, client *http
 	}
 }
 
-// Run heartbeats until ctx ends.
-func (s *Session) Run(ctx context.Context) {
+// Run heartbeats until ctx ends, telling sw each outcome.
+func (s *Session) Run(ctx context.Context, sw *Switch) {
 	failures := 0
 	for {
 		wait := heartbeatInterval
-		if err := s.beat(ctx); err != nil {
+		err := s.beat(ctx)
+		if err != nil {
 			failures++
-			wait = backoff(failures)
+			wait = retryAfter(failures, err)
 		} else {
 			failures = 0
+		}
+		if ctx.Err() == nil {
+			sw.heard(err)
 		}
 		select {
 		case <-ctx.Done():
@@ -95,6 +99,17 @@ func (s *Session) Run(ctx context.Context) {
 	}
 }
 
+// retryAfter is the wait after n failed heartbeats in a row, the last failing
+// with err: backoff, but no longer than heartbeatInterval while the module is
+// off or the credential unknown, so turning it back on is seen within a
+// heartbeat.
+func retryAfter(n int, err error) time.Duration {
+	if offCode(err) != "" {
+		return min(backoff(n), heartbeatInterval)
+	}
+	return backoff(n)
+}
+
 // backoff is the wait after n failed heartbeats in a row: doubling from
 // minRetry up to maxRetry, with jitter, so instances don't retry together.
 func backoff(n int) time.Duration {
@@ -103,7 +118,8 @@ func backoff(n int) time.Duration {
 	return d/2 + rand.N(d/2+1) //nolint:gosec // jitter, not a secret
 }
 
-// beat sends one heartbeat and keeps its token and endpoints.
+// beat sends one heartbeat and keeps its token and endpoints. A 401 is a
+// refusal.
 func (s *Session) beat(ctx context.Context) error {
 	body, err := json.Marshal(map[string]string{
 		"credential": s.credential, "instance": s.instance, "protocol": obsproto.Protocol, "version": s.version,
@@ -116,7 +132,11 @@ func (s *Session) beat(ctx context.Context) error {
 		Endpoints map[string]string `json:"endpoints"`
 	}
 	status, code, err := s.post(ctx, s.heartbeatURL, "", body, &resp)
-	if err == nil && (status != http.StatusOK || resp.Token == "") {
+	switch {
+	case err != nil:
+	case status == http.StatusUnauthorized:
+		err = &refusal{code: code}
+	case status != http.StatusOK || resp.Token == "":
 		err = fmt.Errorf("the core answered the heartbeat with %d", status)
 	}
 	s.mu.Lock()

@@ -34,6 +34,10 @@ const CredentialRefused = "invalid_credential"
 // UserTracesScope is the scope a user token needs to read traces.
 const UserTracesScope = "amp:" + Module + ":trace:read"
 
+// ModuleInactive is the core's heartbeat and internal-route error while the
+// module is disabled, uninstalled or failed to activate.
+const ModuleInactive = "module_inactive"
+
 // Scopes of the tokens the core issues for the module.
 const (
 	// ScopeTracesDelete is amp-observer's: it leases span deletes.

@@ -136,13 +136,15 @@ type Reporter struct {
 	name    string
 	traces  store.TraceStore
 	keys    *Keys
+	sw      *Switch
 	log     *slog.Logger
 	now     func() time.Time
 }
 
-// NewReporter reports the health of the store named name.
-func NewReporter(session *Session, name string, traces store.TraceStore, keys *Keys, log *slog.Logger) *Reporter {
-	return &Reporter{session: session, name: name, traces: traces, keys: keys, log: log, now: time.Now}
+// NewReporter reports the health of the store named name, and turns sw on once
+// the core takes a report.
+func NewReporter(session *Session, name string, traces store.TraceStore, keys *Keys, sw *Switch, log *slog.Logger) *Reporter {
+	return &Reporter{session: session, name: name, traces: traces, keys: keys, sw: sw, log: log, now: time.Now}
 }
 
 // Run reports every reportInterval until ctx ends. While the session has
@@ -152,9 +154,11 @@ func (r *Reporter) Run(ctx context.Context) {
 		wait := reportInterval
 		if !r.session.ready() {
 			wait = standByPoll
-		} else if err := r.session.Call(ctx, obsproto.EndpointReport, r.report(ctx), nil); errors.Is(err, errStandBy) {
+		} else if err := r.session.Call(ctx, obsproto.EndpointReport, r.report(ctx), nil); err == nil {
+			r.sw.accepted()
+		} else if errors.Is(err, errStandBy) {
 			wait = standByPoll
-		} else if err != nil && ctx.Err() == nil {
+		} else if ctx.Err() == nil {
 			r.log.Warn("amp-observer: reporting the store's health failed", "error", err)
 		}
 		select {

@@ -55,7 +55,7 @@ var (
 
 // Keys are the public keys that verify tokens: the core's, kept in the keys
 // file, or an identity provider's, in memory only. Each good key set fetched
-// replaces them. A token's key is looked up in memory only, so an unknown kid
+// replaces them, and so does the disabled key set while observability is off. A token's key is looked up in memory only, so an unknown kid
 // never makes the service read or fetch.
 type Keys struct {
 	path  string

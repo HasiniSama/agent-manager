@@ -115,9 +115,12 @@ services:
   # by default). Heartbeats to amp-api's internal port with its credential,
   # and downloads amp-api's public keys into the keys file, which only it
   # writes; it serves at once from a keys file it wrote before, and with none
-  # it waits for amp-api's keys before it listens. It also leases span deletes
-  # and reports the store's health. The only holder of the store's reader and
-  # cleaner logins; it never mounts amp-api's data.
+  # it waits for amp-api's keys before it listens. While amp-api says the
+  # module is off or doesn't know its credential, it refuses reads and puts a
+  # key set that verifies no token in the file, so the collector refuses every
+  # agent key. It also leases span deletes and reports the store's health. The
+  # only holder of the store's reader and cleaner logins; it never mounts
+  # amp-api's data.
   amp-observer:
     <<: *observability-image
     user: *query-user

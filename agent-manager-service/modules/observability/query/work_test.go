@@ -278,6 +278,27 @@ func TestBackoffGrowsToTheCap(t *testing.T) {
 	}
 }
 
+// TestRetryWaitsAHeartbeatAtMostWhileOff: a heartbeat refused because the
+// module is off or the credential unknown is retried within a heartbeat
+// however long it lasts; any other failure backs off to the cap.
+func TestRetryWaitsAHeartbeatAtMostWhileOff(t *testing.T) {
+	for _, code := range []string{obsproto.ModuleInactive, obsproto.CredentialRefused} {
+		if d := retryAfter(20, &refusal{code: code}); d > heartbeatInterval {
+			t.Errorf("%s: retryAfter(20) = %s, want at most %s", code, d, heartbeatInterval)
+		}
+		if d := retryAfter(1, &refusal{code: code}); d > minRetry {
+			t.Errorf("%s: retryAfter(1) = %s, want the first backoff", code, d)
+		}
+	}
+	for name, err := range map[string]error{
+		"invalid_token": &refusal{code: "invalid_token"}, "no code": &refusal{}, "an error answer": errors.New("the core answered 500"),
+	} {
+		if d := retryAfter(20, err); d < maxRetry/2 {
+			t.Errorf("%s: retryAfter(20) = %s, want the backoff's cap", name, d)
+		}
+	}
+}
+
 // failingCleaner fails for one agent and deletes the rest from its store.
 type failingCleaner struct {
 	*memory.Store
@@ -414,7 +435,7 @@ func (b brokenStore) NewestSpan(context.Context, time.Time, time.Time) (time.Tim
 func TestReporterReportsOnceConnected(t *testing.T) {
 	f, s, _ := newFakeCore(t)
 	keys, _ := loadKeys(t, querytest.NewSigner(t, "k1"))
-	r := NewReporter(s, "memory", memory.New(), keys, slog.New(slog.DiscardHandler))
+	r := NewReporter(s, "memory", memory.New(), keys, nil, slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go r.Run(ctx)
@@ -442,7 +463,7 @@ func TestReporterReportsAggregatesOnly(t *testing.T) {
 	now := time.Now()
 	traces := memory.New()
 	traces.Add(botScope, store.Trace{TraceID: "t"}, store.SpanDetails{SpanID: "s", StartTime: now.Add(-time.Hour), Attributes: map[string]any{"prompt": "secret-span-content"}})
-	r := NewReporter(s, "memory", traces, keys, slog.New(slog.DiscardHandler))
+	r := NewReporter(s, "memory", traces, keys, nil, slog.New(slog.DiscardHandler))
 	r.now = func() time.Time { return now }
 
 	rep := r.report(context.Background())

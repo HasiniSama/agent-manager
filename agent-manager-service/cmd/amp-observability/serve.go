@@ -105,7 +105,8 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 			return err
 		}
 	}
-	keys, ok := query.StartKeys(ctx, keysURL, cmp.Or(config("query.keys-file"), obsinit.KeysFile), log)
+	sw := query.NewSwitch(log)
+	keys, ok := query.StartKeys(ctx, keysURL, cmp.Or(config("query.keys-file"), obsinit.KeysFile), sw, log)
 	if !ok {
 		return nil
 	}
@@ -115,7 +116,7 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 	}
 	srv := &http.Server{
 		Addr:              cmp.Or(config("query.listen"), defaultListen),
-		Handler:           query.NewServer(traces, users, origins, log).Handler(),
+		Handler:           query.NewServer(traces, users, origins, sw, log).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      90 * time.Second,
@@ -127,8 +128,8 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 		return fmt.Errorf("observability: %w", err)
 	}
 	// The core shows a session as connected, so it starts once reads get in.
-	go session.Run(ctx)
-	go query.NewReporter(session, b.Name, traces, keys, log).Run(ctx)
+	go session.Run(ctx, sw)
+	go query.NewReporter(session, b.Name, traces, keys, sw, log).Run(ctx)
 	if cleaner != nil {
 		go query.NewDeleter(session, cleaner, log).Run(ctx)
 	} else {

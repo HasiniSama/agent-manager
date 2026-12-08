@@ -67,9 +67,12 @@ type KeyFetcher struct {
 	retry  time.Duration
 	client *http.Client
 	keys   *Keys
-	log    *slog.Logger
-	now    func() time.Time
-	state  fetchState
+	// sw is whether observability is on, for the keys file; while it is off
+	// the keys are the disabled key set.
+	sw    *Switch
+	log   *slog.Logger
+	now   func() time.Time
+	state fetchState
 }
 
 // newKeyFetcher downloads the JWK Set at keysURL into keys. It checks an
@@ -95,16 +98,22 @@ func CheckKeysURL(keysURL string) error {
 }
 
 // StartKeys downloads amp-api's public keys from keysURL into the keys file at
-// path until ctx ends. It returns the keys once they hold a good set: at once
-// from a good file, otherwise after the first good download, so a service with
-// no keys never listens. ok is false when ctx ends first.
-func StartKeys(ctx context.Context, keysURL, path string, log *slog.Logger) (keys *Keys, ok bool) {
+// path until ctx ends, and puts the disabled key set there while sw is off. A
+// file that holds the disabled key set turns sw off. It returns the keys once
+// they hold a good set: at once from a good file, otherwise after the first
+// good download, so a service with no keys never listens. ok is false when ctx
+// ends first.
+func StartKeys(ctx context.Context, keysURL, path string, sw *Switch, log *slog.Logger) (keys *Keys, ok bool) {
 	keys, err := LoadKeys(path)
 	if err != nil {
 		log.Warn("amp-observer: no good keys file yet; waiting for amp-api's public keys before serving", "error", err)
 		keys = NewKeys(path)
+	} else if _, off := keys.key(disabledKid); off {
+		sw.wasOff()
 	}
-	go newKeyFetcher("amp-api", keysURL, keysInterval, keys, log).Run(ctx)
+	f := newKeyFetcher("amp-api", keysURL, keysInterval, keys, log)
+	f.sw = sw
+	go f.Run(ctx)
 	select {
 	case <-keys.Ready():
 		return keys, true
@@ -121,8 +130,8 @@ func StartUserKeys(ctx context.Context, keysURL string, log *slog.Logger) *Keys 
 	return keys
 }
 
-// Run downloads the keys again and again until ctx ends. Nothing else starts
-// a download.
+// Run downloads the keys again and again until ctx ends, and at once when the
+// switch is turned. Nothing else starts a download.
 func (f *KeyFetcher) Run(ctx context.Context) {
 	for {
 		f.Fetch(ctx)
@@ -133,16 +142,26 @@ func (f *KeyFetcher) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-f.sw.wake():
 		case <-time.After(wait):
 		}
 	}
 }
 
 // Fetch downloads the keys once and, when they are a good set, stores them.
-// Any failure keeps the last good keys.
+// Any failure keeps the last good keys. While the switch is off it stores the
+// disabled key set instead.
 func (f *KeyFetcher) Fetch(ctx context.Context) {
+	if f.sw.Off() {
+		f.disable()
+		return
+	}
 	raw, err := f.download(ctx)
 	if ctx.Err() != nil {
+		return
+	}
+	// Turned off during the download: the next turn, at once, disables.
+	if f.sw.Off() {
 		return
 	}
 	if err != nil {
@@ -161,6 +180,25 @@ func (f *KeyFetcher) Fetch(ctx context.Context) {
 	}
 	if changed {
 		f.log.Info("amp-observer: wrote "+f.whose+"'s public keys to the keys file", "keys", len(keys))
+	}
+	f.enter(fetchGood, nil)
+}
+
+// disable stores the disabled key set, unless it is there already.
+func (f *KeyFetcher) disable() {
+	keys := map[string]*rsa.PublicKey{}
+	if k, ok := f.keys.key(disabledKid); ok {
+		keys[disabledKid] = k
+	} else {
+		var err error
+		if keys, err = newDisabledKeys(); err != nil {
+			f.enter(fetchUnwritable, err)
+			return
+		}
+	}
+	if _, err := f.keys.store(keys, f.now()); err != nil {
+		f.enter(fetchUnwritable, err)
+		return
 	}
 	f.enter(fetchGood, nil)
 }

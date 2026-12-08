@@ -55,7 +55,7 @@ func testServer(t *testing.T) (*Server, querytest.Signer, *bytes.Buffer) {
 		traces.Add(s, store.Trace{TraceID: tr.trace, StartTime: at}, store.SpanDetails{SpanID: tr.trace + "-span", StartTime: at})
 	}
 	var logs bytes.Buffer
-	srv := NewServer(traces, fileLogin(keys), []string{console}, slog.New(slog.NewJSONHandler(&logs, nil)))
+	srv := NewServer(traces, fileLogin(keys), []string{console}, nil, slog.New(slog.NewJSONHandler(&logs, nil)))
 	srv.now = func() time.Time { return testNow }
 	return srv, core, &logs
 }
@@ -290,7 +290,7 @@ func TestACursorPagesOnlyItsOwnScope(t *testing.T) {
 			traces.Add(s, store.Trace{TraceID: id, StartTime: at.Add(time.Duration(i) * time.Second)})
 		}
 	}
-	srv := NewServer(traces, fileLogin(keys), nil, slog.New(slog.DiscardHandler))
+	srv := NewServer(traces, fileLogin(keys), nil, nil, slog.New(slog.DiscardHandler))
 	srv.now = func() time.Time { return testNow }
 	acme, other := userToken(t, core, "acme"), userToken(t, core, "other")
 	page := func(token, ids, cursor string) *httptest.ResponseRecorder {

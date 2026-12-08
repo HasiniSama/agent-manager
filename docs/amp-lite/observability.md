@@ -172,7 +172,7 @@ For another provider, set its own, and `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_A
 
 ## How the key is checked
 
-- `amp-api` publishes Agent Manager's public keys at `/auth/external/jwks.json`, where the AI Gateway fetches them. amp-observer downloads them from there every 10 seconds (`query.keys-url`), with no credential. It replaces the keys file (`/amp/keys/jwks.json`, a JWK Set), by rename, only when the keys changed and hold an RSA signing key of at least 2048 bits; otherwise, such as while `amp-api` is down, it keeps the last good file and logs once. The collector reloads the file when it changes.
+- `amp-api` publishes Agent Manager's public keys at `/auth/external/jwks.json`, where the AI Gateway fetches them. amp-observer downloads them from there every 10 seconds (`query.keys-url`), with no credential. It replaces the keys file (`/amp/keys/jwks.json`, a JWK Set), by rename, only when the keys changed and hold an RSA signing key of at least 2048 bits; otherwise, such as while `amp-api` is down, it keeps the file as it is and logs once. While observability is off it writes the disabled key set there instead ([Disabling the module](#disabling-the-module)). The collector reloads the file when it changes.
 - amp-observer starts from the keys file it wrote before, so it and the collector restart and serve while `amp-api` is down. With no keys file, as on a first start, amp-observer waits for `amp-api`'s keys before it listens, and the collector restarts until they are there.
 - Neither the collector nor amp-observer downloads keys because of a request, so no request to them makes them call `amp-api`.
 - A key is accepted when one of those public keys verifies its signature (the collector tries each; it doesn't pick one by `kid`), its issuer is exactly `collector.agent-key-issuer` (`agent-manager-service`, which must match the core's `JWT_SIGNING_ISSUER`), and it hasn't expired. The audience isn't checked. Anything else, such as a user token, gets 401.
@@ -229,11 +229,26 @@ The collector and amp-observer listen on `127.0.0.1` only. Before agents or brow
 - A user token reads traces until it expires (8 hours with file login), even after the user loses the permission to.
 - A deleted agent's key works until it expires; spans it sends after the delete are kept until the TTL removes them, and only someone who may read the organization's traces and knows the agent's ID can read them.
 - In the Compose stack, amp-observer doesn't check `amp-api`'s internal certificate unless `.env` turns the check on ([TLS to amp-api's internal port](#tls-to-amp-apis-internal-port)).
-- Disabling or uninstalling the module takes the traces page and the delete tasks away, but while the data plane runs, the collector keeps storing spans sent with valid agent keys, and amp-observer keeps serving user tokens that may read traces: both check tokens on their own, and `amp-api` never calls the data plane. To stop them, stop the data plane (see [Turn it off](#turn-it-off)).
+- Ingest stops up to about 20 seconds after the module is turned off ([Disabling the module](#disabling-the-module)); spans sent in that time are stored.
 
 ## The trace store
 
 The store is ClickHouse. Its users are defined in [`store/clickhouse/users.xml`](../../agent-manager-service/modules/observability/store/clickhouse/users.xml) and log in only from loopback or a private network. `amp-observability init` writes a copy for the bundled ClickHouse, and the setup SQL for your own, from that file: both grant on `clickhouse.database` and hold password hashes only. Each login is held by one container: the reader and the cleaner by amp-observer, the writer by the collector and the migrator by the schema step.
+
+## Disabling the module
+
+`amp-api` never calls the data plane, so amp-observer learns that the module is off from its own heartbeats. When `amp-api` answers two heartbeats in a row with `401 module_inactive` (the module is disabled, uninstalled or failed to activate) or `401 invalid_credential` (`amp-api` doesn't know amp-observer's credential), amp-observer refuses every read with 503 and writes the disabled key set into the keys file: one RSA public key whose private key it dropped as soon as it made it, so it verifies no token. The collector then refuses every agent key with 401. amp-observer keeps heartbeating at least every 10 seconds, stays healthy (`/healthz`), and goes on once `amp-api` accepts it again. It logs each change once.
+
+| You run | Ingest and reads | Stored spans |
+|---|---|---|
+| `amp module disable observability` | Stop within about 20 seconds | Kept. An agent deleted meanwhile has its spans deleted once the module is enabled, within 7 days |
+| `amp module uninstall observability` | Stop within about 20 seconds | Kept. An agent deleted meanwhile keeps its spans until the span TTL removes them |
+| `amp module uninstall observability --purge` | Stop within about 20 seconds; amp-observer logs `invalid_credential` | Kept until the span TTL removes them; queued span deletes are dropped |
+| A `modules:` list in `amp.yaml` that leaves the module out or lists it with `enabled: false` | Stop within about 20 seconds of `amp-api` starting | As `disable` |
+| A module that fails to activate (for example after a bad setting) | Stop within about 20 seconds | Kept |
+
+- Anything else `amp-api` answers, or no answer at all (down, restarting, a timeout, a TLS error, a 5xx), changes nothing, also when amp-observer and the collector restart meanwhile: on stays on and off stays off.
+- Spans sent while the module is off are refused, not queued: senders get 401 and may drop them.
 
 ## Turn it off
 
@@ -248,4 +263,4 @@ docker compose exec amp-api amp module disable observability
 docker compose exec amp-api su-exec 1000:1000 ./tmp/agent-manager-service module disable observability
 ```
 
-amp-observer then stands by: `amp-api` refuses its heartbeats until the module is enabled again (`module enable observability`). The collector keeps storing spans sent with valid agent keys, and amp-observer keeps serving traces, until you stop the data plane, as above. `amp module uninstall observability --purge` forgets the module, its queued deletes and amp-observer's credential, so the next start with the data plane (`docker compose up` while `.env` has the URL, or `make up-observability`) installs it again. It leaves the spans in ClickHouse until the span TTL (`clickhouse.ttl-days`, 30 days) removes them; `make reset` deletes them with the rest of the stack's data (the bundled ClickHouse's only).
+amp-observer then stands by: `amp-api` refuses its heartbeats until the module is enabled again (`module enable observability`). The collector refuses spans, and amp-observer reads, within about 20 seconds ([Disabling the module](#disabling-the-module)). `amp module uninstall observability --purge` forgets the module, its queued deletes and amp-observer's credential, so the next start with the data plane (`docker compose up` while `.env` has the URL, or `make up-observability`) installs it again. It leaves the spans in ClickHouse until the span TTL (`clickhouse.ttl-days`, 30 days) removes them; `make reset` deletes them with the rest of the stack's data (the bundled ClickHouse's only).
