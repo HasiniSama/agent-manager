@@ -374,6 +374,37 @@ func TestStartWaitsForTheFirstGoodKeys(t *testing.T) {
 	}
 }
 
+// TestAFailedDownloadIsTriedAgainSooner: an identity provider that isn't up yet
+// doesn't cost a whole interval.
+func TestAFailedDownloadIsTriedAgainSooner(t *testing.T) {
+	idp := newKeyServer(t, nil)
+	idp.answer(http.StatusServiceUnavailable, nil)
+	log, logs := jsonLog()
+	keys := NewKeys("")
+	f := newKeyFetcher("the identity provider", idp.URL, time.Hour, keys, log)
+	if f.retry != 10*time.Second {
+		t.Errorf("retry after %v, want 10s", f.retry)
+	}
+	f.retry = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go f.Run(ctx)
+	for deadline := time.Now().Add(5 * time.Second); idp.downloads.Load() < 3; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d downloads, want more after a failed one", idp.downloads.Load())
+		}
+	}
+	idp.answer(http.StatusOK, querytest.KeySet(t, querytest.NewSigner(t, "idp-1")))
+	select {
+	case <-keys.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the identity provider's keys never arrived")
+	}
+	if n := strings.Count(logs.String(), "failed"); n != 1 {
+		t.Errorf("the failure was logged %d times, want once:\n%s", n, logs.String())
+	}
+}
+
 // TestUserKeysStayInMemory: an identity provider's keys are downloaded without
 // a keys file; until they arrive every token is refused as unchecked.
 func TestUserKeysStayInMemory(t *testing.T) {

@@ -37,7 +37,8 @@ import (
 )
 
 const (
-	// keysInterval is how often amp-api's public keys are downloaded.
+	// keysInterval is how often amp-api's public keys are downloaded, and how
+	// soon any failed download is tried again.
 	keysInterval = 10 * time.Second
 	// userKeysInterval is how often an identity provider's are.
 	userKeysInterval = time.Minute
@@ -63,6 +64,7 @@ type KeyFetcher struct {
 	whose  string
 	url    string
 	every  time.Duration
+	retry  time.Duration
 	client *http.Client
 	keys   *Keys
 	log    *slog.Logger
@@ -77,7 +79,10 @@ func newKeyFetcher(whose, keysURL string, every time.Duration, keys *Keys, log *
 		Timeout:       keysTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &KeyFetcher{whose: whose, url: keysURL, every: every, client: client, keys: keys, log: log, now: time.Now}
+	return &KeyFetcher{
+		whose: whose, url: keysURL, every: every, retry: keysInterval,
+		client: client, keys: keys, log: log, now: time.Now,
+	}
 }
 
 // CheckKeysURL refuses a URL keys can't be downloaded from.
@@ -119,14 +124,16 @@ func StartUserKeys(ctx context.Context, keysURL string, log *slog.Logger) *Keys 
 // Run downloads the keys again and again until ctx ends. Nothing else starts
 // a download.
 func (f *KeyFetcher) Run(ctx context.Context) {
-	t := time.NewTicker(f.every)
-	defer t.Stop()
 	for {
 		f.Fetch(ctx)
+		wait := f.every
+		if f.state != fetchGood {
+			wait = f.retry
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(wait):
 		}
 	}
 }
