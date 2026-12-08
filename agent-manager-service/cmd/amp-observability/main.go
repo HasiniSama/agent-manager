@@ -43,7 +43,7 @@ const usage = `usage: amp-observability <command> [--config FILE]
 Commands:
   init DIR   write the data plane's files into DIR, one folder per reader
   migrate    apply the trace store's schema
-  serve      run observability-query, which serves traces to read tokens
+  serve      run observability-query, which serves traces to signed-in users
 
 Settings come from --config, a YAML file of keys and values, and from
 MODULE_OBSERVABILITY_<KEY> or MODULE_OBSERVABILITY_<KEY>_FILE, which win.

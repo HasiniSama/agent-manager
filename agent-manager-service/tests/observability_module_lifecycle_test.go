@@ -69,8 +69,6 @@ func TestObservabilityModuleSwitchesOffAndOn(t *testing.T) {
 		}
 		code, body = w.call(t, w.a.full, http.MethodGet, "/m/observability/setup", nil)
 		out["setup"] = []any{code, string(body)}
-		code, _, _ = w.mintReadToken(t, w.a.full, map[string]string{"project": obsProject, "agent": obsAgent})
-		out["read-token"] = code
 		code, body = w.call(t, w.internal, http.MethodPost, "/m/observability/internal/deletes/lease",
 			obsproto.LeaseRequest{Max: 10}, "Authorization", "Bearer "+token)
 		var lease obsproto.LeaseResponse
@@ -87,14 +85,12 @@ func TestObservabilityModuleSwitchesOffAndOn(t *testing.T) {
 	active := results()
 	assert.Equal(t, http.StatusOK, active["heartbeat"])
 	assert.Equal(t, http.StatusOK, active["setup"].([]any)[0])
-	assert.Equal(t, http.StatusOK, active["read-token"])
 	assert.Equal(t, []any{http.StatusOK, 1}, active["lease"])
 
 	require.NoError(t, w.host.Disable(ctx, observability.Name))
 	off := results()
 	assert.Equal(t, http.StatusUnauthorized, off["heartbeat"])
 	assert.Equal(t, http.StatusNotFound, off["setup"].([]any)[0])
-	assert.Equal(t, http.StatusNotFound, off["read-token"])
 	assert.Equal(t, []any{http.StatusUnauthorized, 0}, off["lease"])
 
 	require.NoError(t, w.host.Enable(ctx, observability.Name))

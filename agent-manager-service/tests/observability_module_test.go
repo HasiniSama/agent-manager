@@ -24,7 +24,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -159,20 +158,6 @@ func resolveIDs(t *testing.T, database *gorm.DB, orgID, project, agent string) (
 	return p.ID, a.ID
 }
 
-// mintReadToken asks h for a read token for body.
-func (w obsWorld) mintReadToken(t *testing.T, h http.Handler, body any) (int, observability.ReadToken, http.Header) {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/m/observability/read-token", strings.NewReader(mustJSON(t, body)))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	var tok observability.ReadToken
-	if rec.Code == http.StatusOK {
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &tok))
-	}
-	return rec.Code, tok, rec.Header()
-}
-
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	if s, ok := v.(string); ok {
@@ -214,47 +199,6 @@ func TestObservabilitySetup(t *testing.T) {
 	require.NoError(t, w.host.Disable(ctx, observability.Name))
 	code, _ = w.call(t, w.a.full, http.MethodGet, "/m/observability/setup", nil)
 	assert.Equal(t, http.StatusNotFound, code, "after disable")
-}
-
-// TestObservabilityReadTokens: a read token needs trace:read, names a
-// project, agent and environment of the caller's organization only.
-func TestObservabilityReadTokens(t *testing.T) {
-	w := newObsWorld(t)
-	ctx := context.Background()
-	_, err := w.host.Install(ctx, observability.Name, false)
-	require.NoError(t, err)
-	w.withAgents(t)
-	agent := map[string]string{"project": obsProject, "agent": obsAgent}
-
-	code, _, _ := w.mintReadToken(t, w.a.limited, agent)
-	assert.Equal(t, http.StatusForbidden, code, "without trace:read")
-	for name, tc := range map[string]struct {
-		body any
-		want int
-	}{
-		"unknown project":     {map[string]string{"project": "nosuch", "agent": obsAgent}, http.StatusNotFound},
-		"unknown agent":       {map[string]string{"project": obsProject, "agent": "nosuch"}, http.StatusNotFound},
-		"unknown environment": {map[string]string{"project": obsProject, "agent": obsAgent, "environment": "nosuch"}, http.StatusNotFound},
-		"no agent":            {map[string]string{"project": obsProject}, http.StatusBadRequest},
-		"an unknown field":    {map[string]string{"project": obsProject, "agent": obsAgent, "org": w.b.id}, http.StatusBadRequest},
-		"not JSON":            {"project=" + obsProject, http.StatusBadRequest},
-	} {
-		code, _, _ := w.mintReadToken(t, w.a.full, tc.body)
-		assert.Equal(t, tc.want, code, name)
-	}
-
-	for _, o := range []obsOrg{w.a, w.b} {
-		code, tok, header := w.mintReadToken(t, o.full, agent)
-		require.Equal(t, http.StatusOK, code)
-		assert.Equal(t, "no-store", header.Get("Cache-Control"))
-		assert.Equal(t, "http://localhost:9098", tok.QueryURL)
-		assert.WithinDuration(t, time.Now().Add(15*time.Minute), tok.ExpiresAt, time.Minute)
-	}
-
-	// Disabled, the route is gone and tokens are no longer minted.
-	require.NoError(t, w.host.Disable(ctx, observability.Name))
-	code, _, _ = w.mintReadToken(t, w.a.full, agent)
-	assert.Equal(t, http.StatusNotFound, code)
 }
 
 // signIn signs an admin of o in with file login and returns their token.
@@ -396,10 +340,8 @@ func TestObservabilityQueryWorkload(t *testing.T) {
 	report := obsproto.Report{Store: "clickhouse", StoreReachable: &reachable, KeysFileAgeSeconds: 12}
 	code, _ := w.call(t, w.internal, http.MethodPost, "/m/observability/internal/report", report)
 	assert.Equal(t, http.StatusUnauthorized, code, "no token")
-	w.withAgents(t)
-	_, readToken, _ := w.mintReadToken(t, w.a.full, map[string]string{"project": obsProject, "agent": obsAgent})
-	code, _ = w.call(t, w.internal, http.MethodPost, "/m/observability/internal/report", report, "Authorization", "Bearer "+readToken.Token)
-	assert.Equal(t, http.StatusForbidden, code, "a read token")
+	code, _ = w.call(t, w.internal, http.MethodPost, "/m/observability/internal/report", report, "Authorization", "Bearer "+signIn(t, w.a))
+	assert.Equal(t, http.StatusUnauthorized, code, "a user token")
 	code, body := w.call(t, w.internal, http.MethodPost, "/m/observability/internal/report", report, "Authorization", "Bearer "+token)
 	require.Equal(t, http.StatusNoContent, code, string(body))
 	h, err = w.host.Health(ctx, observability.Name)
@@ -413,14 +355,13 @@ func TestObservabilityQueryWorkload(t *testing.T) {
 
 // TestObservabilitySpanDeletes: deleting an agent queues its span delete,
 // which only observability-query's heartbeat token leases and completes; a
-// read token, or another token for the module, is refused there.
+// user token, or another token for the module, is refused there.
 func TestObservabilitySpanDeletes(t *testing.T) {
 	w := newObsWorld(t)
 	ctx := context.Background()
 	_, err := w.host.Install(ctx, observability.Name, false)
 	require.NoError(t, err)
 	w.withAgents(t)
-	_, readToken, _ := w.mintReadToken(t, w.a.full, map[string]string{"project": obsProject, "agent": obsAgent})
 	for _, o := range []obsOrg{w.a, w.b} {
 		code, body := w.call(t, o.full, http.MethodDelete, "/api/v1/agents/"+obsAgent+"?project="+obsProject, nil)
 		require.Equal(t, http.StatusNoContent, code, string(body))
@@ -447,8 +388,8 @@ func TestObservabilitySpanDeletes(t *testing.T) {
 		}
 		return code, resp
 	}
-	code, _ := lease(readToken.Token)
-	assert.Equal(t, http.StatusForbidden, code, "a read token")
+	code, _ := lease(signIn(t, w.a))
+	assert.Equal(t, http.StatusUnauthorized, code, "a user token")
 	issued, _, err := w.signer.IssueWorkload(modkit.Workload{Module: observability.Name, Subject: "run:x", Scopes: []string{obsproto.ScopeTracesDelete}}, time.Minute)
 	require.NoError(t, err)
 	code, _ = lease(issued)
