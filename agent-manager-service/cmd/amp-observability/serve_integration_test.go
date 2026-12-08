@@ -62,6 +62,8 @@ func serveEnv(t *testing.T, core querytest.Signer) string {
 	t.Setenv("MODULE_OBSERVABILITY_CLICKHOUSE_USER", "amp_reader")
 	t.Setenv("MODULE_OBSERVABILITY_CLICKHOUSE_PASSWORD_FILE", writeFile(t, "reader-password", os.Getenv("AMP_CLICKHOUSE_READER_PASSWORD")))
 	t.Setenv("MODULE_OBSERVABILITY_QUERY_KEYS_FILE", keys)
+	// Nothing answers here, so serve keeps the keys file's keys.
+	t.Setenv("MODULE_OBSERVABILITY_QUERY_KEYS_URL", "http://127.0.0.1:1/jwks.json")
 	t.Setenv("MODULE_OBSERVABILITY_QUERY_LISTEN", addr)
 	t.Setenv("MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE", writeFile(t, "credential", testCredential+"\n"))
 	return addr

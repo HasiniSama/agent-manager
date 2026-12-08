@@ -258,7 +258,7 @@ func TestObservabilityReadTokens(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, string(jwks))
 	keysFile := filepath.Join(t.TempDir(), "jwks.json")
 	require.NoError(t, os.WriteFile(keysFile, jwks, 0o600))
-	keys, err := query.LoadKeys(keysFile, slog.New(slog.DiscardHandler))
+	keys, err := query.LoadKeys(keysFile)
 	require.NoError(t, err)
 	traces := memory.New()
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
@@ -350,7 +350,7 @@ func TestObservabilityQueryWorkload(t *testing.T) {
 	assert.Equal(t, "ok", h.Status, h.Reasons)
 	assert.Equal(t, "observability-query has not reported yet", h.Detail["report"])
 	assert.Equal(t, "unknown: observability-query has not reported yet", h.Detail["otel-collector"])
-	assert.Equal(t, "unknown: observability-query has not reported yet", h.Detail["key-refresher"])
+	assert.Equal(t, "unknown: observability-query has not reported yet", h.Detail["keys"])
 
 	// Its report is the module's health detail; only its token may send one.
 	reachable := true
@@ -369,7 +369,7 @@ func TestObservabilityQueryWorkload(t *testing.T) {
 	assert.Equal(t, true, h.Detail["storeReachable"])
 	assert.Contains(t, h.Detail["notes"], "no spans in the last day: the collector may be down, or no agent is sending")
 	assert.Equal(t, "no spans in the last day", h.Detail["otel-collector"])
-	assert.Equal(t, "keys file 12 s old", h.Detail["key-refresher"])
+	assert.Equal(t, "fetched 12 s ago", h.Detail["keys"])
 }
 
 // TestObservabilitySpanDeletes: deleting an agent queues its span delete,

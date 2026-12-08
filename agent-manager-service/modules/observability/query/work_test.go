@@ -473,8 +473,12 @@ func TestReporterReportsAggregatesOnly(t *testing.T) {
 	if rep := r.report(context.Background()); rep.StoreReachable != nil || rep.NewestSpan != nil {
 		t.Errorf("a store with no check: report = %+v, want no reachability claimed", rep)
 	}
-	r.now = func() time.Time { return keys.modTime().Add(-5 * time.Second) }
+	keys.set(keys.keys, now.Add(-90*time.Second))
+	if rep := r.report(context.Background()); rep.KeysFileAgeSeconds != 90 {
+		t.Errorf("keys fetched 90 s ago: age = %d, want 90", rep.KeysFileAgeSeconds)
+	}
+	r.now = func() time.Time { return keys.checkedAt().Add(-5 * time.Second) }
 	if rep := r.report(context.Background()); rep.KeysFileAgeSeconds != 0 {
-		t.Errorf("a keys file stamped ahead: age = %d, want 0", rep.KeysFileAgeSeconds)
+		t.Errorf("keys fetched after now: age = %d, want 0", rep.KeysFileAgeSeconds)
 	}
 }
