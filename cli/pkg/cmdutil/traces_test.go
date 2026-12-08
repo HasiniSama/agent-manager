@@ -18,11 +18,11 @@ package cmdutil
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -34,64 +34,70 @@ import (
 	"github.com/wso2/agent-manager/cli/pkg/iostreams"
 )
 
-// traceServers are a fake amp, which mints read tokens, and a fake
-// observability-query, which serves traces to them.
+const (
+	testProjectID = "11111111-1111-1111-1111-111111111111"
+	testAgentID   = "22222222-2222-2222-2222-222222222222"
+)
+
+// answer is a status and body that replace a fake server's own.
+type answer struct {
+	status int
+	body   string
+}
+
+// traceServers are a fake amp, which names the query URL and the IDs, and a
+// fake observability-query.
 type traceServers struct {
 	amp, query *httptest.Server
 
 	mu sync.Mutex
-	// mintStatus and mintBody answer read-token requests; queryURL, when set,
-	// replaces the query server's URL in a minted token.
-	mintStatus int
-	mintBody   string
-	queryURL   string
-	mints      []map[string]string
-	mintAuth   []string
-	queryAuth  []string
+	// answers replace amp's own, by path.
+	answers   map[string]answer
+	ampAuth   []string
+	queryAuth []string
+	queries   []url.Values
 }
 
 func newTraceServers(t *testing.T) *traceServers {
 	t.Helper()
-	s := &traceServers{mintStatus: http.StatusOK}
+	s := &traceServers{answers: map[string]answer{}}
 	s.query = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		s.queryAuth = append(s.queryAuth, r.Header.Get("Authorization"))
-		s.mu.Unlock()
+		s.queries = append(s.queries, r.URL.Query())
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"traces":[]}`))
 	}))
 	t.Cleanup(s.query.Close)
 	s.amp = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/m/observability/read-token" {
-			http.NotFound(w, r)
-			return
-		}
-		var body map[string]string
-		_ = json.NewDecoder(r.Body).Decode(&body)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.mints = append(s.mints, body)
-		s.mintAuth = append(s.mintAuth, r.Header.Get("Authorization"))
+		s.ampAuth = append(s.ampAuth, r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(s.mintStatus)
-		if s.mintBody != "" {
-			_, _ = w.Write([]byte(s.mintBody))
+		if a, ok := s.answers[r.URL.Path]; ok {
+			w.WriteHeader(a.status)
+			_, _ = w.Write([]byte(a.body))
 			return
 		}
-		queryURL := s.queryURL
-		if queryURL == "" {
-			queryURL = s.query.URL
+		switch r.URL.Path {
+		case "/m/observability/setup":
+			_, _ = fmt.Fprintf(w, `{"otlpEndpoint":"http://localhost:4318","queryUrl":%q}`, s.query.URL)
+		case "/api/v1/projects/triage":
+			_, _ = fmt.Fprintf(w, `{"metadata":{"name":"triage","uid":%q}}`, testProjectID)
+		case "/api/v1/agents/bot":
+			_, _ = fmt.Fprintf(w, `{"metadata":{"name":"bot","uid":%q}}`, testAgentID)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"NOT_FOUND","message":"not found"}`))
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"token": "read-token-" + body["agent"], "expiresAt": "2099-01-01T00:00:00Z", "queryUrl": queryURL,
-		})
 	}))
 	t.Cleanup(s.amp.Close)
 	return s
 }
 
-// traceFactory is a Factory signed in to amp, with its config in dir.
-func traceFactory(t *testing.T, amp string) (*Factory, string) {
+// traceFactory is a Factory signed in to amp.
+func traceFactory(t *testing.T, amp string) *Factory {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
@@ -102,69 +108,53 @@ func traceFactory(t *testing.T, amp string) (*Factory, string) {
 		}},
 	}
 	ios, _, _, _ := iostreams.Test()
-	return NewFactory(cfg, ios), dir
+	return NewFactory(cfg, ios)
 }
 
-func TestTracesReadsWithAReadTokenPerCommand(t *testing.T) {
+func TestTracesReadsWithTheUserToken(t *testing.T) {
 	s := newTraceServers(t)
-	f, dir := traceFactory(t, s.amp.URL)
+	f := traceFactory(t, s.amp.URL)
 	ctx := context.Background()
-	for _, agent := range []string{"bot", "bot"} {
-		client, err := f.Traces(ctx, "triage", agent)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := client.ListTraces(ctx, &observersvc.ListTracesParams{Project: "triage", Agent: agent}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(s.mints) != 2 || s.mints[0]["project"] != "triage" || s.mints[0]["agent"] != "bot" {
-		t.Errorf("read-token requests = %v, want one per command naming the project and agent", s.mints)
-	}
-	for _, auth := range s.mintAuth {
-		if auth != "Bearer sign-in-token" {
-			t.Errorf("read-token request Authorization = %q, want the sign-in token", auth)
-		}
-	}
-	for _, auth := range s.queryAuth {
-		if auth != "Bearer read-token-bot" {
-			t.Errorf("observability-query got Authorization %q, want the read token only", auth)
-		}
-	}
-	// Nothing is written: neither the read token nor anything else.
-	entries, err := os.ReadDir(dir)
+	client, err := f.Traces(ctx, "triage", "bot")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 0 {
-		t.Errorf("the config folder holds %d entries, want none", len(entries))
+	if _, err := client.ListTraces(ctx, &observersvc.ListTracesParams{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, auth := range append(s.ampAuth, s.queryAuth...) {
+		if auth != "Bearer sign-in-token" {
+			t.Errorf("Authorization = %q, want the sign-in token", auth)
+		}
+	}
+	if len(s.queries) != 1 || s.queries[0].Get("projectId") != testProjectID || s.queries[0].Get("agentId") != testAgentID {
+		t.Errorf("observability-query got %v, want the project and agent IDs", s.queries)
 	}
 }
 
-func TestTracesExplainsARefusedReadToken(t *testing.T) {
+func TestTracesExplainsARefusal(t *testing.T) {
+	const setup, project, agent = "/m/observability/setup", "/api/v1/projects/triage", "/api/v1/agents/bot"
 	for name, tc := range map[string]struct {
-		status   int
-		body     string
-		queryURL string
-		code     string
-		message  string
+		path    string
+		answer  answer
+		code    string
+		message string
 	}{
-		"module not enabled": {http.StatusNotFound, `{"message":"Not found"}`, "", clierr.FeatureUnavailable, "the observability module is not enabled on this server"},
-		"unknown agent":      {http.StatusNotFound, `{"error":"Not Found","message":"agent not found"}`, "", clierr.NotFound, "agent not found"},
-		"no permission":      {http.StatusForbidden, `{"message":"missing permission"}`, "", clierr.Forbidden, "missing permission"},
-		"a bodiless failure": {http.StatusBadGateway, "", "", clierr.ServerError, "the observability module returned 502"},
-		"no token":           {http.StatusOK, `{"queryUrl":"http://localhost:9098"}`, "", clierr.ServerInvalid, "no token or query URL"},
-		"a non-http URL":     {http.StatusOK, "", "file:///etc/passwd", clierr.ServerInvalid, "must be an http(s) URL"},
-		"a URL with a login": {http.StatusOK, "", "http://user:pw@localhost:9098", clierr.ServerInvalid, "must be an http(s) URL"},
-		"a URL with a query": {http.StatusOK, "", "http://localhost:9098?x=1", clierr.ServerInvalid, "must be an http(s) URL"},
+		"module not enabled":  {setup, answer{http.StatusNotFound, `{"message":"Not found"}`}, clierr.FeatureUnavailable, "the observability module is not enabled on this server"},
+		"signed out":          {setup, answer{http.StatusUnauthorized, `{"message":"sign in"}`}, clierr.Unauthorized, "sign in"},
+		"a bodiless failure":  {setup, answer{http.StatusInternalServerError, ""}, clierr.ServerError, "the observability module returned 500"},
+		"no URL":              {setup, answer{http.StatusOK, `{}`}, clierr.ServerInvalid, "must be an http(s) URL"},
+		"a non-http URL":      {setup, answer{http.StatusOK, `{"queryUrl":"file:///etc/passwd"}`}, clierr.ServerInvalid, "must be an http(s) URL"},
+		"a URL with a login":  {setup, answer{http.StatusOK, `{"queryUrl":"http://user:pw@localhost:9098"}`}, clierr.ServerInvalid, "must be an http(s) URL"},
+		"a URL with a query":  {setup, answer{http.StatusOK, `{"queryUrl":"http://localhost:9098?x=1"}`}, clierr.ServerInvalid, "must be an http(s) URL"},
+		"unknown project":     {project, answer{http.StatusNotFound, `{"code":"PROJECT_NOT_FOUND","message":"project not found"}`}, "PROJECT_NOT_FOUND", "project not found"},
+		"unknown agent":       {agent, answer{http.StatusNotFound, `{"code":"AGENT_NOT_FOUND","message":"agent not found"}`}, "AGENT_NOT_FOUND", "agent not found"},
+		"an agent with no ID": {agent, answer{http.StatusOK, `{"metadata":{"name":"bot"}}`}, clierr.ServerInvalid, "no uid"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newTraceServers(t)
-			s.mintStatus, s.mintBody, s.queryURL = tc.status, tc.body, tc.queryURL
-			if tc.status == http.StatusBadGateway {
-				s.mintBody = " "
-			}
-			f, _ := traceFactory(t, s.amp.URL)
+			s.answers[tc.path] = tc.answer
+			f := traceFactory(t, s.amp.URL)
 			_, err := f.Traces(context.Background(), "triage", "bot")
 			var cerr clierr.CLIError
 			if !errors.As(err, &cerr) {
@@ -177,9 +167,22 @@ func TestTracesExplainsARefusedReadToken(t *testing.T) {
 	}
 }
 
+func TestTracesRefusesNamesThatArePaths(t *testing.T) {
+	s := newTraceServers(t)
+	f := traceFactory(t, s.amp.URL)
+	for _, names := range [][2]string{{"", "bot"}, {"../x", "bot"}, {"triage", ""}, {"triage", "bot/../x"}} {
+		if _, err := f.Traces(context.Background(), names[0], names[1]); err == nil {
+			t.Errorf("project %q, agent %q: accepted", names[0], names[1])
+		}
+	}
+	if len(s.ampAuth) != 0 {
+		t.Errorf("the server got %d requests, want none", len(s.ampAuth))
+	}
+}
+
 func TestTracesErrorFromResponse(t *testing.T) {
 	s := newTraceServers(t)
-	f, _ := traceFactory(t, s.amp.URL)
+	f := traceFactory(t, s.amp.URL)
 	client, err := f.Traces(context.Background(), "triage", "bot")
 	if err != nil {
 		t.Fatal(err)
@@ -193,8 +196,8 @@ func TestTracesErrorFromResponse(t *testing.T) {
 	if got.Code != clierr.Forbidden || got.Message != "observability-query returned 403" {
 		t.Errorf("403 without a body: %s %q", got.Code, got.Message)
 	}
-	got = TracesErrorFromResponse(&observersvc.HTTPError{StatusCode: http.StatusForbidden, Body: &observersvc.ErrorResponse{Message: "the read token's agent is bot"}})
-	if got.Message != "the read token's agent is bot" {
+	got = TracesErrorFromResponse(&observersvc.HTTPError{StatusCode: http.StatusForbidden, Body: &observersvc.ErrorResponse{Message: "the permission to read traces is required"}})
+	if got.Message != "the permission to read traces is required" {
 		t.Errorf("403 with a body: %q", got.Message)
 	}
 }
