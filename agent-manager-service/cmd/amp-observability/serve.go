@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -95,6 +96,10 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 	if err != nil {
 		return err
 	}
+	users, idpKeysURL, err := userTokens(config)
+	if err != nil {
+		return err
+	}
 	if b.SchemaReader != nil {
 		if err := checkSchema(ctx, b, config); err != nil {
 			return err
@@ -105,9 +110,13 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 	if !ok {
 		return nil
 	}
+	users.Keys = keys
+	if idpKeysURL != "" {
+		users.Keys = query.StartUserKeys(ctx, idpKeysURL, log)
+	}
 	srv := &http.Server{
 		Addr:              cmp.Or(config("query.listen"), defaultListen),
-		Handler:           query.NewServer(traces, userTokens(config, keys), origins, log).Handler(),
+		Handler:           query.NewServer(traces, users, origins, log).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      90 * time.Second,
@@ -161,13 +170,21 @@ func newSession(config func(string) string, log *slog.Logger) (*query.Session, e
 	return query.NewSession(heartbeat, credential, instance, version, client, log), nil
 }
 
-// userTokens are the user tokens serve accepts, signed with keys.
-func userTokens(config func(string) string, keys *query.Keys) query.UserTokens {
-	return query.UserTokens{
-		Keys:      keys,
-		Issuers:   splitList(cmp.Or(config("query.key-manager-issuer"), fileLoginIssuer)),
-		Audiences: splitList(cmp.Or(config("query.key-manager-audience"), fileLoginAudience)),
+// userTokens are the user tokens serve accepts, without their keys: file
+// login's, signed with the core's keys, or an identity provider's, signed with
+// those at idpKeysURL.
+func userTokens(config func(string) string) (users query.UserTokens, idpKeysURL string, err error) {
+	const keysKey, issuerKey = "query.key-manager-jwks-url", "query.key-manager-issuer"
+	users.Issuers = splitList(cmp.Or(config(issuerKey), fileLoginIssuer))
+	users.Audiences = splitList(cmp.Or(config("query.key-manager-audience"), fileLoginAudience))
+	if config(keysKey) == "" {
+		return users, "", nil
 	}
+	if slices.Contains(users.Issuers, fileLoginIssuer) {
+		return users, "", fmt.Errorf("observability: %s is set, so set %s to the identity provider's issuer too", backends.EnvName(keysKey), backends.EnvName(issuerKey))
+	}
+	idpKeysURL, err = urlSetting(config, keysKey)
+	return users, idpKeysURL, err
 }
 
 // urlSetting is the URL in key, which must be set to one keys can be

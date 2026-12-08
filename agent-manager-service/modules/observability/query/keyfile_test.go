@@ -127,7 +127,7 @@ func TestKeyFetchReplacesTheKeysFile(t *testing.T) {
 	log, logs := jsonLog()
 	keys, path := loadKeys(t, old)
 	ctx := context.Background()
-	kf := NewKeyFetcher(core.URL, keys, log)
+	kf := newKeyFetcher("amp-api", core.URL, keysInterval, keys, log)
 	before, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +222,7 @@ func TestKeyFetchKeepsTheLastGoodKeys(t *testing.T) {
 			keys, path := loadKeys(t, old)
 			good := readFile(t, path)
 			checked := keys.checkedAt()
-			kf := NewKeyFetcher(core.URL, keys, log)
+			kf := newKeyFetcher("amp-api", core.URL, keysInterval, keys, log)
 			if tc.breakIt != nil {
 				tc.breakIt(kf)
 			}
@@ -274,7 +274,7 @@ func TestKeyFetchChecksTheCertificate(t *testing.T) {
 	t.Cleanup(srv.Close)
 	log, logs := jsonLog()
 	keys := NewKeys(filepath.Join(t.TempDir(), "jwks.json"))
-	NewKeyFetcher(srv.URL, keys, log).Fetch(context.Background())
+	newKeyFetcher("amp-api", srv.URL, keysInterval, keys, log).Fetch(context.Background())
 	if _, ok := keys.key("k1"); ok || !strings.Contains(logs.String(), "certificate") {
 		t.Errorf("keys from an untrusted server were kept, or the certificate wasn't blamed:\n%s", logs.String())
 	}
@@ -371,5 +371,31 @@ func TestStartWaitsForTheFirstGoodKeys(t *testing.T) {
 	cancel2()
 	if keys, ok := StartKeys(ended, core.URL, filepath.Join(t.TempDir(), "jwks.json"), log); ok || keys != nil {
 		t.Error("StartKeys with ctx ended = ok, want not")
+	}
+}
+
+// TestUserKeysStayInMemory: an identity provider's keys are downloaded without
+// a keys file; until they arrive every token is refused as unchecked.
+func TestUserKeysStayInMemory(t *testing.T) {
+	idp := querytest.NewSigner(t, "idp-1")
+	if _, err := fileLogin(NewKeys("")).verify(userToken(t, idp, "acme"), testNow); !errors.Is(err, errNoKeys) {
+		t.Errorf("a token before any keys: %v, want errNoKeys", err)
+	}
+	srv := newKeyServer(t, querytest.KeySet(t, idp))
+	t.Chdir(t.TempDir())
+	log, logs := jsonLog()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	keys := StartUserKeys(ctx, srv.URL, log)
+	select {
+	case <-keys.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the identity provider's keys never arrived")
+	}
+	if !verifies(t, keys, idp) || verifies(t, keys, querytest.NewSigner(t, "k1")) {
+		t.Error("the keys in use aren't the identity provider's")
+	}
+	if files, err := os.ReadDir("."); err != nil || len(files) != 0 || logs.String() != "" {
+		t.Errorf("files %v, %v and logs %q, want none", files, err, logs.String())
 	}
 }

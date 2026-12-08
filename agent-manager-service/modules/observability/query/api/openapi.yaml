@@ -82,6 +82,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
 
   /traces/export:
     get:
@@ -137,6 +139,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
 
   /traces/{traceId}/spans:
     get:
@@ -176,6 +180,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
 
   /traces/{traceId}/spans/{spanId}:
     get:
@@ -207,6 +213,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
 
 components:
   securitySchemes:
@@ -373,6 +381,12 @@ components:
             $ref: "#/components/schemas/ErrorResponse"
     NotFound:
       description: The agent has no such span
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unavailable:
+      description: The identity provider's public keys could not be downloaded yet
       content:
         application/json:
           schema:
