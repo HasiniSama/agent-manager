@@ -17,10 +17,10 @@ class TraceloopProvider:
             "wrapt<2.0.0",
             # Mirrors requirements.in: traceloop-sdk imports requests undeclared.
             "requests",
-            # opentelemetry-sdk 1.46 removed the LogExporter that
-            # traceloop-sdk 0.63.x imports at startup.
-            "opentelemetry-sdk<1.46",
-            "opentelemetry-api<1.46",
+            # Mirrors libs/amp-instrumentation/pyproject.toml: 1.46.0 removed
+            # LogExporter, which traceloop-sdk (0.61.0 through 0.63.0) imports.
+            "opentelemetry-sdk<1.46.0",
+            "opentelemetry-api",
         ]
 
     def bootstrap_module(self) -> Path:
