@@ -17,7 +17,7 @@
  */
 
 import { useState, type ReactNode } from "react";
-import { Alert, Box, Stack, Tab, Tabs, Typography } from "@wso2/oxygen-ui";
+import { Alert, Box, Button, Stack, Tab, Tabs, Typography } from "@wso2/oxygen-ui";
 import type { ObservabilityConnection } from "@agent-management-platform/types";
 import { setInConfig } from "./Addresses";
 import { CommandField } from "./CommandField";
@@ -161,6 +161,7 @@ function RemoteSteps({ connection, credential, reconfigure }: SetupStepsProps) {
 /** The commands that run observability, on Agent Manager's machine or another. */
 export function SetupSteps(props: SetupStepsProps) {
   const [tab, setTab] = useState<"local" | "remote">("local");
+  const [reconfigure, setReconfigure] = useState(props.reconfigure);
   return (
     <Stack spacing={3}>
       <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
@@ -169,7 +170,18 @@ export function SetupSteps(props: SetupStepsProps) {
           <Tab value="remote" label="Another machine" />
         </Tabs>
       </Box>
-      {tab === "local" ? <LocalSteps reconfigure={props.reconfigure} /> : <RemoteSteps {...props} />}
+      {tab === "local" ? (
+        <LocalSteps reconfigure={reconfigure} />
+      ) : (
+        <RemoteSteps {...props} reconfigure={reconfigure} />
+      )}
+      {reconfigure && (
+        <Box>
+          <Button variant="text" size="small" onClick={() => setReconfigure(false)}>
+            Show all the setup steps
+          </Button>
+        </Box>
+      )}
     </Stack>
   );
 }

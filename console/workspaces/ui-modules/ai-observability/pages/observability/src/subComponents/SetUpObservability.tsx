@@ -115,7 +115,9 @@ export function SetUpObservability({ reconfigure = false }: { reconfigure?: bool
             {error && <Alert severity="error">{error}</Alert>}
             {reconfigure && (
               <Typography variant="body2" color="text.secondary">
-                This makes a new credential for observability, and the old one stops working.
+                This makes a new credential for observability, and the old one stops working. If
+                observability is on another machine, new spans are refused and traces can&apos;t be
+                read until you run the commands on the next page there.
               </Typography>
             )}
             {!reconfigure && setInConfig(connection) && <Addresses connection={connection} />}

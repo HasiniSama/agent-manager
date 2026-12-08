@@ -396,6 +396,20 @@ describe("setting up observability", () => {
     expect(state.copied[0]).not.toContain("CLICKHOUSE");
     expect(state.update).not.toHaveBeenCalled();
   });
+
+  it("shows all the steps again, with the new credential", async () => {
+    state.connection = connection();
+    open(`${HOME}/reconfigure`);
+    await steps();
+    fireEvent.click(screen.getByRole("tab", { name: "Another machine" }));
+    click("Show all the setup steps");
+    expect(text()).toContain("compose > docker-compose.yml");
+    click("Copy configure command");
+    await waitFor(() => expect(state.copied).toHaveLength(1));
+    expect(state.copied[0]).toContain(`MODULE_OBSERVABILITY_CREDENTIAL=${SECRET}`);
+    expect(state.copied[0]).toContain("MODULE_OBSERVABILITY_CLICKHOUSE_URL=");
+    expect(state.createCredential).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("editing observability", () => {
