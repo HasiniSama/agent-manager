@@ -119,8 +119,10 @@ services:
       - observability-query-credential:/amp/credential
       - observability-setup:/amp/setup:ro
     depends_on:
+      # Not required, so Agent Manager starts without ClickHouse too.
       observability-migrate:
         condition: service_completed_successfully
+        required: false
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null"]
       interval: 3s
@@ -145,6 +147,7 @@ services:
         condition: service_started
       observability-migrate:
         condition: service_completed_successfully
+        required: false
     networks: [observability-otlp]
     restart: unless-stopped
 
