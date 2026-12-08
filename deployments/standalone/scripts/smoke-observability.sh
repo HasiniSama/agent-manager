@@ -421,11 +421,12 @@ check keys-file-holds-api-keys "$(api_kids)" "$(file_kids)"
 
 # --- The schema step ------------------------------------------------------------------
 # It applied the schema, reading only its own folder: no core volume, a
-# read-only root filesystem, and no password in its environment or settings.
+# read-only root filesystem, and no password in its environment or settings
+# but ClickHouse's admin's, while .env sets it.
 check schema-step-applied 0 "$(docker inspect -f '{{.State.ExitCode}}' "$MIGRATE_C")"
 check schema-step-mounts-only-its-folder "/amp/migrate:false" "$(docker inspect -f '{{range .Mounts}}{{.Destination}}:{{.RW}} {{end}}' "$MIGRATE_C" | sed 's/ $//')"
 check schema-step-read-only true "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$MIGRATE_C")"
-check schema-step-env-holds-no-password "" "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$MIGRATE_C" | grep -iE '^[^=]*(PASSWORD|SECRET|TOKEN)=.' | cut -d= -f1 | tr '\n' ' ')"
+check schema-step-env-holds-no-password "" "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$MIGRATE_C" | grep -iE '^[^=]*(PASSWORD|SECRET|TOKEN)=.' | cut -d= -f1 | grep -vx MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD | tr '\n' ' ')"
 check schema-step-settings-hold-no-password "" "$(grep -v '^#' <<<"$MIGRATE_SETTINGS" | cut -d: -f1 | grep -iE '(PASSWORD|SECRET|TOKEN)' | tr '\n' ' ')"
 check schema-step-settings-name-store yes "$(yes_no grep -q '^clickhouse.url: ' <<<"$MIGRATE_SETTINGS")"
 
@@ -745,10 +746,13 @@ else
 fi
 
 # --- No secret in any log -------------------------------------------------------------
-# The store's passwords, amp-observer's credential, and every agent key
-# and user token, looked for as fixed strings in every container of the project.
+# The store's passwords, its admin's too (unless it's too short to tell from
+# other words), amp-observer's credential, and every agent key and user token,
+# looked for as fixed strings in every container of the project.
 {
   in_volumes_of "$OBS_INIT_C" sh -c 'for f in /out/*/*-password; do cat "$f"; echo; done'
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$MIGRATE_C" |
+    sed -n 's/^MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD=\(.\{12,\}\)/\1/p'
   credential
   echo
   in_volumes_of "$QUERY_C" cat /amp/setup/token
