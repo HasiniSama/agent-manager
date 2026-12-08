@@ -296,13 +296,12 @@ func (m *Store) find(s store.Scope, traceID string) (entry, bool) {
 }
 
 // inScope reports whether a trace stored under have is visible to want; the
-// org must match, and an empty one matches nothing. Each set project, agent
-// and environment must match too.
+// org must match, and an empty one matches nothing. A set project and agent
+// must match too.
 func inScope(have, want store.Scope) bool {
 	return have.OrgID != "" && have.OrgID == want.OrgID &&
 		matches(have.ProjectID, want.ProjectID) &&
-		matches(have.AgentID, want.AgentID) &&
-		matches(have.EnvironmentID, want.EnvironmentID)
+		matches(have.AgentID, want.AgentID)
 }
 
 // matches treats an empty filter as any value.
