@@ -82,8 +82,8 @@ func WriteKeySet(tb testing.TB, path string, signers ...Signer) {
 
 // Issuer and Audience are those of a user token from file login.
 const (
-	Issuer   = "amp-file-auth"
-	Audience = "urn:wso2:amp"
+	Issuer          = "amp-file-auth"
+	Audience string = "urn:wso2:amp"
 )
 
 // User are the claims of a user of org who may read traces, signed in with
