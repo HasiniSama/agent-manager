@@ -177,6 +177,14 @@ services:
     networks: [observability-otlp]
     restart: unless-stopped
 
+  # Containers of earlier versions, scaled to none so that an upgrade removes
+  # them.
+  key-refresher:
+    <<: *observability-image
+    scale: 0
+    pull_policy: never
+    network_mode: none
+
 volumes:
   observability-query-credential:
   observability-query-files:

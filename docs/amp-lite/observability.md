@@ -74,7 +74,7 @@ Run the release bundle against your own ClickHouse. The bundle ships `docker-com
    docker compose up -d --wait
    ```
 
-A stack that ran the `key-refresher` container before starts as it is: `observability-init` gives the keys folder and file to observability-query's user, and observability-query uses the keys file already there. Add `--remove-orphans` to step 4 once to remove the old container; `docker volume rm <project>_observability-refresher-files` removes its volume. `MODULE_OBSERVABILITY_REFRESHER_JWKS_URL` is no longer read: `amp-observability` logs a warning when it is set and ignores it.
+A stack that ran the `key-refresher` container before starts as it is: `observability-init` gives the keys folder and file to observability-query's user, and observability-query uses the keys file already there. Step 4 removes the old container; `docker volume rm <project>_observability-refresher-files` removes its volume. `MODULE_OBSERVABILITY_REFRESHER_JWKS_URL` is no longer read: `amp-observability` logs a warning when it is set and ignores it.
 
 Each password is generated once and kept in its reader's volume, so the SQL stays valid across restarts. Print and apply the SQL again (step 3) before restarting when a password file was deleted, since a new one is generated, and after changing `MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE`, since the SQL grants on that database. Then redo any `HOST` edits (below): the printed SQL resets them.
 
