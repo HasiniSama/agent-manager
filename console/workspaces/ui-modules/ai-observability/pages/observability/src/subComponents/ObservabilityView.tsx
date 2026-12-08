@@ -181,7 +181,9 @@ export function ObservabilityView() {
               <Addresses connection={connection} />
               <Detail label="ClickHouse">{storeState(connection)}</Detail>
               <Detail label="Newest span">
-                {formatRelativeTime(connection.newestSpan, { fallback: "None yet" })}
+                {formatRelativeTime(connection.newestSpan, {
+                  fallback: connection.storeReachable ? "None yet" : "Unknown",
+                })}
               </Detail>
               <OnOffSwitch connection={connection} />
             </Stack>

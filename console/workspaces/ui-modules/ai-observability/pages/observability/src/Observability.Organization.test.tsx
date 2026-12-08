@@ -202,9 +202,10 @@ describe("the Observability page", () => {
   });
 
   it("says when ClickHouse can't be reached", () => {
-    state.connection = connection({ storeReachable: false });
+    state.connection = connection({ storeReachable: false, newestSpan: undefined });
     open();
     expect(screen.getByText("Not reachable")).toBeInTheDocument();
+    expect(screen.getByText("Unknown")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("can't reach ClickHouse");
   });
 
