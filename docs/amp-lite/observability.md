@@ -196,7 +196,7 @@ The collector keeps spans in a queue on disk (the `observability-queue` volume) 
 So that nothing holds up the queue for everyone, the collector drops:
 
 - spans that ClickHouse has refused for 24 hours;
-- spans that start longer ago than ClickHouse keeps them (`clickhouse.ttl-days`), but at most 90 days ago, or more than a day from now. ClickHouse would refuse a batch with spans of more than 100 days.
+- spans that start longer ago than ClickHouse keeps them (`clickhouse.ttl-days`) or than 90 days, or more than a day from now. ClickHouse would refuse a batch with spans of more than 100 days.
 
 ## How the key is checked
 
