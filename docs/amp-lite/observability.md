@@ -260,7 +260,7 @@ The collector and amp-observer listen on `127.0.0.1` only. Before agents or brow
 
 ## The trace store
 
-The store is ClickHouse. Its users are defined in [`store/clickhouse/users.xml`](../../agent-manager-service/modules/observability/store/clickhouse/users.xml) and log in only from loopback or a private network. `amp-observability init` writes a copy for the bundled ClickHouse, and the setup SQL for your own, from that file: both grant on `clickhouse.database` and hold password hashes only. Each login is held by one container: the reader and the cleaner by amp-observer, the writer by the collector and the migrator by the schema step.
+The store is ClickHouse. Its users are defined in [`store/clickhouse/users.xml`](../../agent-manager-service/modules/observability/store/clickhouse/users.xml) and log in only from loopback or a private network. `amp-observability init` writes a copy for the bundled ClickHouse, and the setup SQL for your own, from that file: both grant on `clickhouse.database` and hold password hashes only. Each login is used by one container: the reader and the cleaner by amp-observer, the writer by the collector, and the migrator by `observability-migrate`, which also gets the other three's passwords, to create them.
 
 ## Off and on
 

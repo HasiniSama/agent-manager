@@ -20,7 +20,7 @@ The stack runs no trace store, and the gateway serves no `/otel` trace-ingest AP
 
 ## Run
 
-The stack needs Docker Compose v2.20.3 or later. From a release bundle (this folder, unpacked), the images are already pinned in `.env.example`. Each release attaches the bundle as a `.tar.gz` and as a `.zip`; on Linux and macOS:
+The stack needs Docker Compose v2.23.0 or later. From a release bundle (this folder, unpacked), the images are already pinned in `.env.example`. Each release attaches the bundle as a `.tar.gz` and as a `.zip`; on Linux and macOS:
 
 ```bash
 cp .env.example .env
