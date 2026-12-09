@@ -50,8 +50,11 @@ func (f *Factory) traces(ctx context.Context, project, agent string) (*observers
 	if err != nil {
 		return nil, err
 	}
+	// It follows no redirect, so the token goes only to the query URL.
+	hc := *f.HTTPClient()
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return observersvc.NewClient(target.QueryURL,
-		observersvc.WithHTTPClient(f.HTTPClient()),
+		observersvc.WithHTTPClient(&hc),
 		observersvc.WithAPIPrefix(""),
 		observersvc.WithAgent(target.ProjectID, target.AgentID),
 		observersvc.WithRequestEditor(func(_ context.Context, req *http.Request) error {

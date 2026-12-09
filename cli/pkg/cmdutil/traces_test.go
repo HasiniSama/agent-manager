@@ -206,6 +206,49 @@ func TestTracesKeepsTheTokenFromAPlainHTTPRemoteQueryURL(t *testing.T) {
 	}
 }
 
+func TestTracesFollowsNoRedirect(t *testing.T) {
+	var mu sync.Mutex
+	var elsewhereAuth []string
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		elsewhereAuth = append(elsewhereAuth, r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"traces":[]}`))
+	}))
+	t.Cleanup(elsewhere.Close)
+	// An https observability-query that redirects to plain http on the same host.
+	query := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.RequestURI(), http.StatusFound)
+	}))
+	t.Cleanup(query.Close)
+	s := newTraceServers(t)
+	s.answers["/m/observability/setup"] = answer{http.StatusOK, fmt.Sprintf(`{"queryUrl":%q}`, query.URL)}
+	f := traceFactory(t, s.amp.URL)
+	f.HTTPClient = query.Client
+
+	ctx := context.Background()
+	client, err := f.Traces(ctx, "triage", "bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.ListTraces(ctx, &observersvc.ListTracesParams{})
+	mu.Lock()
+	if len(elsewhereAuth) != 0 {
+		t.Errorf("the redirect's target got %d requests, with Authorization %q; want none", len(elsewhereAuth), elsewhereAuth)
+	}
+	mu.Unlock()
+	if err == nil {
+		t.Fatal("the redirect was followed; want the 302 as an error")
+	}
+	if got := TracesErrorFromResponse(err); got.Message != "observability-query returned 302" {
+		t.Errorf("err = %s %q, want observability-query's 302", got.Code, got.Message)
+	}
+	if f.HTTPClient().CheckRedirect != nil {
+		t.Error("the shared client's redirect policy changed")
+	}
+}
+
 func TestHTTPSOrThisMachine(t *testing.T) {
 	for raw, want := range map[string]bool{
 		"https://traces.example.com":        true,
