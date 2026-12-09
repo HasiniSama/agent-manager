@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { Alert, Box, Button, CircularProgress, Grid, Stack, Typography } from "@wso2/oxygen-ui";
 import {
@@ -58,7 +58,8 @@ function Waiting({ connected, onDone }: { connected: boolean; onDone: () => void
 
 /**
  * Sets up observability: its public URL, then the commands that run it. With `reconfigure`, only
- * a new credential. The credential stays in memory, so leaving the page loses it.
+ * a new credential. The credential, which only another machine needs, is made once and stays in
+ * memory, so leaving the page loses it.
  */
 export function SetUpObservability({ reconfigure = false }: { reconfigure?: boolean }) {
   const paths = useObservabilityPaths();
@@ -70,25 +71,46 @@ export function SetUpObservability({ reconfigure = false }: { reconfigure?: bool
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const [credential, setCredential] = useState<string>();
+  const [started, setStarted] = useState(false);
+  const making = useRef(false);
   const publicUrl = typedUrl ?? connection?.publicUrl ?? "";
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const run = async (step: () => Promise<void>) => {
     setPending(true);
     setError(undefined);
     try {
-      if (!reconfigure && publicUrl.trim() !== connection?.publicUrl) {
-        await update({ publicUrl: publicUrl.trim() });
-      }
-      setCredential((await createCredential()).credential);
+      await step();
     } catch (err) {
       setError(getErrorMessage(err));
     }
     setPending(false);
   };
 
+  const makeCredential = async () => {
+    if (making.current) return;
+    making.current = true;
+    try {
+      setCredential((await createCredential()).credential);
+    } catch (err) {
+      making.current = false;
+      throw err;
+    }
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      if (reconfigure) {
+        await makeCredential();
+      } else if (publicUrl.trim() !== connection?.publicUrl) {
+        await update({ publicUrl: publicUrl.trim() });
+      }
+      setStarted(true);
+    });
+  };
+
   // Already set up: only Reconfigure may replace the credential.
-  if (connection && connection.status !== "not_set_up" && !reconfigure && !credential && !pending) {
+  if (connection && connection.status !== "not_set_up" && !reconfigure && !started && !pending) {
     return <Navigate to={paths.view} replace />;
   }
 
@@ -103,13 +125,19 @@ export function SetUpObservability({ reconfigure = false }: { reconfigure?: bool
       {loadError && !connection ? (
         <ConnectionError error={loadError} onRetry={() => void refetch()} />
       ) : null}
-      {connection && credential && (
+      {connection && started && (
         <Stack spacing={3}>
-          <SetupSteps connection={connection} credential={credential} reconfigure={reconfigure} />
+          <SetupSteps
+            connection={connection}
+            credential={credential}
+            credentialError={error}
+            onNeedCredential={() => void run(makeCredential)}
+            reconfigure={reconfigure}
+          />
           <Waiting connected={connection.connected} onDone={() => navigate(paths.view)} />
         </Stack>
       )}
-      {connection && !credential && (
+      {connection && !started && (
         <form onSubmit={submit}>
           <Stack spacing={3}>
             {error && <Alert severity="error">{error}</Alert>}

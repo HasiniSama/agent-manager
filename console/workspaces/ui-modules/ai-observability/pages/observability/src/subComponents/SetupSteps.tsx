@@ -17,7 +17,16 @@
  */
 
 import { useState, type ReactNode } from "react";
-import { Alert, Box, Button, Stack, Tab, Tabs, Typography } from "@wso2/oxygen-ui";
+import {
+  Alert,
+  Box,
+  Button,
+  CircularProgress,
+  Stack,
+  Tab,
+  Tabs,
+  Typography,
+} from "@wso2/oxygen-ui";
 import type { ObservabilityConnection } from "@agent-management-platform/types";
 import { setInConfig } from "./Addresses";
 import { CommandField } from "./CommandField";
@@ -95,7 +104,7 @@ function LocalSteps({ reconfigure }: { reconfigure: boolean }) {
   );
 }
 
-interface SetupStepsProps {
+interface RemoteStepsProps {
   connection: ObservabilityConnection;
   /** Shown only now. */
   credential: string;
@@ -103,7 +112,7 @@ interface SetupStepsProps {
   reconfigure: boolean;
 }
 
-function RemoteSteps({ connection, credential, reconfigure }: SetupStepsProps) {
+function RemoteSteps({ connection, credential, reconfigure }: RemoteStepsProps) {
   const credentialNote = (
     <Alert severity="info">
       Copy the command in step {reconfigure ? 1 : 2} now. Its credential isn&apos;t shown again.
@@ -158,22 +167,54 @@ function RemoteSteps({ connection, credential, reconfigure }: SetupStepsProps) {
   );
 }
 
+interface SetupStepsProps extends Omit<RemoteStepsProps, "credential"> {
+  credential: string | undefined;
+  /** Why there is no credential. */
+  credentialError: string | undefined;
+  /** Makes the credential, which only another machine needs. */
+  onNeedCredential: () => void;
+}
+
 /** The commands that run observability, on Agent Manager's machine or another. */
-export function SetupSteps(props: SetupStepsProps) {
+export function SetupSteps({
+  connection,
+  credential,
+  credentialError,
+  onNeedCredential,
+  ...props
+}: SetupStepsProps) {
   const [tab, setTab] = useState<"local" | "remote">("local");
   const [reconfigure, setReconfigure] = useState(props.reconfigure);
+  const openTab = (value: "local" | "remote") => {
+    setTab(value);
+    if (value === "remote" && !credential) onNeedCredential();
+  };
   return (
     <Stack spacing={3}>
       <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
-        <Tabs value={tab} onChange={(_, value) => setTab(value)} aria-label="Where observability runs">
+        <Tabs value={tab} onChange={(_, value) => openTab(value)} aria-label="Where observability runs">
           <Tab value="local" label="Agent Manager's machine" />
           <Tab value="remote" label="Another machine" />
         </Tabs>
       </Box>
-      {tab === "local" ? (
-        <LocalSteps reconfigure={reconfigure} />
-      ) : (
-        <RemoteSteps {...props} reconfigure={reconfigure} />
+      {tab === "local" && <LocalSteps reconfigure={reconfigure} />}
+      {tab === "remote" && credential && (
+        <RemoteSteps connection={connection} credential={credential} reconfigure={reconfigure} />
+      )}
+      {tab === "remote" && !credential && credentialError && (
+        <Alert
+          severity="error"
+          action={
+            <Button color="inherit" size="small" onClick={onNeedCredential}>
+              Try again
+            </Button>
+          }
+        >
+          {credentialError}
+        </Alert>
+      )}
+      {tab === "remote" && !credential && !credentialError && (
+        <CircularProgress size={16} aria-label="Making a credential" />
       )}
       {reconfigure && (
         <Box>

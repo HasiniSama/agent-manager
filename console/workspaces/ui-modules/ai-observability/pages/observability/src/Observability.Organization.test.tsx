@@ -266,7 +266,9 @@ describe("setting up observability", () => {
     click(screen.queryByRole("button", { name: "Continue" }) ? "Continue" : "Reconfigure");
     const tabs = await screen.findAllByRole("tab");
     expect(tabs.map((t) => t.textContent)).toEqual(["Agent Manager's machine", "Another machine"]);
-    if (tab) fireEvent.click(screen.getByRole("tab", { name: tab }));
+    if (!tab) return;
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
+    await screen.findByText(/^1\. /);
   };
 
   beforeEach(() => {
@@ -278,7 +280,30 @@ describe("setting up observability", () => {
     fireEvent.change(publicUrl(), { target: { value: " https://obs.example.com " } });
     await steps();
     expect(state.update).toHaveBeenCalledWith({ publicUrl: "https://obs.example.com" });
+  });
+
+  it("makes a credential for another machine alone, and only once", async () => {
+    open(`${HOME}/setup`);
+    await steps();
+    expect(state.createCredential).not.toHaveBeenCalled();
+    for (const name of ["Another machine", "Agent Manager's machine", "Another machine"]) {
+      fireEvent.click(screen.getByRole("tab", { name }));
+    }
+    expect(screen.getByLabelText("Making a credential")).toBeInTheDocument();
+    expect(await screen.findByText("1. Download")).toBeInTheDocument();
     expect(state.createCredential).toHaveBeenCalledTimes(1);
+    expect(path()).toBe(`${HOME}/setup`);
+  });
+
+  it("says when the credential can't be made, and tries again", async () => {
+    state.createCredential.mockRejectedValueOnce(new Error("making it failed"));
+    open(`${HOME}/setup`);
+    await steps();
+    fireEvent.click(screen.getByRole("tab", { name: "Another machine" }));
+    expect(await screen.findByText("making it failed")).toBeInTheDocument();
+    click("Try again");
+    expect(await screen.findByText("1. Download")).toBeInTheDocument();
+    expect(screen.queryByText("making it failed")).not.toBeInTheDocument();
   });
 
   it("leaves an empty public URL alone", async () => {
@@ -287,13 +312,12 @@ describe("setting up observability", () => {
     expect(state.update).not.toHaveBeenCalled();
   });
 
-  it("makes no credential when the public URL is wrong", async () => {
+  it("stays when the public URL is wrong", async () => {
     state.update.mockRejectedValue(new Error("the public URL must be an http(s) URL"));
     open(`${HOME}/setup`);
     fireEvent.change(publicUrl(), { target: { value: "obs" } });
     click("Continue");
     expect(await screen.findByText("the public URL must be an http(s) URL")).toBeInTheDocument();
-    expect(state.createCredential).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
   });
 
@@ -355,6 +379,7 @@ describe("setting up observability", () => {
     const { rerender } = open(`${HOME}/setup`);
     await steps();
     expect(text()).toContain("Waiting for observability to connect…");
+    expect(state.createCredential).not.toHaveBeenCalled();
     state.connection = connection();
     rerender();
     expect(screen.getByText("Connected.")).toBeInTheDocument();
