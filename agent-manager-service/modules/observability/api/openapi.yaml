@@ -237,7 +237,10 @@ paths:
     delete:
       tags: [evaluators]
       summary: Delete a custom evaluator
-      description: Built-in evaluators, and custom ones a monitor names, can't be deleted.
+      description: |
+        Needs `observability:evaluator:delete`; a `code` evaluator also needs
+        `observability:evaluator:write_code`. Built-in evaluators, and custom ones a monitor
+        names, can't be deleted.
       operationId: deleteEvaluator
       responses:
         "204":

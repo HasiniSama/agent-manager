@@ -357,8 +357,8 @@ func (e evaluation) updateEvaluator(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, row.response())
 }
 
-// deleteEvaluator serves DELETE /evaluators/{identifier}. Built-in evaluators,
-// and custom ones a monitor names, can't be deleted.
+// deleteEvaluator serves DELETE /evaluators/{identifier}. Built-in evaluators, and custom ones a monitor
+// names, can't be deleted; a code evaluator also needs evaluator:write_code.
 func (e evaluation) deleteEvaluator(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := r.PathValue("identifier")
@@ -371,6 +371,9 @@ func (e evaluation) deleteEvaluator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	modkit.AuditResource(ctx, "evaluator", row.ID, row.Identifier)
+	if !e.mayWrite(w, r, row.Kind) {
+		return
+	}
 	// One statement, so a monitor saved after a separate check can't be left naming a deleted evaluator.
 	res := e.db().WithContext(ctx).Where("org_id = ? AND id = ?", row.OrgID, row.ID).
 		Where(notInUse, row.OrgID, row.Identifier).Delete(&evaluatorRow{})
@@ -406,7 +409,7 @@ func (e evaluation) refuseInUse(w http.ResponseWriter, r *http.Request, row eval
 	}
 }
 
-// mayWrite refuses, with 403, a caller writing a code evaluator without evaluator:write_code.
+// mayWrite refuses, with 403, a caller writing or deleting a code evaluator without evaluator:write_code.
 func (e evaluation) mayWrite(w http.ResponseWriter, r *http.Request, kind string) bool {
 	ctx := r.Context()
 	if kind != kindCode || e.can(ctx, PermEvaluatorWriteCode) {
@@ -415,7 +418,7 @@ func (e evaluation) mayWrite(w http.ResponseWriter, r *http.Request, kind string
 	scope := "amp:" + EvaluatorWriteCode
 	modkit.AuditDetail(ctx, "reason", "missing-write-code-scope")
 	modkit.AuditDetail(ctx, "missingScope", scope)
-	writeError(w, http.StatusForbidden, scope+" is required to write a custom code evaluator")
+	writeError(w, http.StatusForbidden, scope+" is required to create, change or delete a custom code evaluator")
 	return false
 }
 

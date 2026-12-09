@@ -212,7 +212,9 @@ func (r ApiDeleteEvaluatorRequest) Execute() (*http.Response, error) {
 /*
 DeleteEvaluator Delete a custom evaluator
 
-Built-in evaluators, and custom ones a monitor names, can't be deleted.
+Needs `observability:evaluator:delete`; a `code` evaluator also needs
+`observability:evaluator:write_code`. Built-in evaluators, and custom ones a monitor
+names, can't be deleted.
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
 	@param identifier The evaluator's identifier.

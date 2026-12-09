@@ -37,7 +37,7 @@ const (
 	PermEvaluatorCreate = "evaluator:create"
 	PermEvaluatorUpdate = "evaluator:update"
 	PermEvaluatorDelete = "evaluator:delete"
-	// PermEvaluatorWriteCode is needed, besides create or update, to write a custom code evaluator.
+	// PermEvaluatorWriteCode is needed, besides create, update or delete, to write or delete a custom code evaluator.
 	PermEvaluatorWriteCode = "evaluator:write_code"
 	PermMonitorRead        = "monitor:read"
 	PermMonitorCreate      = "monitor:create"
@@ -73,7 +73,7 @@ var evaluationPermissions = []modkit.Permission{
 	{Name: PermEvaluatorCreate, DisplayName: "Create Evaluators", Description: "Create custom evaluators"},
 	{Name: PermEvaluatorUpdate, DisplayName: "Update Evaluators", Description: "Change custom evaluators"},
 	{Name: PermEvaluatorDelete, DisplayName: "Delete Evaluators", Description: "Delete custom evaluators"},
-	{Name: PermEvaluatorWriteCode, DisplayName: "Write Evaluator Code", Description: "Create and change custom evaluators that run Python code"},
+	{Name: PermEvaluatorWriteCode, DisplayName: "Write Evaluator Code", Description: "Create, change and delete custom evaluators that run Python code"},
 	{Name: PermMonitorRead, DisplayName: "Read Monitors", Description: "List and read monitors and their runs"},
 	{Name: PermMonitorCreate, DisplayName: "Create Monitors", Description: "Create monitors"},
 	{Name: PermMonitorUpdate, DisplayName: "Update Monitors", Description: "Change monitors"},

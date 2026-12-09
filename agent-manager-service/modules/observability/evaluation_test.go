@@ -214,7 +214,7 @@ func TestEvaluatorListHasBuiltInAndCustom(t *testing.T) {
 }
 
 // TestCodeEvaluatorNeedsWriteCode: a caller who may create evaluators but not
-// write code can create and change a judge, but not a code evaluator.
+// write code can create, change and delete a judge, but not a code evaluator.
 func TestCodeEvaluatorNeedsWriteCode(t *testing.T) {
 	w := newEvalWorld(t)
 	code := map[string]any{"identifier": "short-answer", "displayName": "Short", "type": "code", "level": "trace", "source": codeSource}
@@ -231,6 +231,12 @@ func TestCodeEvaluatorNeedsWriteCode(t *testing.T) {
 	assert.Equal(t, codeSource, got.Source, "the refused change was not saved")
 	assert.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodPut, "/evaluators/short-answer", map[string]any{"displayName": "Shorter"}, &got))
 	assert.Equal(t, "Shorter", got.DisplayName)
+
+	require.True(t, lead[PermEvaluatorDelete])
+	assert.Equal(t, http.StatusForbidden, w.call(t, orgA, lead, http.MethodDelete, "/evaluators/short-answer", nil, nil))
+	assert.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodGet, "/evaluators/short-answer", nil, nil), "the refused delete kept it")
+	assert.Equal(t, http.StatusNoContent, w.call(t, orgA, lead, http.MethodDelete, "/evaluators/kind", nil, nil))
+	assert.Equal(t, http.StatusNoContent, w.call(t, orgA, admin, http.MethodDelete, "/evaluators/short-answer", nil, nil))
 }
 
 func TestCustomEvaluatorChecks(t *testing.T) {
