@@ -123,7 +123,8 @@ func (f *Factory) findTraceTarget(ctx context.Context, project, agent string) (t
 	return traceTarget{QueryURL: queryURL, ProjectID: projectID.String(), AgentID: agentID.String()}, nil
 }
 
-// queryURL asks the observability module for amp-observer's URL.
+// queryURL asks the observability module for amp-observer's URL, which it has
+// only while observability is set up and on.
 func (f *Factory) queryURL(ctx context.Context) (string, error) {
 	base, edit, err := f.apiBase(ctx, ModuleBase("observability"))
 	if err != nil {
@@ -150,8 +151,16 @@ func (f *Factory) queryURL(ctx context.Context) (string, error) {
 	}
 	var setup struct {
 		QueryURL string `json:"queryUrl"`
+		Status   string `json:"status"`
 	}
-	if err := json.Unmarshal(raw, &setup); err != nil || !isQueryURL(setup.QueryURL) {
+	err = json.Unmarshal(raw, &setup)
+	switch setup.Status {
+	case "not_set_up":
+		return "", clierr.New(clierr.FeatureUnavailable, "observability isn't set up on this server")
+	case "off":
+		return "", clierr.New(clierr.FeatureUnavailable, "observability is turned off on this server")
+	}
+	if err != nil || !isQueryURL(setup.QueryURL) {
 		return "", clierr.Newf(clierr.ServerInvalid,
 			"the server named %q as amp-observer's URL; it must be an http(s) URL with no login, query or fragment", setup.QueryURL)
 	}

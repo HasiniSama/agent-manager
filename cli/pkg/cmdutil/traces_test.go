@@ -298,6 +298,33 @@ func TestTracesExplainsARefusal(t *testing.T) {
 	}
 }
 
+// The token goes to amp-observer only while observability is set up and on, or
+// the server doesn't say.
+func TestTracesFollowsTheStatus(t *testing.T) {
+	ctx := context.Background()
+	for status, want := range map[string]string{
+		"": "", "on": "", "not_set_up": "observability isn't set up on this server", "off": "observability is turned off on this server",
+	} {
+		t.Run(status, func(t *testing.T) {
+			s := newTraceServers(t)
+			s.answers["/m/observability/setup"] = answer{http.StatusOK, fmt.Sprintf(`{"queryUrl":%q,"status":%q}`, s.query.URL, status)}
+			f, _ := traceFactory(t, s.amp.URL)
+			client, err := f.Traces(ctx, "triage", "bot")
+			if err == nil {
+				_, err = client.ListTraces(ctx, &observersvc.ListTracesParams{})
+			}
+			var cerr clierr.CLIError
+			errors.As(err, &cerr)
+			if (err == nil) != (want == "") || cerr.Message != want || (want != "" && cerr.Code != clierr.FeatureUnavailable) {
+				t.Errorf("err = %v, want %q", err, want)
+			}
+			if sent := len(s.queryAuth) > 0; sent != (want == "") {
+				t.Errorf("sent amp-observer the token: %v", sent)
+			}
+		})
+	}
+}
+
 func TestTracesRefusesNamesThatArePaths(t *testing.T) {
 	s := newTraceServers(t)
 	f, _ := traceFactory(t, s.amp.URL)
