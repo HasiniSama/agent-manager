@@ -651,6 +651,8 @@ func testScoresRefused(t *testing.T, newStore NewScoreStore) {
 		"no trace":                func(s *store.Score) { s.TraceID = "" },
 		"no trace start":          func(s *store.Score) { s.TraceStart = time.Time{} },
 		"a trace start too late":  func(s *store.Score) { s.TraceStart = time.Date(2300, 1, 1, 0, 0, 0, 0, time.UTC) },
+		"a trace start in 2106":   func(s *store.Score) { s.TraceStart = time.Date(2106, 1, 1, 0, 0, 0, 0, time.UTC) },
+		"before 1970":             func(s *store.Score) { s.TraceStart = time.Date(1969, 12, 31, 23, 59, 59, 0, time.UTC) },
 		"an unknown level":        func(s *store.Score) { s.Level = "session" },
 		"a span on a trace score": func(s *store.Score) { s.SpanID = "s1" },
 		"no span on a span score": func(s *store.Score) { s.Level = store.LevelAgent },

@@ -98,10 +98,10 @@ func KeyOf(s Scope, sc Score) ScoreKey {
 	return ScoreKey{OrgID: s.OrgID, AgentID: s.AgentID, Evaluator: sc.Evaluator, MonitorID: sc.MonitorID, TraceID: sc.TraceID, SpanID: sc.SpanID}
 }
 
-// The trace starts every store keeps: nanoseconds since 1970 in 64 bits.
+// The trace starts every store keeps: a second-precision time ends early in 2106.
 var (
 	firstTraceStart = time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
-	lastTraceStart  = time.Date(2262, 1, 1, 0, 0, 0, 0, time.UTC)
+	lastTraceStart  = time.Date(2106, 1, 1, 0, 0, 0, 0, time.UTC)
 )
 
 // CheckScores refuses a write no store keeps: a Scope without its
@@ -130,7 +130,7 @@ func checkScore(sc Score) string {
 	case sc.MonitorID == "" || sc.RunID == "" || sc.Evaluator == "" || sc.TraceID == "":
 		return "needs its monitor, run, evaluator and trace"
 	case sc.TraceStart.Before(firstTraceStart) || !sc.TraceStart.Before(lastTraceStart):
-		return "needs a trace start from 1970 to 2261"
+		return "needs a trace start from 1970 to 2105"
 	case sc.Level != LevelTrace && sc.Level != LevelAgent && sc.Level != LevelLLM:
 		return "has an unknown level"
 	case (sc.Level == LevelTrace) != (sc.SpanID == ""):
