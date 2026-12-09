@@ -111,10 +111,17 @@ func TestConnectionPublicURL(t *testing.T) {
 
 	for _, body := range []string{
 		`{"publicUrl":"observability.example.com"}`, `{"publicUrl":"https://u:p@observability.example.com"}`,
-		`{"publicUrl":"javascript:alert(1)"}`, `{"publicUrl":"https://` + strings.Repeat("a", maxURL) + `"}`, `{}`, `x`,
+		`{"publicUrl":"javascript:alert(1)"}`, `{"publicUrl":"https://a.example.com/$(id)"}`, `{"publicUrl":"https://a.example.com/;id"}`,
+		"{\"publicUrl\":\"https://a.example.com/`id`\"}", `{"publicUrl":"https://a.example.com/'x"}`, `{"publicUrl":"https://a.example.com/x y"}`,
+		`{"publicUrl":"https://a.example.com/&x"}`, `{"publicUrl":"https://a.example.com/!x"}`, `{"publicUrl":"https://a.example.com/\nX=1"}`,
+		`{"publicUrl":"https://` + strings.Repeat("a", maxURL) + `"}`, `{}`, `x`,
 	} {
 		code, _ := send[map[string]string](t, c.update, body)
 		assert.Equal(t, http.StatusBadRequest, code, body)
+	}
+	for _, u := range []string{"http://[2001:db8::1]:9098", "https://a-b.example.com:8443/obs_1/~x/a%20b"} {
+		_, v = send[Connection](t, c.update, `{"publicUrl":"`+u+`"}`)
+		assert.Equal(t, u, v.PublicURL)
 	}
 	_, v = send[Connection](t, c.update, `{"publicUrl":""}`)
 	assert.Equal(t, defaultQueryURL, v.QueryURL.URL)

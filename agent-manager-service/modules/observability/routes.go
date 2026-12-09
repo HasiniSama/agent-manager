@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/wso2/agent-manager/agent-manager-service/modkit"
@@ -69,11 +70,18 @@ func checkBaseURL(raw string) (string, error) {
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || len(raw) > maxURL {
 		return "", errors.New("must be an http(s) URL with no login, query or fragment")
 	}
+	if !plainURL.MatchString(raw) {
+		return "", errors.New("may hold only letters, digits and . - _ ~ / : [ ] %")
+	}
 	if strings.HasSuffix(u.Path, "/v1/traces") {
 		return "", errors.New("must be the base URL, without /v1/traces")
 	}
 	return u.String(), nil
 }
+
+// plainURL is a URL that neither a shell nor an .env file acts on, as the
+// console prints it inside commands.
+var plainURL = regexp.MustCompile(`^[A-Za-z0-9._~/:%\[\]-]+$`)
 
 // maxURL is the longest URL that can be saved, and maxBody the longest body
 // of a request to the module's routes.
