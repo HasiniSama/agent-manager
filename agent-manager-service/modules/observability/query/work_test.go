@@ -399,6 +399,72 @@ func TestDeleterKeepsWithinEachLease(t *testing.T) {
 	}
 }
 
+// TestDeleterDeletesAMonitorsScores: a task naming a monitor deletes that
+// monitor's scores only, and a task naming none deletes the agent's scores.
+func TestDeleterDeletesAMonitorsScores(t *testing.T) {
+	f, s, logs := newFakeCore(t)
+	ctx := context.Background()
+	lease := time.Now().Add(time.Minute)
+	m := memory.New()
+	agentX := store.Scope{OrgID: "org-a", ProjectID: "p", AgentID: "x"}
+	agentY := store.Scope{OrgID: "org-a", ProjectID: "p", AgentID: "y"}
+	v := 0.5
+	score := func(monitor string) store.Score {
+		return store.Score{
+			MonitorID: monitor, RunID: "r-" + monitor, Evaluator: "Quality", Level: store.LevelTrace,
+			TraceID: "t", Value: &v, TraceStart: lease,
+		}
+	}
+	for _, sc := range []store.Scope{agentX, agentY} {
+		if err := m.WriteScores(ctx, sc, []store.Score{score("m1"), score("m2")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	monitors := func(sc store.Scope) []string {
+		got, err := m.TraceScores(ctx, sc, []string{"t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, g := range got {
+			ids = append(ids, g.MonitorID)
+		}
+		return ids
+	}
+	if err := s.beat(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDeleter(s, m, slog.New(slog.NewJSONHandler(logs, nil)))
+
+	f.leases = []obsproto.LeaseResponse{{Tasks: []obsproto.DeleteTask{
+		{ID: "t1", OrgID: "org-a", AgentID: "x", MonitorID: "m1", LeaseID: "l1", LeaseExpires: lease},
+	}}}
+	d.once(ctx)
+	if got := monitors(agentX); !slices.Equal(got, []string{"m2"}) {
+		t.Errorf("agent x's scores after monitor m1's delete are of %v, want m2's only", got)
+	}
+	if got := monitors(agentY); !slices.Equal(got, []string{"m1", "m2"}) {
+		t.Errorf("agent y's scores after agent x's monitor delete are of %v, want both monitors'", got)
+	}
+	if !strings.Contains(logs.String(), `"monitor":"m1"`) {
+		t.Errorf("the log %s doesn't name the monitor", logs)
+	}
+
+	f.leases = []obsproto.LeaseResponse{{Tasks: []obsproto.DeleteTask{
+		{ID: "t2", OrgID: "org-a", AgentID: "x", LeaseID: "l2", LeaseExpires: lease},
+	}}}
+	d.once(ctx)
+	if got := monitors(agentX); len(got) != 0 {
+		t.Errorf("agent x's scores after its delete are of %v, want none", got)
+	}
+	if got := monitors(agentY); !slices.Equal(got, []string{"m1", "m2"}) {
+		t.Errorf("agent y's scores after agent x's delete are of %v, want both monitors'", got)
+	}
+	if !slices.Equal(f.done, []obsproto.DoneRequest{{ID: "t1", LeaseID: "l1"}, {ID: "t2", LeaseID: "l2"}}) {
+		t.Errorf("done = %v, want both tasks under their leases", f.done)
+	}
+}
+
 // emptyStore reads no traces and has no newest-span method.
 type emptyStore struct{ store.TraceStore }
 

@@ -73,13 +73,15 @@ type LeaseRequest struct {
 	Max int `json:"max"`
 }
 
-// DeleteTask is a leased task: delete one agent's spans in one
-// organization, then report it done under LeaseID before LeaseExpires.
+// DeleteTask is a leased task: delete one agent's spans and scores in one
+// organization, or only its monitor's scores when MonitorID is set, then
+// report it done under LeaseID before LeaseExpires.
 type DeleteTask struct {
-	ID           string    `json:"id"`
-	OrgID        string    `json:"orgId"`
-	AgentID      string    `json:"agentId"`
-	LeaseID      string    `json:"leaseId"`
+	ID        string `json:"id"`
+	OrgID     string `json:"orgId"`
+	AgentID   string `json:"agentId"`
+	MonitorID string `json:"monitorId,omitempty"`
+	LeaseID   string `json:"leaseId"`
 	Attempt      int       `json:"attempt"`
 	LeaseExpires time.Time `json:"leaseExpires"`
 }
