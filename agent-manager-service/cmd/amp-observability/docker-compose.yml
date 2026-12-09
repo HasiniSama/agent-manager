@@ -82,6 +82,7 @@ services:
     depends_on:
       observability-init:
         condition: service_completed_successfully
+        required: false
     networks: [observability-migrate]
 
   # Serves traces to signed-in users on 127.0.0.1 only (AMP_QUERY_PORT, 9098
@@ -118,8 +119,13 @@ services:
       - observability-keys:/amp/keys
       - observability-query-credential:/amp/credential
       - observability-setup:/amp/setup:ro
-    depends_on:
-      # Not required, so Agent Manager starts without ClickHouse too.
+    depends_on: &after-init
+      # Restarted when a changed setting recreates it. Neither is required, so
+      # Agent Manager starts whatever is wrong with ClickHouse or .env.
+      observability-init:
+        condition: service_completed_successfully
+        restart: true
+        required: false
       observability-migrate:
         condition: service_completed_successfully
         required: false
@@ -143,11 +149,9 @@ services:
       - observability-keys:/amp/keys:ro
       - observability-queue:/var/lib/otelcol-contrib/queue
     depends_on:
+      <<: *after-init
       amp-observer:
         condition: service_started
-      observability-migrate:
-        condition: service_completed_successfully
-        required: false
     networks: [observability-otlp]
     restart: unless-stopped
 
