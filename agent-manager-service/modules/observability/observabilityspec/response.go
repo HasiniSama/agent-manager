@@ -1,7 +1,7 @@
 /*
 Observability module API
 
-The observability module's control routes, under `/m/observability`. Trace content is never served here: the console and amctl read traces from observability-query, at the query URL and with the IDs `GET /target` gives, with the Agent Manager sign-in token.  The routes exist only while the module is active: they answer 404 before it is installed and after it is disabled.
+The observability module's control routes, under `/m/observability`. Trace content is never served here: the console and amctl read traces from observability-query, at the query URL and with the IDs `GET /target` gives, with the Agent Manager sign-in token.  Evaluation: the built-in and custom evaluators, an agent's monitors, and their runs with their totals for each evaluator. Every route acts on the caller's organization, from the token; an agent is named by its name and `?project=`, as on the core's agent routes.  The routes exist only while the module is active: they answer 404 before it is installed and after it is disabled.
 
 API version: 1.0.0
 */

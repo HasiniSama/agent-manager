@@ -15,7 +15,8 @@
 // under the License.
 
 // Package observability is an installable module for an organization's
-// traces. Their content is served by observability-query, outside amp.
+// traces and their evaluation. Trace content is served by
+// observability-query, outside amp.
 package observability
 
 import (
@@ -57,23 +58,28 @@ func (module) Manifest() modkit.Manifest {
 		Name:        Name,
 		DisplayName: "Observability",
 		Version:     "1.0.0",
-		Description: "Traces of the organization's agents",
+		Description: "Traces of the organization's agents, and monitors that score them",
 		CoreAPI:     modkit.CoreAPIVersion,
-		Permissions: []modkit.Permission{
+		Permissions: append([]modkit.Permission{
 			{Name: PermTracesRead, DisplayName: "Read Traces", Description: "Read the organization's traces"},
-		},
-		RoleGrants: map[string][]string{
-			"Agent Manager Admin": {PermTracesRead},
-			"Developer":           {PermTracesRead},
-			"AI Lead":             {PermTracesRead},
-			"Platform Engineer":   {PermTracesRead},
-		},
+		}, evaluationPermissions...),
+		RoleGrants:   roleGrants(),
+		AuditActions: evaluationAuditActions,
 		UI: &modkit.UI{Pages: []modkit.Page{
 			{ID: "ai-observability/traces", Permission: PermTracesRead},
 		}},
 		Workloads: workloads,
 		Settings:  controlSettings,
 	}
+}
+
+// roleGrants gives every role trace:read, and evaluation's permissions as on main.
+func roleGrants() map[string][]string {
+	grants := map[string][]string{}
+	for role, perms := range evaluationGrants {
+		grants[role] = append([]string{PermTracesRead}, perms...)
+	}
+	return grants
 }
 
 // QueryWorkload is observability-query, the data plane's query service.
@@ -121,6 +127,7 @@ func (module) Activate(_ context.Context, rt modkit.Runtime) error {
 		return err
 	}
 	observabilityControlRoutes(rt, setup)
+	evaluationRoutes(rt)
 	d := deletes{db: rt.DB, log: rt.Logger()}
 	rt.Subscribe(modkit.EventAgentDeleted, d.agentDeleted)
 	rt.HandleInternal(http.MethodPost, obsproto.PathLease, obsproto.ScopeTracesDelete, d.lease)
