@@ -200,8 +200,9 @@ func (u UserTokens) verify(raw string, now time.Time) (orgID string, err error) 
 	return c.OrgID, nil
 }
 
-// audienceAllowed matches aud exactly, or by prefix to an entry ending in *, as the core does.
+// audienceAllowed matches aud, trimmed, exactly or by prefix to an entry ending in *, as the core does.
 func audienceAllowed(allowed []string, aud string) bool {
+	aud = strings.TrimSpace(aud)
 	for _, a := range allowed {
 		if prefix, ok := strings.CutSuffix(a, "*"); a == aud || ok && prefix != "" && strings.HasPrefix(aud, prefix) {
 			return true

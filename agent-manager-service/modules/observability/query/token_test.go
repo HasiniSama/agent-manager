@@ -142,7 +142,7 @@ func TestVerifyAllowances(t *testing.T) {
 	}
 }
 
-// TestVerifyMatchesAudiencesAsTheCoreDoes: an entry ending in * matches by prefix, any other exactly.
+// TestVerifyMatchesAudiencesAsTheCoreDoes: the token's audience, trimmed, matches an entry ending in * by prefix, any other exactly.
 func TestVerifyMatchesAudiencesAsTheCoreDoes(t *testing.T) {
 	core := querytest.NewSigner(t, "k1")
 	keys, _ := loadKeys(t, core)
@@ -151,6 +151,7 @@ func TestVerifyMatchesAudiencesAsTheCoreDoes(t *testing.T) {
 	for aud, want := range map[string]error{
 		"urn:tenant:console": nil,
 		"amctl":              nil,
+		" amctl ":            nil,
 		"amctl-cli":          errToken,
 		"urn:tenant":         errToken,
 		"urn:other:console":  errToken,
