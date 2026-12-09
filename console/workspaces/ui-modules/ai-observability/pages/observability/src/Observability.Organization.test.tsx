@@ -184,8 +184,17 @@ describe("the Observability page", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "The last heartbeat was 2 minutes ago. Check that amp-observer is running, and that it can reach Agent Manager. If you clicked Reconfigure, run the commands it gave you.",
     );
+    expect(text()).not.toContain("It hears that it's off");
     expect(screen.getByText("Unknown")).toBeInTheDocument();
     expect(state.checked).not.toContain("http://localhost:9098");
+  });
+
+  it("says that it hears of the switch only once it connects", () => {
+    state.connection = connection({ status: "off", connected: false });
+    open();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "run the commands it gave you. It hears that it's off only once it connects.",
+    );
   });
 
   it("says when ClickHouse can't be reached", () => {

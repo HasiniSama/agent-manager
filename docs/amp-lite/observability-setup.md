@@ -108,7 +108,7 @@ Change the address in `.env`, put an admin login back, and run `docker compose u
 
 ### Remove it
 
-In `.env`, delete the address after `MODULE_OBSERVABILITY_CLICKHOUSE_URL=`, and run `docker compose up -d --remove-orphans`. On another machine, run `docker compose down -v` in the `amp-observability` folder instead.
+First [turn it off](#turn-it-off-or-on), so that the Traces pages say so instead of failing. Then, in `.env`, delete the address after `MODULE_OBSERVABILITY_CLICKHOUSE_URL=`, and run `docker compose up -d --remove-orphans`. On another machine, run `docker compose down -v` in the `amp-observability` folder instead.
 
 Saved traces stay in ClickHouse until they're 30 days old.
 

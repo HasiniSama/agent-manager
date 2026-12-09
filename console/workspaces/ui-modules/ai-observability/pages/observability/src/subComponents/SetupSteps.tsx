@@ -63,7 +63,7 @@ const StepText = ({ children }: { children: ReactNode }) => (
 const FillIn = () => (
   <>
     <StepText>
-      Then fill in the ClickHouse lines in .env: its address, such as
+      In the ClickHouse lines in .env, put its address, such as
       https://clickhouse.example.com:8443, and an admin login, which only the first start needs.
       Keep the quotes around the password, and put a \ before any &apos; in it.
     </StepText>
@@ -115,7 +115,8 @@ function LocalSteps({ connection, reconfigure }: LocalStepsProps) {
       {connection.publicUrl && <StepText>{PROXY}</StepText>}
       <Step number={1} title="Configure">
         <StepText>
-          Add these lines to the .env file next to Agent Manager&apos;s docker-compose.yml.
+          Fill in these lines in the .env file next to Agent Manager&apos;s docker-compose.yml, or
+          add them if they&apos;re not there.
         </StepText>
         <CommandField display={localLines()} kind=".env" copyLabel=".env lines" />
         <FillIn />

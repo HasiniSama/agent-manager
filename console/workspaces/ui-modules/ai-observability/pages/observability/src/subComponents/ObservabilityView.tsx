@@ -70,6 +70,7 @@ function Problem({ connection }: { connection: ObservabilityConnection }) {
         The last heartbeat was {formatRelativeTime(lastReportAt)}. Check that amp-observer is
         running, and that it can reach Agent Manager. If you clicked Reconfigure, run the commands
         it gave you.
+        {status === "off" && " It hears that it's off only once it connects."}
       </Alert>
     );
   }
