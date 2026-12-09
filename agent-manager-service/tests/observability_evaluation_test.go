@@ -146,8 +146,10 @@ func TestObservabilityEvaluationIsolation(t *testing.T) {
 	w.addAgent(t, w.a, "onlya", "onlyabot")
 	a, b := w.as(w.a, evaluationScopes...), w.as(w.b, evaluationScopes...)
 	onlyA := "/m/observability/agents/onlyabot/monitors"
-	accuracy := map[string]any{"name": "mine", "displayName": "Mine", "type": "future",
-		"evaluators": []any{map[string]any{"identifier": "accuracy", "displayName": "Accuracy"}}}
+	accuracy := map[string]any{
+		"name": "mine", "displayName": "Mine", "type": "future",
+		"evaluators": []any{map[string]any{"identifier": "accuracy", "displayName": "Accuracy"}},
+	}
 	code, body := w.call(t, a, http.MethodPost, onlyA+"?project=onlya", accuracy)
 	require.Equal(t, http.StatusCreated, code, string(body))
 
