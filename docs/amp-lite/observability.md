@@ -184,7 +184,7 @@ observability-query answers browsers only from the origins in `query.allowed-ori
 
 ### With an identity provider
 
-With file login there is nothing to set. When users sign in with an identity provider (`auth.mode: idp` in `amp.yaml`), give observability-query its address too, in `.env`, then run `make down`, then the command you started with, with the same options; in a real install, run `docker compose up -d` and `docker compose restart amp-api observability-query`. For the bundled ThunderID:
+With file login there is nothing to set, unless `amp.yaml` changes `file.auth_issuer` or `file.auth_audience`: then set `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER` or `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE` to the same, in `.env`, and restart as below. When users sign in with an identity provider (`auth.mode: idp` in `amp.yaml`), give observability-query its address too, in `.env`, then run `make down`, then the command you started with, with the same options; in a real install, run `docker compose up -d` and `docker compose restart amp-api observability-query`. For the bundled ThunderID:
 
 ```bash
 MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL=http://thunder:8080/oauth2/jwks
