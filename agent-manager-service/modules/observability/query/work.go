@@ -100,21 +100,12 @@ func (d *Deleter) once(ctx context.Context) bool {
 	return deleted && len(lease.Tasks) >= obsproto.MaxLease
 }
 
-// run runs one task's delete and marks it done, and reports whether the
-// delete ran; on failure it leaves the task to be leased again. A task whose
-// lease has passed is skipped, since another instance may hold it now, and a
-// delete stops when its lease ends.
+// run runs one task's delete within its lease and marks it done; false when the delete didn't run.
 func (d *Deleter) run(ctx context.Context, task obsproto.DeleteTask) bool {
-	what, del := "an agent's spans and scores", d.cleaner.DeleteAgent
-	if task.MonitorID != "" {
-		what = "a monitor's scores"
-		del = func(ctx context.Context, orgID, agentID string) error {
-			return d.cleaner.DeleteMonitor(ctx, orgID, agentID, task.MonitorID)
-		}
-	}
-	attrs := []any{"task", task.ID, "org", task.OrgID, "agent", task.AgentID}
-	if task.MonitorID != "" {
-		attrs = append(attrs, "monitor", task.MonitorID)
+	attrs := []any{"task", task.ID, "kind", task.Kind, "org", task.OrgID, "agent", task.AgentID, "monitor", task.MonitorID}
+	if err := task.Check(); err != nil {
+		d.log.Error("observability-query: refused a delete task; it is leased again", append(attrs, "error", err)...)
+		return false
 	}
 	left := task.LeaseExpires.Sub(d.now())
 	if left <= 0 {
@@ -122,10 +113,15 @@ func (d *Deleter) run(ctx context.Context, task obsproto.DeleteTask) bool {
 		return false
 	}
 	dctx, cancel := context.WithTimeout(ctx, min(deleteTimeout, left))
-	err := del(dctx, task.OrgID, task.AgentID)
+	var err error
+	if task.Kind == obsproto.DeleteKindMonitor {
+		err = d.cleaner.DeleteMonitor(dctx, task.OrgID, task.AgentID, task.MonitorID)
+	} else {
+		err = d.cleaner.DeleteAgent(dctx, task.OrgID, task.AgentID)
+	}
 	cancel()
 	if err != nil {
-		d.log.Warn("observability-query: deleting "+what+" failed; it is retried when its lease expires",
+		d.log.Warn("observability-query: a delete failed; it is retried when its lease expires",
 			append(attrs, "attempt", task.Attempt, "error", err)...)
 		return false
 	}
@@ -134,7 +130,7 @@ func (d *Deleter) run(ctx context.Context, task obsproto.DeleteTask) bool {
 			"task", task.ID, "error", err)
 		return true
 	}
-	d.log.Info("observability-query: deleted "+what, attrs...)
+	d.log.Info("observability-query: deleted", attrs...)
 	return true
 }
 

@@ -162,7 +162,9 @@ func (d deletes) lease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, row := range spans {
-		resp.Tasks = append(resp.Tasks, leasedTask(row.ID, row.OrgID, row.AgentID, "", token, row.Attempts, row.ClaimedUntil))
+		resp.Tasks = append(resp.Tasks, leasedTask(obsproto.DeleteTask{
+			ID: row.ID, Kind: obsproto.DeleteKindAgent, OrgID: row.OrgID, AgentID: row.AgentID, LeaseID: token, Attempt: row.Attempts,
+		}, row.ClaimedUntil))
 	}
 	if left := limit - len(resp.Tasks); left > 0 {
 		var scores []scoreDelete
@@ -172,7 +174,10 @@ func (d deletes) lease(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, row := range scores {
-			resp.Tasks = append(resp.Tasks, leasedTask(row.ID, row.OrgID, row.AgentID, row.MonitorID, token, row.Attempts, row.ClaimedUntil))
+			resp.Tasks = append(resp.Tasks, leasedTask(obsproto.DeleteTask{
+				ID: row.ID, Kind: obsproto.DeleteKindMonitor, OrgID: row.OrgID, AgentID: row.AgentID, MonitorID: row.MonitorID,
+				LeaseID: token, Attempt: row.Attempts,
+			}, row.ClaimedUntil))
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -195,9 +200,8 @@ func claimDeletes(ctx context.Context, db *gorm.DB, table string, limit int, row
 	return claimed.Token, db.Where("claimed_by = ?", claimed.Token).Order(leaseOrder).Find(rows).Error
 }
 
-// leasedTask is the task of a leased delete; monitorID is empty for an agent's.
-func leasedTask(id, orgID, agentID, monitorID, token string, attempts int, until *time.Time) obsproto.DeleteTask {
-	task := obsproto.DeleteTask{ID: id, OrgID: orgID, AgentID: agentID, MonitorID: monitorID, LeaseID: token, Attempt: attempts}
+// leasedTask is task with the end of its lease.
+func leasedTask(task obsproto.DeleteTask, until *time.Time) obsproto.DeleteTask {
 	if until != nil {
 		task.LeaseExpires = until.UTC()
 	}

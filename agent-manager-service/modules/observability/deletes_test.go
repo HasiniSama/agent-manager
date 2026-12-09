@@ -147,6 +147,7 @@ func TestLeaseAndDone(t *testing.T) {
 	first := leased(t, call(d.lease, QueryWorkload, obsproto.LeaseRequest{Max: 2}))
 	require.Len(t, first, 2)
 	for _, task := range first {
+		assert.Equal(t, obsproto.DeleteKindAgent, task.Kind)
 		assert.Equal(t, orgA, task.OrgID)
 		assert.Equal(t, 1, task.Attempt)
 		assert.NotEmpty(t, task.LeaseID)
@@ -249,7 +250,7 @@ func TestMonitorDeleteQueuesItsScoreDelete(t *testing.T) {
 	tasks := leased(t, call(d.lease, QueryWorkload, obsproto.LeaseRequest{Max: 10}))
 	require.Len(t, tasks, 1)
 	assert.Equal(t, obsproto.DeleteTask{
-		ID: rows[0].ID, OrgID: orgA, AgentID: agentID, MonitorID: a.ID,
+		ID: rows[0].ID, Kind: obsproto.DeleteKindMonitor, OrgID: orgA, AgentID: agentID, MonitorID: a.ID,
 		LeaseID: tasks[0].LeaseID, Attempt: 1, LeaseExpires: tasks[0].LeaseExpires,
 	}, tasks[0])
 	assert.Empty(t, leased(t, call(d.lease, QueryWorkload, obsproto.LeaseRequest{Max: 10})), "a held score delete is not leased again")
@@ -288,8 +289,11 @@ func leaseFillsWithScoreDeletes(t *testing.T, db *gorm.DB) {
 
 	first := leased(t, call(d.lease, QueryWorkload, obsproto.LeaseRequest{Max: 3}))
 	require.Len(t, first, 3)
-	assert.Empty(t, first[0].MonitorID)
-	assert.Empty(t, first[1].MonitorID)
+	for _, task := range first[:2] {
+		assert.Equal(t, obsproto.DeleteKindAgent, task.Kind)
+		assert.Empty(t, task.MonitorID)
+	}
+	assert.Equal(t, obsproto.DeleteKindMonitor, first[2].Kind)
 	assert.Equal(t, orgB, first[2].OrgID)
 	assert.Equal(t, agent3, first[2].AgentID)
 	assert.NotEmpty(t, first[2].MonitorID)
