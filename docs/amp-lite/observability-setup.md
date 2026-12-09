@@ -106,6 +106,19 @@ Click **Reconfigure**. The old credential stops working at once.
 
 Change the address in `.env`, put an admin login back, and run `docker compose up -d`. Traces in the old ClickHouse stay there.
 
+### Move it to another machine
+
+1. [Remove it](#remove-it) from the machine it's on now.
+2. Run this on ClickHouse, as an admin, because the new machine makes its own logins:
+
+   ```sql
+   DROP USER amp_migrator, amp_writer, amp_reader, amp_cleaner;
+   ```
+
+3. Click **Edit** and type the new machine's Public URL.
+4. Click **Reconfigure** and **Show all the setup steps**, and run them on the new machine.
+5. Turn it on again.
+
 ### Remove it
 
 First [turn it off](#turn-it-off-or-on), so that the Traces pages say so instead of failing. Then, in `.env`, delete the address after `MODULE_OBSERVABILITY_CLICKHOUSE_URL=`, and run `docker compose up -d --remove-orphans`. On another machine, run `docker compose down -v` in the `amp-observability` folder instead.

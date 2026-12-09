@@ -50,12 +50,13 @@ Both add [`docker-compose.observability.yml`](../../deployments/standalone/docke
 
 **If ClickHouse can't be reached,** `observability-migrate` fails and `docker compose up` warns of it, but Agent Manager starts all the same. amp-observer restarts until it can read the schema, and the collector keeps spans in its queue ([The queue](#the-queue)).
 
-**When to run the SQL again.** Each password is generated once and kept in its reader's volume, so the SQL stays valid across restarts. Print it and run it again, before restarting, when a password file was deleted (a new one is generated) and after changing `MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE` (the SQL grants on that database). It is safe to rerun, but it re-creates the logins, so a running stack may have a few reads or writes refused while it runs.
+**When to run the SQL again.** Each password is generated once and kept in its reader's volume, so the SQL stays valid across restarts. Print it and run it again, before restarting, when a password file was deleted (a new one is generated) and after changing `MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE` (the SQL grants on that database; an admin login in `.env` isn't enough, since `observability-migrate` changes no login that works). It is safe to rerun, but it re-creates the logins, so a running stack may have a few reads or writes refused while it runs.
 
 A stack that ran the `key-refresher` or `observability-query` container (amp-observer's old name) before needs these first:
 
 - In `.env`, delete the `COMPOSE_PROFILES` line, and take `docker-compose.observability.yml` out of the `COMPOSE_FILE` line, or delete that line too if it names nothing else of yours. `docker-compose.yml` now includes that file itself, and every `docker compose` command fails while it's loaded twice.
 - If users sign in with an identity provider, set it for amp-observer too ([With an identity provider](#with-an-identity-provider)). If you changed file login's `FILE_AUTH_ISSUER` or `FILE_AUTH_AUDIENCE`, set `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER` or `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE` to the same. Otherwise every read answers 401.
+- If you changed `AMP_OTLP_PORT` or `AMP_QUERY_PORT`, also set `MODULE_OBSERVABILITY_OTLP_ENDPOINT` or `MODULE_OBSERVABILITY_QUERY_URL`, such as `http://localhost:<port>`.
 - In your own Compose override files, rename `observability-query` to `amp-observer`.
 - Upgrade amctl too: an older one can't read traces any more.
 
@@ -241,7 +242,7 @@ If amp-observer logs that `amp-api` doesn't accept its credential, make a new on
 
 In production:
 
-- Put a CA-signed certificate that names the host in `MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL` into `amp-api`'s `INTERNAL_SERVER_CERT_DIR` (`cert.pem`, with any intermediates, and its key in `key.pem`), and turn the check back on: `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY=false` in `.env`. Setting it to `false` needs that real certificate: with `amp-api`'s own self-signed one, amp-observer can't connect and stands by.
+- Put a CA-signed certificate into `amp-api`'s `INTERNAL_SERVER_CERT_DIR` (`cert.pem`, with any intermediates, and its key in `key.pem`). In `.env`, set `AGENT_MANAGER_INTERNAL_URL=https://<the certificate's host>:9243`, and turn the check back on: `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY=false`. Setting it to `false` needs that real certificate: with `amp-api`'s own self-signed one, amp-observer can't connect and stands by.
 - For a certificate from your company's CA, mount the CA bundle into amp-observer and set `SSL_CERT_FILE` to it there.
 - On another machine the check is skipped too, so that the console's steps work. Beyond a network you trust, use a real certificate there.
 
