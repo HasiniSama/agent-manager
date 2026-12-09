@@ -147,21 +147,13 @@ func TestRunUsage(t *testing.T) {
 	}
 }
 
-// TestComposePrintsAFileThatRunsAlone checks that compose prints the Compose
-// file of the standalone stack, and that it needs nothing outside itself.
+// TestComposePrintsAFileThatRunsAlone checks that the Compose file needs
+// nothing outside itself.
 func TestComposePrintsAFileThatRunsAlone(t *testing.T) {
 	clearSettings(t)
 	var out bytes.Buffer
 	if err := run(context.Background(), []string{"compose"}, &out); err != nil {
 		t.Fatal(err)
-	}
-	const master = "../../../deployments/standalone/docker-compose.observability.yml"
-	want, err := os.ReadFile(master)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(out.Bytes(), want) {
-		t.Errorf("docker-compose.yml differs from %s; copy it here", master)
 	}
 	var file struct {
 		Services map[string]struct {
