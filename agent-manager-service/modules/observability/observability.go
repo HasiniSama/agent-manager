@@ -86,8 +86,8 @@ func (module) Manifest() modkit.Manifest {
 	}
 }
 
-// QueryWorkload is amp-observer, by its old name, which its credentials hold.
-const QueryWorkload = "observability-query"
+// QueryWorkload is amp-observer, as its credentials name it.
+const QueryWorkload = "amp-observer"
 
 // workloads is amp-observer, the only data-plane container that heartbeats. It
 // isn't required: an installation may not have set observability up. The

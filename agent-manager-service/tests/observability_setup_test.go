@@ -203,6 +203,13 @@ func TestObservabilityCredentials(t *testing.T) {
 	remote = session(query.Credential{Given: reconfigure()})
 	require.Eventually(t, connected(remote), wait, tick, "set up again, after the reset")
 
+	// Upgraded: the credential was made under amp-observer's old name.
+	old, err := os.ReadFile(own.File)
+	require.NoError(t, err)
+	require.NoError(t, w.db.Exec("UPDATE workload_credentials SET workload = 'observability-query' WHERE module = ?", observability.Name).Error)
+	require.Eventually(t, func() bool { b, err := os.ReadFile(own.File); return err == nil && string(b) != string(old) }, wait, tick, "gets a new one")
+	require.Eventually(t, connected(local), wait, tick, "upgraded")
+
 	out := logs.String()
 	for _, secret := range []string{string(setupToken), string(stolen), shown, shownAgain} {
 		_, half, _ := strings.Cut(secret, ".")

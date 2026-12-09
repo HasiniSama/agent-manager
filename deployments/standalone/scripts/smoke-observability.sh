@@ -518,7 +518,7 @@ check naming-our-org-reads-none-either no "$(LIST="$LIST&organization=$(claim or
 # --- Health ------------------------------------------------------------------------
 # amp-observer reports every 10 seconds; waits for a report with the
 # span sent above.
-check health-query-connected yes "$(yes_no grep -Eq '^observability +ok +observability-query +[^- ]' <(module_health))"
+check health-query-connected yes "$(yes_no grep -Eq '^observability +ok +amp-observer +[^- ]' <(module_health))"
 check health-lists-only-query 1 "$(module_health | awk '$1 == "observability" && $2 != "reports:"' | wc -l | tr -d ' ')"
 # Both are UTC YYYY-MM-DDTHH:MM:SSZ once the fraction is dropped, so they compare as strings.
 for _ in $(seq 25); do
