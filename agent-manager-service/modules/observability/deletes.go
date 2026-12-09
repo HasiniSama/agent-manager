@@ -47,6 +47,9 @@ const deleteLease = 2 * time.Minute
 // then oldest.
 const leaseOrder = "attempts, created_at, id"
 
+// scoreDeleteDelay holds a monitor's score delete until no run lease of it can be live: past runLease, a write in flight and clock drift.
+const scoreDeleteDelay = 5 * time.Minute
+
 // maxInternalBody caps a body on the module's internal routes.
 const maxInternalBody = 4 << 10
 
@@ -69,6 +72,7 @@ type scoreDelete struct {
 	OrgID        string     `gorm:"column:org_id"`
 	AgentID      string     `gorm:"column:agent_id"`
 	MonitorID    string     `gorm:"column:monitor_id"`
+	DueAt        time.Time  `gorm:"column:due_at"`
 	Attempts     int        `gorm:"column:attempts"`
 	ClaimedBy    *string    `gorm:"column:claimed_by"`
 	ClaimedUntil *time.Time `gorm:"column:claimed_until"`
@@ -77,11 +81,11 @@ type scoreDelete struct {
 
 func (scoreDelete) TableName() string { return scoreDeletesTable }
 
-// queueScoreDelete queues the delete of a deleted monitor's scores in tx; a
-// queued one is kept.
+// queueScoreDelete queues in tx the delete of a deleted monitor's scores, due after scoreDeleteDelay; a queued one is kept.
 func queueScoreDelete(tx *gorm.DB, m monitorRow) error {
+	now := dbx.Now()
 	_, err := dbx.InsertIfAbsent(tx, &scoreDelete{
-		ID: uuid.NewString(), OrgID: m.OrgID, AgentID: m.AgentID, MonitorID: m.ID, CreatedAt: dbx.Now(),
+		ID: uuid.NewString(), OrgID: m.OrgID, AgentID: m.AgentID, MonitorID: m.ID, DueAt: now.Add(scoreDeleteDelay), CreatedAt: now,
 	})
 	return err
 }
@@ -96,7 +100,8 @@ type deletes struct {
 }
 
 // agentDeleted handles agent.deleted by deleting the agent's monitors, with
-// their runs, and queuing the agent's span delete. The core records the event
+// their runs, queuing each monitor's score delete as a monitor delete does,
+// and queuing the agent's span delete. The core records the event
 // in the delete's transaction and redelivers it until this succeeds; a
 // redelivery keeps the queued row. The organization comes
 // from the event, and from its data only when the event names none. An event
@@ -118,10 +123,22 @@ func (d deletes) agentDeleted(ctx context.Context, e modkit.Event) error {
 		d.log.Error("observability: agent.deleted event names no org or agent UUID", "event", e.ID)
 		return nil
 	}
-	if err := d.db().WithContext(ctx).Where("org_id = ? AND agent_id = ?", org, agent.ID).Delete(&monitorRow{}).Error; err != nil {
+	err := d.db().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var monitors []monitorRow
+		if err := tx.Select("id, org_id, agent_id").Where("org_id = ? AND agent_id = ?", org, agent.ID).Find(&monitors).Error; err != nil {
+			return err
+		}
+		for _, m := range monitors {
+			if err := queueScoreDelete(tx, m); err != nil {
+				return err
+			}
+		}
+		return tx.Where("org_id = ? AND agent_id = ?", org, agent.ID).Delete(&monitorRow{}).Error
+	})
+	if err != nil {
 		return err
 	}
-	_, err := dbx.InsertIfAbsent(d.db().WithContext(ctx), &spanDelete{
+	_, err = dbx.InsertIfAbsent(d.db().WithContext(ctx), &spanDelete{
 		ID: uuid.NewString(), OrgID: org, AgentID: agent.ID, CreatedAt: dbx.Now(),
 	})
 	return err
@@ -152,11 +169,11 @@ func (d deletes) lease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := min(max(req.Max, 1), obsproto.MaxLease)
-	ctx := r.Context()
+	ctx, now := r.Context(), dbx.Now()
 	db := d.db().WithContext(ctx)
 	resp := obsproto.LeaseResponse{Tasks: []obsproto.DeleteTask{}}
 	var spans []spanDelete
-	token, err := claimDeletes(ctx, db, spanDeletesTable, limit, &spans)
+	token, err := claimDeletes(ctx, db, spanDeletesTable, now, func(q *gorm.DB) *gorm.DB { return q }, limit, &spans)
 	if err != nil {
 		d.fail(w, r, "leasing span deletes", err)
 		return
@@ -168,7 +185,8 @@ func (d deletes) lease(w http.ResponseWriter, r *http.Request) {
 	}
 	if left := limit - len(resp.Tasks); left > 0 {
 		var scores []scoreDelete
-		token, err := claimDeletes(ctx, db, scoreDeletesTable, left, &scores)
+		due := func(q *gorm.DB) *gorm.DB { return q.Where("due_at <= ?", now) }
+		token, err := claimDeletes(ctx, db, scoreDeletesTable, now, due, left, &scores)
 		if err != nil {
 			d.fail(w, r, "leasing score deletes", err)
 			return
@@ -183,12 +201,12 @@ func (d deletes) lease(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// claimDeletes leases up to limit of table's free deletes, counts the
+// claimDeletes leases up to limit of table's free deletes that due keeps, counts the
 // attempt and reads them into rows; it returns the lease's token.
-func claimDeletes(ctx context.Context, db *gorm.DB, table string, limit int, rows any) (string, error) {
+func claimDeletes(ctx context.Context, db *gorm.DB, table string, now time.Time, due func(*gorm.DB) *gorm.DB, limit int, rows any) (string, error) {
 	claimed, err := dbx.ClaimRows(ctx, db, dbx.Claim{
-		Table: table, Key: []string{"id"}, Limit: limit, Now: dbx.Now(), Lease: deleteLease,
-		Due: func(q *gorm.DB) *gorm.DB { return q.Order(leaseOrder) },
+		Table: table, Key: []string{"id"}, Limit: limit, Now: now, Lease: deleteLease,
+		Due: func(q *gorm.DB) *gorm.DB { return due(q).Order(leaseOrder) },
 	})
 	if err != nil || len(claimed.Keys) == 0 {
 		return "", err

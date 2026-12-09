@@ -119,6 +119,7 @@ CREATE TABLE mod_observability_score_deletes (
     org_id TEXT NOT NULL,
     agent_id TEXT NOT NULL,
     monitor_id TEXT NOT NULL,
+    due_at TIMESTAMP NOT NULL,
     attempts INTEGER NOT NULL,
     claimed_by TEXT,
     claimed_until TIMESTAMP,
@@ -126,7 +127,7 @@ CREATE TABLE mod_observability_score_deletes (
     CONSTRAINT pk_mod_observability_score_deletes PRIMARY KEY (id),
     CONSTRAINT uq_mod_observability_score_deletes_org_id_monitor_id UNIQUE (org_id, monitor_id)
 );
-CREATE INDEX idx_mod_observability_score_deletes_created_at ON mod_observability_score_deletes (created_at);
+CREATE INDEX idx_mod_observability_score_deletes_due_at ON mod_observability_score_deletes (due_at);
 
 CREATE TABLE mod_observability_locks (
     name TEXT NOT NULL,
