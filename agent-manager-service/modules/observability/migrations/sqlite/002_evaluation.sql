@@ -111,3 +111,11 @@ CREATE TABLE mod_observability_judge_connections (
     CONSTRAINT pk_mod_observability_judge_connections PRIMARY KEY (org_id),
     CONSTRAINT ck_mod_observability_judge_connections_1 CHECK (has_api_key IN (0, 1))
 );
+
+CREATE TABLE mod_observability_locks (
+    name TEXT NOT NULL,
+    owner TEXT,
+    expires_at TIMESTAMP,
+    CONSTRAINT pk_mod_observability_locks PRIMARY KEY (name)
+);
+INSERT INTO mod_observability_locks (name) VALUES ('scheduler');

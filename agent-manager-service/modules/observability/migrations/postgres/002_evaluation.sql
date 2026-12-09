@@ -106,3 +106,11 @@ CREATE TABLE mod_observability_judge_connections (
     updated_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT pk_mod_observability_judge_connections PRIMARY KEY (org_id)
 );
+
+CREATE TABLE mod_observability_locks (
+    name VARCHAR(128) NOT NULL,
+    owner VARCHAR(255),
+    expires_at TIMESTAMPTZ,
+    CONSTRAINT pk_mod_observability_locks PRIMARY KEY (name)
+);
+INSERT INTO mod_observability_locks (name) VALUES ('scheduler');

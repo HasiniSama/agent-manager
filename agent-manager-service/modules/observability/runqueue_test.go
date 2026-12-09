@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -253,44 +254,52 @@ func TestRunLeaseFailsARunItCantScore(t *testing.T) {
 // TestTwoCallersNeverGetTheSameRun: callers leasing together each get
 // different runs, and every run is leased once.
 func TestTwoCallersNeverGetTheSameRun(t *testing.T) {
-	w := newQueueWorld(t)
-	mon := w.monitorID(t, orgA, "quality", eval("latency_performance", "Speed", nil))
-	base := w.clock.now()
-	const runs = 20
-	for i := range runs {
-		w.addRun(t, orgA, mon, base.Add(-time.Duration(runs-i)*time.Second))
-	}
-	var mu sync.Mutex
-	got := map[string]int{}
-	var wg sync.WaitGroup
-	for range 6 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range 3 * runs {
-				rec := internal(w.q.lease, queryCaller, obsproto.RunLeaseRequest{})
-				if rec.Code != http.StatusOK {
-					t.Errorf("lease: %d %s", rec.Code, rec.Body.String())
-					return
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		clock := &testClock{t: dbx.Now()}
+		q := runQueue{db: func() *gorm.DB { return db }, secrets: func() modkit.Secrets { return &memSecrets{m: map[string]string{}} },
+			log: slog.New(slog.DiscardHandler), now: clock.now}
+		m := addMonitor(t, db, orgA, monitorFuture, nil, clock.now())
+		evals, err := monitorEvaluators(db, m)
+		require.NoError(t, err)
+		const runs = 20
+		for i := range runs {
+			require.NoError(t, db.Create(&runRow{
+				ID: uuid.NewString(), OrgID: orgA, MonitorID: m.ID, TraceStart: clock.now().Add(-time.Hour), TraceEnd: clock.now(),
+				Evaluators: evals, State: runPending, CreatedAt: clock.now().Add(-time.Duration(runs-i) * time.Second),
+			}).Error)
+		}
+		var mu sync.Mutex
+		got := map[string]int{}
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 3 * runs {
+					rec := internal(q.lease, queryCaller, obsproto.RunLeaseRequest{})
+					if rec.Code != http.StatusOK {
+						t.Errorf("lease: %d %s", rec.Code, rec.Body.String())
+						return
+					}
+					var resp obsproto.RunLeaseResponse
+					if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+						t.Error(err)
+						return
+					}
+					if resp.Run != nil {
+						mu.Lock()
+						got[resp.Run.ID]++
+						mu.Unlock()
+					}
 				}
-				var resp obsproto.RunLeaseResponse
-				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-					t.Error(err)
-					return
-				}
-				if resp.Run != nil {
-					mu.Lock()
-					got[resp.Run.ID]++
-					mu.Unlock()
-				}
-			}
-		}()
-	}
-	wg.Wait()
-	assert.Len(t, got, runs, "every run leased")
-	for id, n := range got {
-		assert.Equal(t, 1, n, "run %s leased %d times", id, n)
-	}
+			}()
+		}
+		wg.Wait()
+		assert.Len(t, got, runs, "every run leased")
+		for id, n := range got {
+			assert.Equal(t, 1, n, "run %s leased %d times", id, n)
+		}
+	})
 }
 
 // TestLeaseEndsAndRetries: only observability-query leases; asking again

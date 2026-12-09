@@ -141,3 +141,13 @@ tables:
       - {name: updated_by, type: text, size: 255}
       - {name: updated_at, type: time}
     primary_key: [org_id]
+
+  # Worker leases: the scheduler makes runs on one amp-api at a time.
+  - name: mod_observability_locks
+    columns:
+      - {name: name, type: text, size: 128}
+      - {name: owner, type: text, size: 255, nullable: true}
+      - {name: expires_at, type: time, nullable: true}
+    primary_key: [name]
+    seed:
+      - {name: scheduler}

@@ -139,6 +139,7 @@ func (module) Activate(_ context.Context, rt modkit.Runtime) error {
 	q := runQueue{db: rt.DB, secrets: rt.Secrets, log: rt.Logger(), now: dbx.Now}
 	rt.HandleInternal(http.MethodPost, obsproto.PathRunsLease, obsproto.ScopeRunsExecute, q.lease)
 	rt.HandleInternal(http.MethodPost, obsproto.PathRunsReport, obsproto.ScopeRunsExecute, q.report)
+	rt.Go("scheduler", newScheduler(rt.DB, rt.Logger()).run)
 	return nil
 }
 
