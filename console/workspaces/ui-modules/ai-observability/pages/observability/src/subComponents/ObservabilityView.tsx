@@ -161,16 +161,11 @@ export function ObservabilityView() {
         <StateNotice
           icon={Activity}
           title="Observability isn't set up"
-          description="Set it up to see what your agents do. If you set it up before Agent Manager's database was reset, click Reconfigure instead."
+          description="Set it up to see what your agents do."
           actions={
-            <>
-              <Button component={Link} to={paths.setup} variant="contained">
-                Set up observability
-              </Button>
-              <Button component={Link} to={paths.reconfigure} variant="text">
-                Reconfigure
-              </Button>
-            </>
+            <Button component={Link} to={paths.setup} variant="contained">
+              Set up observability
+            </Button>
           }
         />
       )}

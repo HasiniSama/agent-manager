@@ -161,7 +161,7 @@ Do this instead of putting an admin login in `.env`. Don't do it on a ClickHouse
 | `docker compose up -d` says `observability-init` didn't complete | A setting in `.env` is wrong. `docker compose logs observability-init` says which. Correct it, and run `docker compose up -d` again. Agent Manager itself works meanwhile. |
 | The page says **Not connected** | `docker compose logs amp-observer` says why. On another machine, check that it can reach Agent Manager. |
 | The page says your browser can't reach observability | Check the Public URL, your https proxy, and `MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS` in observability's `.env`. |
-| Agent Manager's database was reset | On Agent Manager's machine, observability connects again by itself. On another machine, click **Reconfigure** and run the commands. Type the Public URL again, if you had one. |
+| Agent Manager's database was reset | On Agent Manager's machine, observability connects again by itself. On another machine, click **Set up observability**, run the commands, and put the ClickHouse address back in `.env`. |
 | The console has no **Observability** page | Sign out and in again. If `amp.yaml` has a `modules:` list, it must name `observability`. |
 | An agent gets error 401 | Its key is wrong or expired, or observability is off. |
 

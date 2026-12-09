@@ -141,15 +141,9 @@ describe("the Observability page", () => {
     open();
     expect(screen.getByText("Observability isn't set up")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Reconfigure" })).not.toBeInTheDocument();
     click("Set up observability");
     expect(path()).toBe(`${HOME}/setup`);
-  });
-
-  it("offers to reconnect one set up before", () => {
-    state.connection = notSetUp();
-    open();
-    click("Reconfigure");
-    expect(path()).toBe(`${HOME}/reconfigure`);
   });
 
   it("shows that it's connected, and how it's doing", () => {
@@ -364,7 +358,7 @@ describe("setting up observability", () => {
     expect(text()).toContain("MODULE_OBSERVABILITY_CREDENTIAL=<your-credential>");
     expect(text()).toContain("replace localhost with Agent Manager's address");
     expect(text()).toContain("The KEY_MANAGER lines are ThunderID's.");
-    expect(text()).not.toContain("This replaces the .env");
+    expect(text()).toContain("If there's a .env already, this replaces it.");
     for (const name of ["download", "configure", "start"]) click(`Copy ${name} command`);
     await waitFor(() => expect(state.copied).toHaveLength(3));
     expect(state.copied[0]).toContain(
@@ -443,7 +437,6 @@ describe("setting up observability", () => {
     await steps();
     click("Show all the setup steps");
     expect(text()).toContain("compose > docker-compose.yml");
-    expect(text()).toContain("This replaces the .env that's there");
     click("Copy configure command");
     await waitFor(() => expect(state.copied).toHaveLength(1));
     expect(state.copied[0]).toContain(`MODULE_OBSERVABILITY_CREDENTIAL=${SECRET}`);

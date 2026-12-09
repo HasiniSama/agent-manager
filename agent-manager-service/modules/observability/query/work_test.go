@@ -171,7 +171,7 @@ func TestSessionHeartbeatsThenCallsWithItsToken(t *testing.T) {
 // doesn't hold is logged once each time it starts being refused, and a
 // module the core has disabled is not taken for one.
 func TestSessionSaysOnceWhenItsCredentialIsRefused(t *testing.T) {
-	const refused = "amp-api doesn't accept amp-observer's credential; in the console, open Observability and select Reconfigure"
+	const refused = "amp-api doesn't accept amp-observer's credential; make a new one on the console's Observability page"
 	f, s, logs := newFakeCore(t)
 	ctx := context.Background()
 	f.mu.Lock()

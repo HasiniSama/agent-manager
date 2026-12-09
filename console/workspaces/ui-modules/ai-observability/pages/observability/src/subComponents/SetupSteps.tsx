@@ -131,11 +131,9 @@ interface RemoteStepsProps {
   credential: string;
   /** Observability was set up before, and needs only the new credential. */
   reconfigure: boolean;
-  /** Observability may have a .env already. */
-  replacesEnv: boolean;
 }
 
-function RemoteSteps({ connection, credential, reconfigure, replacesEnv }: RemoteStepsProps) {
+function RemoteSteps({ connection, credential, reconfigure }: RemoteStepsProps) {
   const credentialNote = (
     <Alert severity="info">
       Copy the command in step {reconfigure ? 1 : 2} now. Its credential isn&apos;t shown again.
@@ -175,11 +173,9 @@ function RemoteSteps({ connection, credential, reconfigure, replacesEnv }: Remot
         <CommandField display={downloadCommand(connection.image)} copyLabel="download command" />
       </Step>
       <Step number={2} title="Configure">
-        {replacesEnv && (
-          <StepText>
-            This replaces the .env that&apos;s there, so copy what you need from it first.
-          </StepText>
-        )}
+        <StepText>
+          If there&apos;s a .env already, this replaces it. Copy what you need from it first.
+        </StepText>
         <CommandField
           display={configureCommand(connection.image, CREDENTIAL_PLACEHOLDER)}
           copyValue={configureCommand(connection.image, credential)}
@@ -198,7 +194,7 @@ function RemoteSteps({ connection, credential, reconfigure, replacesEnv }: Remot
   );
 }
 
-interface SetupStepsProps extends Omit<RemoteStepsProps, "credential" | "replacesEnv"> {
+interface SetupStepsProps extends Omit<RemoteStepsProps, "credential"> {
   credential: string | undefined;
   /** Why there is no credential. */
   credentialError: string | undefined;
@@ -231,12 +227,7 @@ export function SetupSteps({
       </Box>
       {tab === "local" && <LocalSteps connection={connection} reconfigure={reconfigure} />}
       {tab === "remote" && credential && (
-        <RemoteSteps
-          connection={connection}
-          credential={credential}
-          reconfigure={reconfigure}
-          replacesEnv={props.reconfigure}
-        />
+        <RemoteSteps connection={connection} credential={credential} reconfigure={reconfigure} />
       )}
       {tab === "remote" && !credential && credentialError && (
         <Alert

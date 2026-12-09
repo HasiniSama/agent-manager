@@ -237,7 +237,7 @@ amp-observer reaches `amp-api`'s internal port (`9243`) over HTTPS only, for its
 
 `amp-api` makes its own internal certificate, self-signed for `localhost`. So the Compose overlay sets `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY` on amp-observer to `true` unless `.env` sets it, and skips the check, as the AI Gateway does; amp-observer logs a warning once at start when it skips it. The traffic stays encrypted, but amp-observer can't tell `amp-api` from another server at that address.
 
-If amp-observer logs that `amp-api` doesn't accept its credential, as on another machine after `amp-api`'s database was reset, click **Reconfigure** on the console's Observability page.
+If amp-observer logs that `amp-api` doesn't accept its credential, make a new one on the console's Observability page: click **Reconfigure**, or **Set up observability** after `amp-api`'s database was reset.
 
 In production:
 
@@ -275,7 +275,7 @@ A credential that `amp-api` doesn't know (`401 invalid_credential`, as after **R
 |---|---|---|
 | `amp module disable observability` | Stop within about 20 seconds | Kept. An agent deleted meanwhile has its spans deleted once the module is enabled, within 7 days |
 | `amp module uninstall observability` | Stop within about 20 seconds | Kept. An agent deleted meanwhile keeps its spans until the span TTL removes them |
-| `amp module uninstall observability --purge` | Stop within about 20 seconds, until observability has a credential again: click **Reconfigure** if it runs on another machine | Kept until the span TTL removes them; queued span deletes are dropped |
+| `amp module uninstall observability --purge` | Stop within about 20 seconds, until observability has a credential again: click **Set up observability** if it runs on another machine | Kept until the span TTL removes them; queued span deletes are dropped |
 | A `modules:` list in `amp.yaml` that leaves the module out or lists it with `enabled: false` | Stop within about 20 seconds of `amp-api` starting | As `disable` |
 | A module that fails to activate (for example after a bad setting) | Stop within about 20 seconds | Kept |
 
