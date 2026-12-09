@@ -175,6 +175,12 @@ func TestEvaluatorListHasBuiltInAndCustom(t *testing.T) {
 	assert.False(t, all.Evaluators[0].IsBuiltin)
 	assert.Equal(t, "custom_llm_judge", all.Evaluators[0].Provider)
 	assert.Equal(t, "model", all.Evaluators[0].ConfigSchema[0].Key, "a judge takes the settings every judge takes")
+	assert.False(t, all.Evaluators[0].ConfigSchema[0].Required, "a judge's model may be left empty")
+	for _, b := range catalog.All() {
+		for _, p := range b.ConfigSchema {
+			assert.False(t, p.Key == "model" && p.Required, "built-in judge %s: model may be left empty", b.Identifier)
+		}
+	}
 	assert.True(t, all.Evaluators[1].IsBuiltin)
 
 	var page EvaluatorListResponse
@@ -321,7 +327,7 @@ func TestMonitorChecksItsEvaluators(t *testing.T) {
 	require.Len(t, m.Evaluators, 3)
 	assert.Equal(t, 500.0, m.Evaluators[0].Config["max_length"])
 	assert.Contains(t, m.Evaluators[0].Config, "min_length", "a default fills an unset setting")
-	assert.Equal(t, "", m.Evaluators[2].Config["model"], "a judge gets the judge settings' defaults")
+	assert.Equal(t, "", m.Evaluators[2].Config["model"], "an unset model is empty: the judge connection's model")
 	assert.Equal(t, 1024.0, m.Evaluators[2].Config["max_tokens"])
 
 	var count int64

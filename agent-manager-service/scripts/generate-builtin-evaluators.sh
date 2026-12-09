@@ -272,6 +272,15 @@ def go_param(param):
         parts.append(f"EnumValues: {go_strings(param['enum_values'])}")
     return "{" + ", ".join(parts) + "}"
 
+# An LLM judge's model may be left empty: the judge connection's model is used.
+JUDGE_MODEL_DESCRIPTION = "LLM model name (e.g. gpt-4o-mini, claude-sonnet-4-6); empty uses the judge connection's model"
+
+def judge_param(param):
+    """A judge's setting as amp takes it: the model is optional."""
+    if param.get("key") == "model":
+        return dict(param, required=False, description=JUDGE_MODEL_DESCRIPTION)
+    return param
+
 def is_param_descriptor(obj):
     """Duck-type check for _ParamDescriptor to avoid aliasing issues."""
     return (
@@ -308,6 +317,8 @@ for ev in builtin_evaluator_catalog(mode="monitor"):
     if config_schema:
         lines.append("\t\tConfigSchema: []ConfigParam{")
         for param in config_schema:
+            if ev_type == "llm_judge":
+                param = judge_param(param)
             lines.append("\t\t\t" + go_param(param) + ",")
         lines.append("\t\t},")
     else:
@@ -325,7 +336,7 @@ lines = HEADER + [
 for attr_name, attr in vars(LLMAsJudgeEvaluator).items():
     if is_param_descriptor(attr):
         attr._attr_name = attr_name
-        lines.append("\t" + go_param(attr.to_schema()) + ",")
+        lines.append("\t" + go_param(judge_param(attr.to_schema())) + ",")
 lines.append("}")
 write(judge_base_file, lines)
 PYTHON_SCRIPT
