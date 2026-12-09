@@ -120,6 +120,7 @@ const open = (at = HOME) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
   state.connection = connection();
   state.error = null;
   state.updateError = null;
@@ -336,8 +337,21 @@ describe("setting up observability", () => {
     await waitFor(() => expect(state.copied).toHaveLength(2));
     expect(state.copied[0]).toContain("MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD=''");
     expect(state.copied[1]).toBe("docker compose up -d");
+    expect(text()).not.toContain("Public URL");
     expect(state.copied.join()).not.toContain(SECRET);
     expect(text()).not.toContain(SECRET);
+  });
+
+  it("says what Agent Manager's machine needs for others to reach it", async () => {
+    vi.stubGlobal("location", new URL("https://agent-manager.example.com"));
+    const { rerender } = open(`${HOME}/setup`);
+    await steps();
+    expect(text()).toContain("You left the Public URL empty");
+    expect(text()).not.toContain("your https proxy");
+    state.connection = { ...notSetUp(), publicUrl: "https://obs.example.com" };
+    rerender();
+    expect(text()).not.toContain("You left the Public URL empty");
+    expect(text()).toContain("your https proxy at the Public URL sends /v1/traces to 127.0.0.1:4318");
   });
 
   it("gives three steps for another machine, with the credential only in what Copy copies", async () => {
