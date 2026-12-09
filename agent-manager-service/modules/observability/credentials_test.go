@@ -187,6 +187,16 @@ func TestKeepSetupToken(t *testing.T) {
 	}
 }
 
+// TestNoSetupTokenWhereItCantBeWritten: none is signed for a file that can't
+// be written, here in a folder that is a file.
+func TestNoSetupTokenWhereItCantBeWritten(t *testing.T) {
+	c, f := newCredentials(t)
+	folder := filepath.Join(t.TempDir(), "folder")
+	require.NoError(t, os.WriteFile(folder, nil, 0o600))
+	require.Error(t, c.writeSetupToken(context.Background(), filepath.Join(folder, "setup-token")))
+	assert.Empty(t, f.tokens)
+}
+
 // TestInternalRoot: amp-observer builds its first call's URL from the path the
 // core mounts the module's internal routes at.
 func TestInternalRoot(t *testing.T) {
