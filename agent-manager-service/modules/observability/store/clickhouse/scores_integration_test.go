@@ -37,8 +37,7 @@ func (e testEnv) cleanerStore(tb testing.TB) *Store {
 	return e.store(tb, "amp_cleaner", os.Getenv("AMP_CLICKHOUSE_CLEANER_PASSWORD"))
 }
 
-// The score suite, with scores written and read as the reader login, as
-// observability-query does, and deleted as the cleaner login.
+// The score suite, writing and reading as the reader login and deleting as the cleaner.
 func TestScoreStoreSuite(t *testing.T) {
 	storetest.RunScores(t, func(t *testing.T) storetest.ScoreBackend {
 		e := clickhouseEnv(t)
@@ -64,8 +63,7 @@ func (e testEnv) countRows(t *testing.T, where string) int {
 	return n
 }
 
-// A score written again is a second row until a merge, and reads still
-// return only the newest: FINAL, not a merge, keeps the old one out.
+// A rewritten score is a second row until a merge, and FINAL keeps reads to the newest.
 func TestReplacedScoresStayUntilMerged(t *testing.T) {
 	e := clickhouseEnv(t)
 	ctx := context.Background()
@@ -95,10 +93,7 @@ func TestReplacedScoresStayUntilMerged(t *testing.T) {
 	}
 }
 
-// TestScoreGrants: the reader, observability-query's account, reads and
-// inserts scores and nothing more: it can't change, delete from, alter or
-// drop the score table, nor write to the span table. The cleaner only
-// deletes scores; the collector's and the schema step's logins can't touch them.
+// TestScoreGrants: the reader only reads and inserts scores, the cleaner only deletes them, and the other logins can't touch them.
 func TestScoreGrants(t *testing.T) {
 	e := clickhouseEnv(t)
 	ctx := context.Background()
@@ -185,10 +180,7 @@ type indexUse struct {
 	SelectedGranules int      `json:"Selected Granules"`
 }
 
-// TestScoreKeyNarrowsALookup: one agent's scores by one evaluator in a
-// window, the lookup the score filter makes, read only their day's
-// partition and their range of the sort key, among other orgs', agents',
-// evaluators' and days' scores.
+// TestScoreKeyNarrowsALookup: one agent's scores by one evaluator in a window read one day's partition and one key range.
 func TestScoreKeyNarrowsALookup(t *testing.T) {
 	e := clickhouseEnv(t)
 	ctx := context.Background()
@@ -290,8 +282,7 @@ func TestSettleSetsTheScoreTTL(t *testing.T) {
 	}
 }
 
-// Without the score table the reader sees nothing applied, so migrate
-// creates it again.
+// Without the score table the reader sees nothing applied, so migrate creates it again.
 func TestAppliedWithoutTheScoreTable(t *testing.T) {
 	e := clickhouseEnv(t)
 	ctx := context.Background()

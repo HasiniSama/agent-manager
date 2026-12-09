@@ -32,8 +32,7 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/pkg/dbx"
 )
 
-// The queues of deletes observability-query runs: a deleted agent's spans
-// and scores, and a deleted monitor's scores.
+// The queues of deletes observability-query runs: agents' spans and scores, and monitors' scores.
 const (
 	spanDeletesTable  = "mod_observability_span_deletes"
 	scoreDeletesTable = "mod_observability_score_deletes"
@@ -90,22 +89,13 @@ func queueScoreDelete(tx *gorm.DB, m monitorRow) error {
 	return err
 }
 
-// deletes queues a deleted agent's span delete and leases it, with the
-// queued monitor score deletes, to observability-query, which runs each
-// delete and marks it done. amp never calls the data plane: the query
-// service comes for the work.
+// deletes queues agent and monitor deletes and leases them to observability-query; amp never calls the data plane.
 type deletes struct {
 	db  func() *gorm.DB
 	log *slog.Logger
 }
 
-// agentDeleted handles agent.deleted by deleting the agent's monitors, with
-// their runs, queuing each monitor's score delete as a monitor delete does,
-// and queuing the agent's span delete. The core records the event
-// in the delete's transaction and redelivers it until this succeeds; a
-// redelivery keeps the queued row. The organization comes
-// from the event, and from its data only when the event names none. An event
-// this can never queue, unreadable or without UUIDs, is logged and dropped.
+// agentDeleted deletes the agent's monitors and queues their score deletes and its span delete; a redelivery is harmless, a bad event is dropped.
 func (d deletes) agentDeleted(ctx context.Context, e modkit.Event) error {
 	var agent struct {
 		ID    string `json:"id"`
@@ -154,10 +144,7 @@ func fromQueryService(r *http.Request) bool {
 	return ok && wl.Name == QueryWorkload
 }
 
-// lease serves POST /internal/deletes/lease: up to the asked number of
-// queued deletes no live lease holds, each under a new lease, span deletes
-// before score deletes. In each queue the least tried come first, then the
-// oldest, so deletes that keep failing never hold back the rest.
+// lease serves POST /internal/deletes/lease: up to max free deletes, span deletes first, least tried then oldest first in each queue.
 func (d deletes) lease(w http.ResponseWriter, r *http.Request) {
 	if !fromQueryService(r) {
 		writeError(w, http.StatusForbidden, "only observability-query leases deletes")
@@ -201,8 +188,7 @@ func (d deletes) lease(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// claimDeletes leases up to limit of table's free deletes that due keeps, counts the
-// attempt and reads them into rows; it returns the lease's token.
+// claimDeletes leases up to limit of table's free deletes that due keeps, counts the attempt and reads them into rows.
 func claimDeletes(ctx context.Context, db *gorm.DB, table string, now time.Time, due func(*gorm.DB) *gorm.DB, limit int, rows any) (string, error) {
 	claimed, err := dbx.ClaimRows(ctx, db, dbx.Claim{
 		Table: table, Key: []string{"id"}, Limit: limit, Now: now, Lease: deleteLease,
@@ -226,9 +212,7 @@ func leasedTask(task obsproto.DeleteTask, until *time.Time) obsproto.DeleteTask 
 	return task
 }
 
-// done serves POST /internal/deletes/done: the delete is removed from its
-// queue if the caller's lease still holds it; otherwise 409, and whoever
-// holds it now repeats the delete.
+// done serves POST /internal/deletes/done: it removes the delete the caller's lease still holds, else answers 409.
 func (d deletes) done(w http.ResponseWriter, r *http.Request) {
 	if !fromQueryService(r) {
 		writeError(w, http.StatusForbidden, "only observability-query completes deletes")
@@ -268,8 +252,7 @@ func (d deletes) done(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// finishDelete removes the delete req names from its queue if req's lease
-// holds it, and returns it; gorm.ErrRecordNotFound if not.
+// finishDelete removes and returns the delete req's lease holds; gorm.ErrRecordNotFound if none.
 func finishDelete[T spanDelete | scoreDelete](tx *gorm.DB, req obsproto.DoneRequest) (*T, error) {
 	var row T
 	if err := tx.Where("id = ? AND claimed_by = ?", req.ID, req.LeaseID).Take(&row).Error; err != nil {

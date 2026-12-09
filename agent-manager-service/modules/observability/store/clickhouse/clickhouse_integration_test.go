@@ -45,10 +45,7 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/store/storetest"
 )
 
-// These tests run against the ClickHouse at CLICKHOUSE_TEST_URL, started
-// with users.xml mounted and its passwords set (see the service's CI
-// workflow), and skip when it is unset. They own its otel database, and
-// empty its span and score tables at the start of each test.
+// These tests use the ClickHouse at CLICKHOUSE_TEST_URL, set up as CI does, skip without it, and empty its span and score tables per test.
 type testEnv struct {
 	url                                      string
 	admin, migrator, writer, reader, cleaner *client
@@ -238,8 +235,7 @@ func TestUserGrants(t *testing.T) {
 	}
 }
 
-// The reader's profile bounds a read below the client's timeout, and a read
-// is read-only, so it is cancelled when the client disconnects.
+// The reader's profile bounds a read below the client's timeout, and a read-only read stops when the client leaves.
 func TestReaderProfile(t *testing.T) {
 	e := clickhouseEnv(t)
 	var got struct {

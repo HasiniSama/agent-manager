@@ -14,8 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package store is the observability module's trace and score data access
-// layer: one interface each, many backends.
+// Package store is the observability module's trace and score data access layer: one interface each, many backends.
 package store
 
 import (
@@ -56,9 +55,7 @@ type TraceStore interface {
 	GetSpanDetails(ctx context.Context, s Scope, traceID, spanID string) (*SpanDetails, error)
 }
 
-// Cleaner deletes a deleted agent's spans and scores, and a deleted
-// monitor's scores; optional. Deleting what is already gone succeeds, so a
-// retry is safe.
+// Cleaner deletes deleted agents' spans and scores and deleted monitors' scores; optional, and a repeated delete succeeds.
 type Cleaner interface {
 	// DeleteAgent deletes an agent's spans and scores in an organization.
 	DeleteAgent(ctx context.Context, orgID, agentID string) error

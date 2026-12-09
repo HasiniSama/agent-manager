@@ -28,8 +28,7 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/store"
 )
 
-// ScoreBackend is a score store and what deletes from it, as one backend's
-// logins hold them.
+// ScoreBackend is a score store and what deletes from it, as one backend's logins hold them.
 type ScoreBackend struct {
 	Scores  store.ScoreStore
 	Cleaner store.Cleaner
@@ -54,8 +53,7 @@ func RunScores(t *testing.T, newStore NewScoreStore) {
 	t.Run("TextIsData", func(t *testing.T) { testScoresTextIsData(t, newStore) })
 }
 
-// scoreScope is an agent's Scope whose IDs are the same in every org, so
-// only the org tells two apart.
+// scoreScope is an agent's Scope with the same IDs in every org, so only the org tells two apart.
 func scoreScope(org string) store.Scope {
 	return store.Scope{OrgID: org, ProjectID: "project-1", AgentID: "agent-1"}
 }
@@ -94,8 +92,7 @@ func write(t *testing.T, b ScoreBackend, s store.Scope, scores ...store.Score) {
 	}
 }
 
-// sameScores fails the test unless got holds want in order, each with a
-// write time, which want leaves out.
+// sameScores fails unless got holds want in order, each with a write time want leaves out.
 func sameScores(t *testing.T, what string, got, want []store.Score) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -155,8 +152,7 @@ func runScores(t *testing.T, b ScoreBackend, s store.Scope, runID string) []stor
 	return page.Scores
 }
 
-// testScoresWriteThenRead: a trace's and a run's scores read back as written,
-// in their orders, with an org-only Scope as with the agent's.
+// testScoresWriteThenRead: a trace's and a run's scores read back as written, with an org-only Scope as with the agent's.
 func testScoresWriteThenRead(t *testing.T, newStore NewScoreStore) {
 	b := newStore(t)
 	sc := scoreScope("org-a")
@@ -178,9 +174,7 @@ func testScoresWriteThenRead(t *testing.T, newStore NewScoreStore) {
 	sameScores(t, "TraceScores of another project", traceScores(t, b, store.Scope{OrgID: "org-a", ProjectID: "project-2"}, "t1"), nil)
 }
 
-// testScoresReplace: writing a score's monitor, evaluator, trace and span
-// again replaces it in every read, within one write as across writes; a
-// score of another span or monitor is another score.
+// testScoresReplace: rewriting a score's key replaces it in every read, in one write or across writes; another span or monitor is another score.
 func testScoresReplace(t *testing.T, newStore NewScoreStore) {
 	b := newStore(t)
 	ctx := context.Background()
@@ -249,9 +243,7 @@ func testScoresRewriteOnAnotherDay(t *testing.T, newStore NewScoreStore) {
 	sameSummary(t, "MonitorSummary over both days", sum, []store.EvaluatorSummary{{Evaluator: "Quality", Level: store.LevelTrace, Count: 1, Mean: val(0.9)}})
 }
 
-// testScoresOrgIsolation: two orgs hold scores with the same project, agent,
-// monitor, run, evaluator, trace and span; every read in each sees only its
-// own, and an org with none sees nothing.
+// testScoresOrgIsolation: two orgs with the same IDs each read only their own scores; an org with none reads nothing.
 func testScoresOrgIsolation(t *testing.T, newStore NewScoreStore) {
 	b := newStore(t)
 	ctx := context.Background()
@@ -322,8 +314,7 @@ func testScoresEmptyOrg(t *testing.T, newStore NewScoreStore) {
 	}
 }
 
-// testScoresSkipped: a skipped score is stored with its reason and no value,
-// and the totals count it as skipped, never as a zero.
+// testScoresSkipped: a skipped score is stored with its reason and counted as skipped, never as zero.
 func testScoresSkipped(t *testing.T, newStore NewScoreStore) {
 	b := newStore(t)
 	ctx := context.Background()
@@ -352,8 +343,7 @@ func testScoresSkipped(t *testing.T, newStore NewScoreStore) {
 	}
 }
 
-// The scores of the hand-worked set: monitor m1 of org-a's agent, in a
-// window from Monday 10:00 to Wednesday 09:00, both included.
+// The hand-worked set's window for monitor m1 of org-a's agent: Monday 10:00 to Wednesday 09:00, both included.
 var (
 	hwFrom = monday.Add(10 * time.Hour)
 	hwTo   = monday.Add(2*24*time.Hour + 9*time.Hour)
@@ -380,8 +370,7 @@ func handWorkedScores() []store.Score {
 	}
 }
 
-// testScoresHandWorked: the summary, series and breakdown of a small set
-// match totals worked out by hand.
+// testScoresHandWorked: the summary, series and breakdown of a small set match totals worked out by hand.
 func testScoresHandWorked(t *testing.T, newStore NewScoreStore) {
 	b := newStore(t)
 	ctx := context.Background()
@@ -516,8 +505,7 @@ func testScoresHandWorked(t *testing.T, newStore NewScoreStore) {
 	}
 }
 
-// testScoresBucketEdges: buckets are in UTC, a bucket holds its start and
-// not its end, and a week starts on Monday.
+// testScoresBucketEdges: buckets are in UTC, hold their start but not their end, and weeks start on Monday.
 func testScoresBucketEdges(t *testing.T, newStore NewScoreStore) {
 	b := newStore(t)
 	sc := scoreScope("org-a")
@@ -549,8 +537,7 @@ func testScoresBucketEdges(t *testing.T, newStore NewScoreStore) {
 	}
 }
 
-// testScoresDelete: deleting a monitor's scores, then an agent's, removes
-// those and no one else's; a delete repeated succeeds.
+// testScoresDelete: deleting a monitor's scores, then an agent's, removes only those; a repeated delete succeeds.
 func testScoresDelete(t *testing.T, newStore NewScoreStore) {
 	b := newStore(t)
 	ctx := context.Background()
@@ -700,8 +687,7 @@ func testScoresRefused(t *testing.T, newStore NewScoreStore) {
 	write(t, b, sc)
 }
 
-// testScoresTextIsData: IDs and names with quotes, SQL, escapes and other
-// scripts are stored, matched and read back as they are.
+// testScoresTextIsData: IDs and names with quotes, SQL, escapes and other scripts are stored and read back as they are.
 func testScoresTextIsData(t *testing.T, newStore NewScoreStore) {
 	b := newStore(t)
 	ctx := context.Background()

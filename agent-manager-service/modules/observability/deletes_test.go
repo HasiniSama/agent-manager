@@ -229,11 +229,7 @@ func TestAgentDeletedDeletesItsMonitors(t *testing.T) {
 	assert.WithinDuration(t, time.Now().Add(scoreDeleteDelay), queued[0].DueAt, 5*time.Second, "held back like a monitor delete's")
 }
 
-// TestMonitorDeleteQueuesItsScoreDelete: deleting a monitor queues the
-// delete of its scores, naming its organization, agent and monitor, held back
-// until no run lease of the monitor can be live; the lease then hands it out
-// and done removes it. Another organization's monitor of the same name
-// queues nothing.
+// TestMonitorDeleteQueuesItsScoreDelete: a monitor delete queues its score delete, leased once due and removed by done; other orgs' stay.
 func TestMonitorDeleteQueuesItsScoreDelete(t *testing.T) {
 	w := newEvalWorld(t)
 	var a, b MonitorResponse
@@ -282,8 +278,7 @@ func makeDue(t *testing.T, db *gorm.DB) {
 	require.NoError(t, db.Table(scoreDeletesTable).Where("1 = 1").Update("due_at", time.Now().UTC().Add(-time.Second)).Error)
 }
 
-// TestLeaseFillsWithScoreDeletes: a lease takes span deletes first and fills
-// what is left of max with due score deletes, each kind under its own lease.
+// TestLeaseFillsWithScoreDeletes: a lease takes span deletes first, then due score deletes, each under its own lease.
 func TestLeaseFillsWithScoreDeletes(t *testing.T) {
 	eachDB(t, leaseFillsWithScoreDeletes)
 }

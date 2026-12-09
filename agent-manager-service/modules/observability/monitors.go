@@ -371,8 +371,7 @@ func sameJSON(a, b any) bool {
 	return errX == nil && errY == nil && bytes.Equal(x, y)
 }
 
-// deleteMonitor serves DELETE /agents/{agentName}/monitors/{monitorName}?project=; its evaluators, runs and totals go with it,
-// and the delete of its scores is queued in the same transaction.
+// deleteMonitor serves DELETE /agents/{agentName}/monitors/{monitorName}?project=; its runs go with it and its score delete is queued.
 func (e evaluation) deleteMonitor(w http.ResponseWriter, r *http.Request) {
 	t, row, ok := e.monitor(w, r)
 	if !ok {

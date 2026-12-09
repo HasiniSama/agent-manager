@@ -14,10 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package clickhouse is a store.TraceStore over the span table the OTel
-// collector's clickhouse exporter writes, and a store.ScoreStore over the
-// score table next to it, read through ClickHouse's HTTP interface. Every
-// query filters on the table's org_id column.
+// Package clickhouse is the trace and score store over ClickHouse's HTTP interface; every query filters on org_id.
 package clickhouse
 
 import (
@@ -53,8 +50,7 @@ type Config struct {
 	Password string
 }
 
-// Store reads and deletes spans, and writes, reads and deletes scores, of
-// one organization at a time.
+// Store reads and deletes spans, and writes, reads and deletes scores, of one organization at a time.
 type Store struct {
 	c *client
 }
@@ -564,8 +560,7 @@ func (s *Store) NewestSpan(ctx context.Context, from, to time.Time) (time.Time, 
 	return time.Unix(0, *newest).UTC(), nil
 }
 
-// DeleteAgent deletes an agent's spans, then its scores, in an organization.
-// Deleting what is already gone is not an error, so it is safe to retry.
+// DeleteAgent deletes an agent's spans, then its scores; deleting what is gone succeeds, so a retry is safe.
 func (s *Store) DeleteAgent(ctx context.Context, orgID, agentID string) error {
 	if err := store.CheckDelete(orgID, agentID); err != nil {
 		return err

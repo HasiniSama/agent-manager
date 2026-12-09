@@ -399,8 +399,7 @@ func TestDeleterKeepsWithinEachLease(t *testing.T) {
 	}
 }
 
-// TestDeleterDeletesAMonitorsScores: a task naming a monitor deletes that
-// monitor's scores only, and a task naming none deletes the agent's scores.
+// TestDeleterDeletesAMonitorsScores: a monitor task deletes that monitor's scores only, an agent task all the agent's.
 func TestDeleterDeletesAMonitorsScores(t *testing.T) {
 	f, s, logs := newFakeCore(t)
 	ctx := context.Background()
@@ -465,8 +464,7 @@ func TestDeleterDeletesAMonitorsScores(t *testing.T) {
 	}
 }
 
-// TestDeleterRefusesAnUnclearTask: a task of no or an unknown kind, a monitor task without its
-// monitor or an agent task naming one deletes nothing and is not marked done.
+// TestDeleterRefusesAnUnclearTask: a task of no or an unknown kind, or with a monitor it can't have or without one it needs, deletes nothing.
 func TestDeleterRefusesAnUnclearTask(t *testing.T) {
 	f, s, logs := newFakeCore(t)
 	ctx := context.Background()

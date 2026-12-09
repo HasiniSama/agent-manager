@@ -45,10 +45,7 @@ const (
 	storeCheckTimeout = 4 * time.Second
 )
 
-// Deleter deletes the spans and scores of deleted agents and the scores of
-// deleted monitors: it leases the tasks the core queues, deletes each as the
-// cleaner login, then marks the task done. A task it doesn't finish is leased
-// again once its lease expires.
+// Deleter leases the delete tasks the core queues, runs each as the cleaner login and marks it done; an unfinished task is leased again.
 type Deleter struct {
 	session *Session
 	cleaner store.Cleaner
@@ -77,8 +74,7 @@ func (d *Deleter) Run(ctx context.Context) {
 	}
 }
 
-// once leases tasks and runs them; true when it got a full lease and
-// finished at least one delete, so more may be waiting and the store answers.
+// once leases tasks and runs them; true when a full lease ran a delete, so more may be waiting.
 func (d *Deleter) once(ctx context.Context) bool {
 	var lease obsproto.LeaseResponse
 	err := d.session.Call(ctx, obsproto.EndpointLease, obsproto.LeaseRequest{Max: obsproto.MaxLease}, &lease)

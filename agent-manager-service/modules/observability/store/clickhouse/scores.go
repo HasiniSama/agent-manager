@@ -29,8 +29,7 @@ import (
 // ScoresTable is the score table, next to the span table.
 const ScoresTable = "amp_scores"
 
-// scoresFinal reads the score table with each score's replaced rows merged
-// away; every score read goes through it.
+// scoresFinal reads the score table with replaced rows merged away; every score read uses it.
 const scoresFinal = ScoresTable + " FINAL"
 
 var (
@@ -60,9 +59,7 @@ const scoreInsert = "INSERT INTO " + ScoresTable + ` (org_id, project_id, agent_
   trace_id, span_id, score, explanation, skip_reason, span_label, trace_start) FORMAT JSONEachRow
 `
 
-// WriteScores inserts scores under the Scope in one statement. Of scores
-// with the same key, only the last is sent, so the newest wins in one call
-// as across calls.
+// WriteScores inserts scores under the Scope in one statement, only the last of each key.
 func (s *Store) WriteScores(ctx context.Context, sc store.Scope, scores []store.Score) error {
 	if err := store.CheckScores(sc, scores); err != nil {
 		return err
@@ -96,8 +93,7 @@ func (s *Store) WriteScores(ctx context.Context, sc store.Scope, scores []store.
 	return s.c.exec(ctx, b.String(), nil)
 }
 
-// DeleteMonitor deletes the scores of an agent's monitor in an organization.
-// Deleting scores already gone is not an error, so it is safe to retry.
+// DeleteMonitor deletes a monitor's scores; deleting what is gone succeeds, so a retry is safe.
 func (s *Store) DeleteMonitor(ctx context.Context, orgID, agentID, monitorID string) error {
 	if err := store.CheckDelete(orgID, agentID, monitorID); err != nil {
 		return err
@@ -162,8 +158,7 @@ func (s *Store) TraceScores(ctx context.Context, sc store.Scope, traceIDs []stri
 	return out, nil
 }
 
-// RunScores lists one run's scores in the Scope, a page at a time; the page
-// starts after the cursor's evaluator, trace and span.
+// RunScores lists one run's scores in the Scope, a page at a time after the cursor's position.
 func (s *Store) RunScores(ctx context.Context, sc store.Scope, runID string, q store.ScorePageQuery) (*store.ScorePage, error) {
 	if err := sc.Validate(); err != nil {
 		return nil, err
@@ -192,8 +187,7 @@ func (s *Store) RunScores(ctx context.Context, sc store.Scope, runID string, q s
 	return page, nil
 }
 
-// monitorFilter is the WHERE clause for q's scores in the Scope; empty
-// reports a window no trace start can be in.
+// monitorFilter is the WHERE clause for q's scores in the Scope; empty when no trace start can be in the window.
 func monitorFilter(sc store.Scope, q store.MonitorScoreQuery, params map[string]string) (where string, empty bool) {
 	params["monitor"] = strParam(q.MonitorID)
 	where = scopeFilter(sc, params) + " AND monitor_id = {monitor:String}"
@@ -237,8 +231,7 @@ func (s *Store) readGroups(ctx context.Context, sql string, params map[string]st
 	})
 }
 
-// groupTotals counts a group's scores and skipped ones, and averages the
-// others; avg skips the NULL scores of skipped ones.
+// groupTotals counts a group's scores and skipped ones and averages the rest; avg skips NULLs.
 const groupTotals = "count() AS n, countIf(score IS NULL) AS skipped, avg(score) AS mean"
 
 // MonitorSummary totals each evaluator's scores of one monitor, by evaluator and level.
@@ -263,8 +256,7 @@ func (s *Store) MonitorSummary(ctx context.Context, sc store.Scope, q store.Moni
 	return out, nil
 }
 
-// bucketStart is each bucket granularity's start of a trace start, in
-// seconds; a week starts on Monday, in UTC as the column is.
+// bucketStart is each bucket's start of a trace start in UTC seconds; weeks start on Monday.
 var bucketStart = map[store.Granularity]string{
 	store.GranularityMinute: "toStartOfMinute(start)",
 	store.GranularityHour:   "toStartOfHour(start)",
@@ -272,8 +264,7 @@ var bucketStart = map[store.Granularity]string{
 	store.GranularityWeek:   "toDateTime(toMonday(start), 'UTC')",
 }
 
-// MonitorSeries is each evaluator's scores of one monitor by trace, or by
-// time bucket of the traces' means, by evaluator and time.
+// MonitorSeries is each evaluator's scores of one monitor by trace, or by time bucket of trace means.
 func (s *Store) MonitorSeries(ctx context.Context, sc store.Scope, q store.MonitorScoreQuery, g store.Granularity, limit int) ([]store.SeriesPoint, error) {
 	if err := q.Check(sc); err != nil {
 		return nil, err

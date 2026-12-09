@@ -31,8 +31,7 @@ type scoreEntry struct {
 	score store.Score
 }
 
-// WriteScores stores scores under the Scope; a score with the key of a
-// stored one replaces it, as a later score in the same call does.
+// WriteScores stores scores under the Scope; a score with a stored key, or a later one in the call, replaces it.
 func (m *Store) WriteScores(_ context.Context, s store.Scope, scores []store.Score) error {
 	if err := store.CheckScores(s, scores); err != nil {
 		return err
@@ -170,8 +169,7 @@ func (m *Store) MonitorSummary(_ context.Context, s store.Scope, q store.Monitor
 	return out, nil
 }
 
-// MonitorSeries is each evaluator's scores of one monitor by trace, or by
-// time bucket of the traces' means, by evaluator and time.
+// MonitorSeries is each evaluator's scores of one monitor by trace, or by time bucket of trace means.
 func (m *Store) MonitorSeries(_ context.Context, s store.Scope, q store.MonitorScoreQuery, g store.Granularity, limit int) ([]store.SeriesPoint, error) {
 	if err := q.Check(s); err != nil {
 		return nil, err

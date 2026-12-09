@@ -59,9 +59,7 @@ func recordingStore(t *testing.T) (*Store, func() []statement) {
 	}
 }
 
-// Every score read goes through FINAL, so a replaced score is never read,
-// and filters on the Scope's org before anything else; every delete filters
-// on the org first.
+// Every score read goes through FINAL and filters on the Scope's org first; every delete filters on the org first.
 func TestScoreStatementsFilterOnTheOrgFirst(t *testing.T) {
 	s, sent := recordingStore(t)
 	ctx := context.Background()
@@ -109,8 +107,7 @@ func TestScoreStatementsFilterOnTheOrgFirst(t *testing.T) {
 	}
 }
 
-// WriteScores sends one INSERT whose every row has the Scope's org, project
-// and agent, and of scores with one key only the last.
+// WriteScores sends one INSERT, each row stamped with the Scope, only the last of each key.
 func TestWriteScoresStampsTheScope(t *testing.T) {
 	s, sent := recordingStore(t)
 	sc := store.Scope{OrgID: "org-a", ProjectID: "project-1", AgentID: "agent-1"}

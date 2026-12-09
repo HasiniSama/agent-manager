@@ -89,16 +89,14 @@ func newClient(rawURL, database, user, password string) (*client, error) {
 	}, nil
 }
 
-// do sends sql with its parameters, read-only when readOnly is set, and
-// returns the response body.
+// do sends sql with its parameters, read-only when readOnly is set, and returns the response body.
 func (c *client) do(ctx context.Context, sql string, params map[string]string, readOnly bool) (io.ReadCloser, error) {
 	q := url.Values{}
 	if c.database != "" {
 		q.Set("database", c.database)
 	}
 	if readOnly {
-		// 2, not 1, so the settings below still apply; a read-only request is
-		// also cancelled when the client disconnects.
+		// 2 keeps the settings below changeable; read-only also cancels the read when the client leaves.
 		q.Set("readonly", "2")
 	}
 	q.Set("default_format", "JSONEachRow")
@@ -139,9 +137,7 @@ func (c *client) exec(ctx context.Context, sql string, params map[string]string)
 	return err
 }
 
-// query runs sql read-only and hands each JSONEachRow line to row. A query
-// that fails after its first rows ends with an {"exception": ...} line
-// instead, under status 200.
+// query runs sql read-only and hands each JSONEachRow line to row; a failure after the first rows is an {"exception": ...} line.
 func (c *client) query(ctx context.Context, sql string, params map[string]string, row func([]byte) error) error {
 	body, err := c.do(ctx, sql, params, true)
 	if err != nil {

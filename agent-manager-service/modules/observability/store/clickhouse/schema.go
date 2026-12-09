@@ -132,9 +132,7 @@ func (s *Schema) checkTable(ctx context.Context) error {
 	return nil
 }
 
-// Applied returns the version and checksum of every recorded file, or none
-// when the span or score table is missing, so it is not ready and migrate
-// recreates it.
+// Applied returns each recorded file's version and checksum, or none when the span or score table is missing, so migrate recreates it.
 func (s *Schema) Applied(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
 	for _, t := range []string{HistoryTable, Table, ScoresTable} {
@@ -176,10 +174,7 @@ func (s *Schema) Apply(ctx context.Context, version, checksum string, body []byt
 		map[string]string{"version": version, "checksum": checksum})
 }
 
-// Settle sets the span table's and the score table's TTL from config when
-// it differs: the same number of days, from each span's start and from each
-// score's trace start. Existing parts are not rewritten: a changed TTL
-// applies to parts written or merged after it.
+// Settle sets the span and score tables' TTL from config when it differs; parts written or merged after it use it.
 func (s *Schema) Settle(ctx context.Context) error {
 	if s.cfg.TTLDays == 0 {
 		return nil

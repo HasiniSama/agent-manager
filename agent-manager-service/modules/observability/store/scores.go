@@ -31,8 +31,7 @@ import (
 var (
 	// ErrInvalidScore is returned by WriteScores for a score no store keeps.
 	ErrInvalidScore = errors.New("store: invalid score")
-	// ErrInvalidScoreQuery is returned for a score read without a monitor or
-	// with an unknown granularity.
+	// ErrInvalidScoreQuery is returned for a score read without a monitor or with an unknown granularity.
 	ErrInvalidScoreQuery = errors.New("store: invalid score query")
 )
 
@@ -43,24 +42,17 @@ const (
 	LevelLLM   = "llm"
 )
 
-// ScoreStore keeps evaluation scores next to the traces. Every read is for
-// one Scope and filters on its organization first. A score written again for
-// the same monitor, evaluator, trace and span replaces the stored one, and no
-// read returns both.
+// ScoreStore keeps evaluation scores; every read is for one Scope, filters on its org first and never returns a replaced score.
 type ScoreStore interface {
-	// WriteScores stores scores under the Scope's organization, project and
-	// agent, which must all be set.
+	// WriteScores stores scores under the Scope, whose org, project and agent must be set.
 	WriteScores(ctx context.Context, s Scope, scores []Score) error
-	// TraceScores lists the Scope's scores of the given traces, by trace,
-	// monitor, evaluator and span.
+	// TraceScores lists the Scope's scores of traceIDs, by trace, monitor, evaluator and span.
 	TraceScores(ctx context.Context, s Scope, traceIDs []string) ([]Score, error)
-	// RunScores lists one run's scores in the Scope, a page at a time, by
-	// evaluator, trace and span. A score a later run replaced is not listed.
+	// RunScores pages one run's scores in the Scope by evaluator, trace and span; a replaced score is not listed.
 	RunScores(ctx context.Context, s Scope, runID string, q ScorePageQuery) (*ScorePage, error)
 	// MonitorSummary totals each evaluator's scores of one monitor.
 	MonitorSummary(ctx context.Context, s Scope, q MonitorScoreQuery) ([]EvaluatorSummary, error)
-	// MonitorSeries is each evaluator's scores of one monitor over time, at
-	// most limit points (zero for all).
+	// MonitorSeries is each evaluator's scores of one monitor over time, at most limit points (zero for all).
 	MonitorSeries(ctx context.Context, s Scope, q MonitorScoreQuery, g Granularity, limit int) ([]SeriesPoint, error)
 	// MonitorBreakdown totals one monitor's span scores by span label and evaluator.
 	MonitorBreakdown(ctx context.Context, s Scope, q MonitorScoreQuery) ([]LabelSummary, error)
@@ -103,11 +95,7 @@ var (
 	lastTraceStart  = time.Date(2106, 1, 1, 0, 0, 0, 0, time.UTC)
 )
 
-// CheckScores refuses a write no store keeps: a Scope without its
-// organization, project and agent, or a score without its monitor, run,
-// evaluator, trace or trace start, with an unknown level, a span on a trace
-// score or none on a span score, with not exactly one of a value from 0 to 1
-// and a skip reason, or with text that is not UTF-8.
+// CheckScores refuses a write no store keeps: a Scope without org, project or agent, or any score checkScore faults.
 func CheckScores(s Scope, scores []Score) error {
 	if err := s.Validate(); err != nil {
 		return err
@@ -243,10 +231,7 @@ func (g Granularity) BucketStart(at time.Time) time.Time {
 	return at
 }
 
-// SeriesPoint is one evaluator's scores of one trace, or in one time bucket.
-// A trace point counts the trace's scores, and Mean is their mean. A bucket
-// point counts the traces that start in it, Skipped is those with every
-// score skipped, and Mean is the mean of the other traces' means.
+// SeriesPoint is one evaluator's scores of a trace, or of a bucket's traces: Count and Skipped then count traces, and Mean averages their means.
 type SeriesPoint struct {
 	Evaluator string
 	// Time is the trace's start, or the bucket's.
