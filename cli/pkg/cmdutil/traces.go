@@ -26,17 +26,18 @@ import (
 	"net/url"
 	"strings"
 
-	amsvc "github.com/wso2/agent-manager/cli/pkg/clients/amsvc/gen"
 	"github.com/wso2/agent-manager/cli/pkg/clients/observersvc"
 	"github.com/wso2/agent-manager/cli/pkg/clierr"
 )
 
-// maxSetupResponse caps the module's setup response amctl reads.
-const maxSetupResponse = 64 << 10
+// maxTargetResponse caps the module's target response amctl reads.
+const maxTargetResponse = 64 << 10
 
 // traceTarget is where one agent's traces are read, and the IDs that name it there.
 type traceTarget struct {
-	QueryURL, ProjectID, AgentID string
+	QueryURL  string `json:"queryUrl"`
+	ProjectID string `json:"projectId"`
+	AgentID   string `json:"agentId"`
 }
 
 // traces is a client for observability-query that reads one agent's traces
@@ -64,7 +65,7 @@ func (f *Factory) traces(ctx context.Context, project, agent string) (*observers
 	)
 }
 
-// traceTarget asks the server for an agent's target.
+// traceTarget asks the observability module where an agent's traces are read, and their IDs.
 func (f *Factory) traceTarget(ctx context.Context, project, agent string) (traceTarget, error) {
 	if err := ValidatePathParam("project", project); err != nil {
 		return traceTarget{}, err
@@ -72,88 +73,64 @@ func (f *Factory) traceTarget(ctx context.Context, project, agent string) (trace
 	if err := ValidatePathParam("agent name", agent); err != nil {
 		return traceTarget{}, err
 	}
-	queryURL, err := f.queryURL(ctx)
-	if err != nil {
-		return traceTarget{}, err
-	}
-	client, err := f.AgentManager(ctx)
-	if err != nil {
-		return traceTarget{}, err
-	}
-	proj, err := client.GetProjectWithResponse(ctx, project)
-	if err != nil {
-		return traceTarget{}, clierr.Newf(clierr.Transport, "%v", err)
-	}
-	if proj.JSON200 == nil {
-		return traceTarget{}, ErrorFromServer(proj.HTTPResponse, FirstNonNil(proj.JSON404, proj.JSON500))
-	}
-	ag, err := client.GetAgentWithResponse(ctx, agent, &amsvc.GetAgentParams{Project: project})
-	if err != nil {
-		return traceTarget{}, clierr.Newf(clierr.Transport, "%v", err)
-	}
-	if ag.JSON200 == nil {
-		return traceTarget{}, ErrorFromServer(ag.HTTPResponse, FirstNonNil(ag.JSON404, ag.JSON500))
-	}
-	projectID, agentID := proj.JSON200.Metadata.Uid, ag.JSON200.Metadata.Uid
-	if projectID == nil || agentID == nil {
-		return traceTarget{}, clierr.New(clierr.ServerInvalid, "the server's project or agent has no uid")
-	}
-	return traceTarget{QueryURL: queryURL, ProjectID: projectID.String(), AgentID: agentID.String()}, nil
-}
-
-// queryURL asks the observability module for observability-query's URL.
-func (f *Factory) queryURL(ctx context.Context) (string, error) {
 	base, edit, err := f.apiBase(ctx, ModuleBase("observability"))
 	if err != nil {
-		return "", err
+		return traceTarget{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/setup", nil)
+	q := url.Values{"project": {project}, "agent": {agent}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/target?"+q.Encode(), nil)
 	if err != nil {
-		return "", clierr.Newf(clierr.Internal, "build the observability setup request: %v", err)
+		return traceTarget{}, clierr.Newf(clierr.Internal, "build the trace target request: %v", err)
 	}
 	if err := edit(ctx, req); err != nil {
-		return "", err
+		return traceTarget{}, err
 	}
 	resp, err := f.HTTPClient().Do(req)
 	if err != nil {
-		return "", clierr.Newf(clierr.Transport, "get the observability setup: %v", err)
+		return traceTarget{}, clierr.Newf(clierr.Transport, "find the agent's traces: %v", err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSetupResponse))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxTargetResponse))
 	if err != nil {
-		return "", clierr.Newf(clierr.Transport, "get the observability setup: %v", err)
+		return traceTarget{}, clierr.Newf(clierr.Transport, "find the agent's traces: %v", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", setupError(resp.StatusCode, raw)
+		return traceTarget{}, targetError(resp.StatusCode, raw)
 	}
-	var setup struct {
-		QueryURL string `json:"queryUrl"`
+	var target traceTarget
+	if err := json.Unmarshal(raw, &target); err != nil || !isQueryURL(target.QueryURL) {
+		return traceTarget{}, clierr.Newf(clierr.ServerInvalid,
+			"the server named %q as observability-query's URL; it must be an http(s) URL with no login, query or fragment", target.QueryURL)
 	}
-	if err := json.Unmarshal(raw, &setup); err != nil || !isQueryURL(setup.QueryURL) {
-		return "", clierr.Newf(clierr.ServerInvalid,
-			"the server named %q as observability-query's URL; it must be an http(s) URL with no login, query or fragment", setup.QueryURL)
+	if !httpsOrThisMachine(target.QueryURL) {
+		return traceTarget{}, clierr.Newf(clierr.ServerInvalid,
+			"the server named %q as observability-query's URL; it must be https unless it is on this machine, so your token was not sent to it", target.QueryURL)
 	}
-	if !httpsOrThisMachine(setup.QueryURL) {
-		return "", clierr.Newf(clierr.ServerInvalid,
-			"the server named %q as observability-query's URL; it must be https unless it is on this machine, so your token was not sent to it", setup.QueryURL)
+	if target.ProjectID == "" || target.AgentID == "" {
+		return traceTarget{}, clierr.New(clierr.ServerInvalid, "the server gave no project or agent ID")
 	}
-	return setup.QueryURL, nil
+	return target, nil
 }
 
-// setupError explains a refused setup request. A 404 means the observability
-// module is not enabled.
-func setupError(status int, body []byte) clierr.CLIError {
+// targetError explains a refused target request. A 404 without the module's
+// error field is the server's own: the observability module is not enabled.
+func targetError(status int, body []byte) clierr.CLIError {
 	var e struct {
+		Error   string `json:"error"`
 		Message string `json:"message"`
 	}
 	_ = json.Unmarshal(body, &e)
 	code, msg := clierr.ServerError, e.Message
-	switch status {
-	case http.StatusUnauthorized:
+	switch {
+	case status == http.StatusBadRequest:
+		code = clierr.Validation
+	case status == http.StatusUnauthorized:
 		code = clierr.Unauthorized
-	case http.StatusForbidden:
+	case status == http.StatusForbidden:
 		code = clierr.Forbidden
-	case http.StatusNotFound:
+	case status == http.StatusNotFound && e.Error != "":
+		code = clierr.NotFound
+	case status == http.StatusNotFound:
 		code, msg = clierr.FeatureUnavailable, "the observability module is not enabled on this server"
 	}
 	if msg == "" {

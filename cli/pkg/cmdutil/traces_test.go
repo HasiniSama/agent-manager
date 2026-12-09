@@ -81,20 +81,21 @@ func newTraceServers(t *testing.T) *traceServers {
 			_, _ = w.Write([]byte(a.body))
 			return
 		}
-		switch r.URL.Path {
-		case "/m/observability/setup":
-			_, _ = fmt.Fprintf(w, `{"otlpEndpoint":"http://localhost:4318","queryUrl":%q}`, s.query.URL)
-		case "/api/v1/projects/triage":
-			_, _ = fmt.Fprintf(w, `{"metadata":{"name":"triage","uid":%q}}`, testProjectID)
-		case "/api/v1/agents/bot":
-			_, _ = fmt.Fprintf(w, `{"metadata":{"name":"bot","uid":%q}}`, testAgentID)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"code":"NOT_FOUND","message":"not found"}`))
+		q := r.URL.Query()
+		if r.URL.Path == "/m/observability/target" && q.Get("project") == "triage" && q.Get("agent") == "bot" {
+			_, _ = w.Write([]byte(targetBody(s.query.URL)))
+			return
 		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"Not Found","message":"agent not found"}`))
 	}))
 	t.Cleanup(s.amp.Close)
 	return s
+}
+
+// targetBody is the module's answer for the agent, with queryURL.
+func targetBody(queryURL string) string {
+	return fmt.Sprintf(`{"queryUrl":%q,"projectId":%q,"agentId":%q}`, queryURL, testProjectID, testAgentID)
 }
 
 // traceFactory is a Factory signed in to amp.
@@ -134,27 +135,27 @@ func TestTracesReadsWithTheUserToken(t *testing.T) {
 }
 
 func TestTracesExplainsARefusal(t *testing.T) {
-	const setup, project, agent = "/m/observability/setup", "/api/v1/projects/triage", "/api/v1/agents/bot"
 	for name, tc := range map[string]struct {
-		path    string
 		answer  answer
 		code    string
 		message string
 	}{
-		"module not enabled":  {setup, answer{http.StatusNotFound, `{"message":"Not found"}`}, clierr.FeatureUnavailable, "the observability module is not enabled on this server"},
-		"signed out":          {setup, answer{http.StatusUnauthorized, `{"message":"sign in"}`}, clierr.Unauthorized, "sign in"},
-		"a bodiless failure":  {setup, answer{http.StatusInternalServerError, ""}, clierr.ServerError, "the observability module returned 500"},
-		"no URL":              {setup, answer{http.StatusOK, `{}`}, clierr.ServerInvalid, "must be an http(s) URL"},
-		"a non-http URL":      {setup, answer{http.StatusOK, `{"queryUrl":"file:///etc/passwd"}`}, clierr.ServerInvalid, "must be an http(s) URL"},
-		"a URL with a login":  {setup, answer{http.StatusOK, `{"queryUrl":"http://user:pw@localhost:9098"}`}, clierr.ServerInvalid, "must be an http(s) URL"},
-		"a URL with a query":  {setup, answer{http.StatusOK, `{"queryUrl":"http://localhost:9098?x=1"}`}, clierr.ServerInvalid, "must be an http(s) URL"},
-		"unknown project":     {project, answer{http.StatusNotFound, `{"code":"PROJECT_NOT_FOUND","message":"project not found"}`}, "PROJECT_NOT_FOUND", "project not found"},
-		"unknown agent":       {agent, answer{http.StatusNotFound, `{"code":"AGENT_NOT_FOUND","message":"agent not found"}`}, "AGENT_NOT_FOUND", "agent not found"},
-		"an agent with no ID": {agent, answer{http.StatusOK, `{"metadata":{"name":"bot"}}`}, clierr.ServerInvalid, "no uid"},
+		"module not enabled": {answer{http.StatusNotFound, `{"message":"Not found"}`}, clierr.FeatureUnavailable, "the observability module is not enabled on this server"},
+		"a refused name":     {answer{http.StatusBadRequest, `{"error":"Bad Request","message":"project and agent names are required"}`}, clierr.Validation, "names are required"},
+		"signed out":         {answer{http.StatusUnauthorized, `{"message":"sign in"}`}, clierr.Unauthorized, "sign in"},
+		"no trace:read":      {answer{http.StatusForbidden, `{"message":"insufficient permissions"}`}, clierr.Forbidden, "insufficient permissions"},
+		"a bodiless failure": {answer{http.StatusInternalServerError, ""}, clierr.ServerError, "the observability module returned 500"},
+		"no URL":             {answer{http.StatusOK, `{}`}, clierr.ServerInvalid, "must be an http(s) URL"},
+		"a non-http URL":     {answer{http.StatusOK, targetBody("file:///etc/passwd")}, clierr.ServerInvalid, "must be an http(s) URL"},
+		"a URL with a login": {answer{http.StatusOK, targetBody("http://user:pw@localhost:9098")}, clierr.ServerInvalid, "must be an http(s) URL"},
+		"a URL with a query": {answer{http.StatusOK, targetBody("http://localhost:9098?x=1")}, clierr.ServerInvalid, "must be an http(s) URL"},
+		"unknown project":    {answer{http.StatusNotFound, `{"error":"Not Found","message":"project not found"}`}, clierr.NotFound, "project not found"},
+		"unknown agent":      {answer{http.StatusNotFound, `{"error":"Not Found","message":"agent not found"}`}, clierr.NotFound, "agent not found"},
+		"no IDs":             {answer{http.StatusOK, `{"queryUrl":"http://localhost:9098"}`}, clierr.ServerInvalid, "no project or agent ID"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newTraceServers(t)
-			s.answers[tc.path] = tc.answer
+			s.answers["/m/observability/target"] = tc.answer
 			f := traceFactory(t, s.amp.URL)
 			_, err := f.Traces(context.Background(), "triage", "bot")
 			var cerr clierr.CLIError
@@ -176,7 +177,7 @@ func TestTracesKeepsTheTokenFromAPlainHTTPRemoteQueryURL(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newTraceServers(t)
-			s.answers["/m/observability/setup"] = answer{http.StatusOK, fmt.Sprintf(`{"queryUrl":%q}`, queryURL)}
+			s.answers["/m/observability/target"] = answer{http.StatusOK, targetBody(queryURL)}
 			f := traceFactory(t, s.amp.URL)
 			// Anything sent to the named URL lands on the fake observability-query.
 			transport := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -223,7 +224,7 @@ func TestTracesFollowsNoRedirect(t *testing.T) {
 	}))
 	t.Cleanup(query.Close)
 	s := newTraceServers(t)
-	s.answers["/m/observability/setup"] = answer{http.StatusOK, fmt.Sprintf(`{"queryUrl":%q}`, query.URL)}
+	s.answers["/m/observability/target"] = answer{http.StatusOK, targetBody(query.URL)}
 	f := traceFactory(t, s.amp.URL)
 	f.HTTPClient = query.Client
 

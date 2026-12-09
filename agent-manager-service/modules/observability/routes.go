@@ -18,7 +18,9 @@ package observability
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -37,7 +39,7 @@ var (
 // controlSettings are the keys the control part reads.
 var controlSettings = []modkit.Setting{
 	{Key: "otlp-endpoint", Default: defaultOTLPEndpoint, Description: "The OTLP/HTTP base URL agents send traces to, without /v1/traces: the OTel collector's, as the Set up agent drawer shows it (GET /m/observability/setup). An http(s) URL with no login, query or fragment."},
-	{Key: "query-url", Default: defaultQueryURL, Description: "observability-query's URL as browsers and amctl reach it, where they read traces with the user's sign-in token (GET /m/observability/setup). A URL with no login, query or fragment: https, or http only when its host is this machine (localhost, a name ending in .localhost, or a loopback address). The module does not activate with plain http to another host."},
+	{Key: "query-url", Default: defaultQueryURL, Description: "observability-query's URL as browsers and amctl reach it, where they read traces with the user's sign-in token (GET /m/observability/setup and /target). A URL with no login, query or fragment: https, or http only when its host is this machine (localhost, a name ending in .localhost, or a loopback address). The module does not activate with plain http to another host."},
 }
 
 // baseURL is the URL setting key holds, or def when it is unset, with no
@@ -95,15 +97,63 @@ func agentSetup(config func(string) string) (AgentSetup, error) {
 	return AgentSetup{OTLPEndpoint: otlp, QueryURL: query}, nil
 }
 
+// TraceTarget is where one agent's traces are read, and the IDs the trace routes take.
+type TraceTarget struct {
+	QueryURL  string `json:"queryUrl"`
+	ProjectID string `json:"projectId"`
+	AgentID   string `json:"agentId"`
+}
+
 // observabilityControlRoutes mounts the module's routes for signed-in users.
 func observabilityControlRoutes(rt modkit.Runtime, setup AgentSetup) {
 	// Any signed-in user of the organization, as the Set up agent drawer needs.
 	rt.Handle(http.MethodGet, "/setup", "", setup.getSetup)
+	// Reading traces needs only the module's permission, not the core's project and agent reads.
+	rt.Handle(http.MethodGet, "/target", PermTracesRead, traceTargets{core: rt.Core, log: rt.Logger(), queryURL: setup.QueryURL}.get)
 }
 
 // getSetup serves GET /setup.
 func (s AgentSetup) getSetup(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s)
+}
+
+// traceTargets looks agents up by name for GET /target.
+type traceTargets struct {
+	core     func() modkit.CoreAPI
+	log      *slog.Logger
+	queryURL string
+}
+
+// get serves GET /target?project=&agent=: the named agent of the caller's organization; an unknown name answers 404.
+func (h traceTargets) get(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	projectName, agentName := r.URL.Query().Get("project"), r.URL.Query().Get("agent")
+	if projectName == "" || agentName == "" {
+		writeError(w, http.StatusBadRequest, "project and agent names are required")
+		return
+	}
+	orgID, core := modkit.OrgID(ctx), h.core()
+	project, err := core.GetProjectByName(ctx, orgID, projectName)
+	if err != nil {
+		h.lookupFailed(w, r, "project", err)
+		return
+	}
+	agent, err := core.GetAgentByName(ctx, orgID, project.Name, agentName)
+	if err != nil {
+		h.lookupFailed(w, r, "agent", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, TraceTarget{QueryURL: h.queryURL, ProjectID: project.ID, AgentID: agent.ID})
+}
+
+// lookupFailed answers 404 when what doesn't exist in the organization, else 500.
+func (h traceTargets) lookupFailed(w http.ResponseWriter, r *http.Request, what string, err error) {
+	if errors.Is(err, modkit.ErrNotFound) {
+		writeError(w, http.StatusNotFound, what+" not found")
+		return
+	}
+	h.log.ErrorContext(r.Context(), "observability: looking up an agent's traces failed", "what", what, "error", err)
+	writeError(w, http.StatusInternalServerError, "failed to look up the "+what)
 }
 
 // writeJSON writes v with status.

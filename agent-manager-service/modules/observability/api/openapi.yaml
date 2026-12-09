@@ -3,8 +3,8 @@ info:
   title: Observability module API
   description: |
     The observability module's control routes, under `/m/observability`. Trace content is never
-    served here: the console and amctl read traces from observability-query, at the query URL
-    `GET /setup` gives, with the Agent Manager sign-in token.
+    served here: the console and amctl read traces from observability-query, at the query URL and
+    with the IDs `GET /target` gives, with the Agent Manager sign-in token.
 
     The routes exist only while the module is active: they answer 404 before it is installed and
     after it is disabled.
@@ -42,6 +42,57 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /target:
+    get:
+      tags: [setup]
+      summary: Where one agent's traces are read
+      description: |
+        observability-query's URL (`query-url`) and the project and agent IDs its trace routes
+        take, for the agent the names give in the caller's organization. Needs only
+        `observability:trace:read`, the permission reading the traces needs.
+      operationId: getTraceTarget
+      parameters:
+        - name: project
+          in: query
+          required: true
+          description: The project's name.
+          schema:
+            type: string
+        - name: agent
+          in: query
+          required: true
+          description: The agent's name.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The query URL and the project and agent IDs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TraceTarget"
+        "400":
+          description: A name is missing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The caller lacks `observability:trace:read`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: |
+            The module is not active, or the organization has no such project or agent. The
+            module's own answer carries an `error` field.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
 components:
   securitySchemes:
@@ -82,6 +133,21 @@ components:
           format: uri
           description: observability-query's URL, where traces are read with the sign-in token.
           example: http://localhost:9098
+    TraceTarget:
+      type: object
+      required: [queryUrl, projectId, agentId]
+      properties:
+        queryUrl:
+          type: string
+          format: uri
+          description: observability-query's URL, where traces are read with the sign-in token.
+          example: http://localhost:9098
+        projectId:
+          type: string
+          description: The project's ID, as the trace routes take it.
+        agentId:
+          type: string
+          description: The agent's ID, as the trace routes take it.
     ErrorResponse:
       type: object
       required: [error, message]

@@ -272,15 +272,18 @@ func TestGatewaySpecMatchesRoutes(t *testing.T) {
 	}
 }
 
-// TestObservabilityRoutesAreAuthorized: GET /setup, the module's only route,
-// is for any signed-in user.
+// TestObservabilityRoutesAreAuthorized: GET /setup is for any signed-in user;
+// GET /target needs only the module's trace:read.
 func TestObservabilityRoutesAreAuthorized(t *testing.T) {
 	_, public, _ := mountedModule(t, observability.New())
 	perms := map[string][]rbac.Permission{}
 	for _, meta := range public {
 		perms[meta.Pattern] = meta.Perms
 	}
-	assert.Equal(t, map[string][]rbac.Permission{"GET /m/observability/setup": nil}, perms)
+	assert.Equal(t, map[string][]rbac.Permission{
+		"GET /m/observability/setup":  nil,
+		"GET /m/observability/target": {observability.TracesRead},
+	}, perms)
 }
 
 func TestObservabilitySpecMatchesRoutes(t *testing.T) {

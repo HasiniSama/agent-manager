@@ -20,57 +20,41 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { httpGET } from "../../shared/utils";
 import { getTraceSource } from "./traceAccess";
 
-vi.mock("../../shared/utils", async () => ({
+vi.mock("../../shared/utils", () => ({
   httpGET: vi.fn(),
   moduleBase: (module: string) => `/m/${module}`,
-  SERVICE_BASE: "/api/v1",
-  encodeRequired: (value: string) => encodeURIComponent(value),
 }));
 
 const SCOPE = { organization: "org", project: "proj", agent: "bot" };
 
-const ANSWERS: Record<string, unknown> = {
-  "/m/observability/setup": { otlpEndpoint: "http://localhost:4318", queryUrl: "http://localhost:9098" },
-  "/api/v1/projects/proj": { metadata: { name: "proj", uid: "p-1" } },
-  "/api/v1/agents/bot": { metadata: { name: "bot", uid: "a-1" } },
-};
+const TARGET = { queryUrl: "http://localhost:9098", projectId: "p-1", agentId: "a-1" };
 
 const mockGET = vi.mocked(httpGET);
 
-/** Answers each path from answers, and 404 to any other. */
-function answer(answers: Record<string, unknown>) {
-  mockGET.mockImplementation(async (path) => {
-    if (!(path in answers)) throw Object.assign(new Error("HTTP error! status: 404"), { status: 404 });
-    return new Response(JSON.stringify(answers[path]));
-  });
-}
-
 beforeEach(() => {
   mockGET.mockReset();
-  answer(ANSWERS);
+  mockGET.mockResolvedValue(new Response(JSON.stringify(TARGET)));
 });
 
 describe("getTraceSource", () => {
-  it("gives the query URL and the project's and agent's IDs", async () => {
-    await expect(getTraceSource(SCOPE, async () => "user-token")).resolves.toEqual({
-      queryUrl: "http://localhost:9098",
-      projectId: "p-1",
-      agentId: "a-1",
-    });
-    expect(mockGET).toHaveBeenCalledWith("/api/v1/agents/bot", {
-      searchParams: { project: "proj" },
+  it("asks the observability module, with the names and the token", async () => {
+    await expect(getTraceSource(SCOPE, async () => "user-token")).resolves.toEqual(TARGET);
+    expect(mockGET).toHaveBeenCalledTimes(1);
+    expect(mockGET).toHaveBeenCalledWith("/m/observability/target", {
+      searchParams: { project: "proj", agent: "bot" },
       token: "user-token",
     });
-    for (const [, params] of mockGET.mock.calls) expect(params.token).toBe("user-token");
   });
 
-  it.each(Object.keys(ANSWERS))("fails without %s", async (missing) => {
-    answer(Object.fromEntries(Object.entries(ANSWERS).filter(([path]) => path !== missing)));
-    await expect(getTraceSource(SCOPE)).rejects.toMatchObject({ status: 404 });
+  it("passes on httpGET's error", async () => {
+    const err = Object.assign(new Error("HTTP error! status: 404"), { status: 404 });
+    mockGET.mockRejectedValue(err);
+    await expect(getTraceSource(SCOPE)).rejects.toBe(err);
   });
 
-  it("fails when an ID is missing", async () => {
-    answer({ ...ANSWERS, "/api/v1/agents/bot": { metadata: { name: "bot" } } });
-    await expect(getTraceSource(SCOPE)).rejects.toThrow("no ID");
+  it.each(Object.keys(TARGET))("fails without %s", async (missing) => {
+    const partial = Object.fromEntries(Object.entries(TARGET).filter(([key]) => key !== missing));
+    mockGET.mockResolvedValue(new Response(JSON.stringify(partial)));
+    await expect(getTraceSource(SCOPE)).rejects.toThrow("no query URL or ID");
   });
 });

@@ -16,9 +16,7 @@
  * under the License.
  */
 
-import { getAgent } from "../../acp-core/apis/agents";
-import { getProject } from "../../acp-core/apis/projects";
-import { getAgentSetup } from "./setup";
+import { httpGET, moduleBase } from "../../shared/utils";
 
 /** The agent whose traces are read, by name. */
 export interface TraceScope {
@@ -40,19 +38,19 @@ export type TraceAccess = TraceSource & { token?: string };
 /** Gives the calls of one agent their access. */
 export type TraceReader = () => Promise<TraceAccess>;
 
-/** Looks up where scope's traces are read, and its project and agent IDs. */
+/** Asks the observability module where scope's traces are read, and their IDs. */
 export async function getTraceSource(
   scope: TraceScope,
   getToken?: () => Promise<string>,
 ): Promise<TraceSource> {
-  const names = { orgName: scope.organization, projName: scope.project, agentName: scope.agent };
-  const [setup, project, agent] = await Promise.all([
-    getAgentSetup(getToken),
-    getProject(names, getToken),
-    getAgent(names, getToken),
-  ]);
-  const projectId = project.metadata.uid;
-  const agentId = agent.metadata.uid;
-  if (!projectId || !agentId) throw new Error("The project or agent has no ID");
-  return { queryUrl: setup.queryUrl, projectId, agentId };
+  const token = getToken ? await getToken() : undefined;
+  const res = await httpGET(`${moduleBase("observability")}/target`, {
+    searchParams: { project: scope.project, agent: scope.agent },
+    token,
+  });
+  const { queryUrl, projectId, agentId }: Partial<TraceSource> = await res.json();
+  if (!queryUrl || !projectId || !agentId) {
+    throw new Error("The observability module gave no query URL or ID");
+  }
+  return { queryUrl, projectId, agentId };
 }

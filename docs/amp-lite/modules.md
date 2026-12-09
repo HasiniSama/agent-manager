@@ -457,7 +457,7 @@ The `ai-gateway` module runs on this contract alone. What it does as a module, i
 
 The `observability` module is split as the AI Gateway is: the binary holds only its control part, and its data plane, `amp-observability`, runs outside it and links only `pkg/` and the module's own data-plane packages, never the core or the control part ([Traces](observability.md)). The control part:
 
-- serves `GET /setup` (where agents send spans and where observability-query is);
+- serves `GET /setup` (where agents send spans and where observability-query is) and `GET /target` (observability-query's address and an agent's IDs, by name, for readers with only `trace:read`);
 - declares observability-query as a required service workload with the scopes `traces.delete` and `health.report`; the collector sends no heartbeat, so it isn't declared, and its Health names it from observability-query's report;
 - queues a delete of a deleted agent's spans on `agent.deleted`, in its own table, which observability-query leases (`/internal/deletes/lease` and `/internal/deletes/done`) and runs as the store's cleaner login;
 - keeps observability-query's last report (`/internal/report`) and shows the newest in its Health.

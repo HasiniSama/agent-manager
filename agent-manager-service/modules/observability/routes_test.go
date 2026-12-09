@@ -17,9 +17,70 @@
 package observability
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/wso2/agent-manager/agent-manager-service/modkit"
 )
+
+// namedCore holds one project and agent of org-1 by name; err fails every lookup.
+type namedCore struct {
+	modkit.CoreAPI
+	err error
+}
+
+func (c namedCore) GetProjectByName(ctx context.Context, orgID, name string) (modkit.Project, error) {
+	if c.err != nil {
+		return modkit.Project{}, c.err
+	}
+	if orgID != "org-1" || modkit.OrgID(ctx) != orgID || name != "triage" {
+		return modkit.Project{}, modkit.ErrNotFound
+	}
+	return modkit.Project{ID: "p-1", Name: name}, nil
+}
+
+func (c namedCore) GetAgentByName(_ context.Context, orgID, project, name string) (modkit.Agent, error) {
+	if orgID != "org-1" || project != "triage" || name != "bot" {
+		return modkit.Agent{}, modkit.ErrNotFound
+	}
+	return modkit.Agent{ID: "a-1", ProjectID: "p-1", Name: name}, nil
+}
+
+func TestTraceTargetLooksTheAgentUp(t *testing.T) {
+	get := func(core modkit.CoreAPI, query string) (int, string) {
+		h := traceTargets{core: func() modkit.CoreAPI { return core }, log: slog.New(slog.DiscardHandler), queryURL: "https://traces.example.com"}
+		req := httptest.NewRequest(http.MethodGet, "/target?"+query, nil)
+		rec := httptest.NewRecorder()
+		h.get(rec, req.WithContext(modkit.WithOrgID(req.Context(), "org-1")))
+		return rec.Code, rec.Body.String()
+	}
+	code, body := get(namedCore{}, "project=triage&agent=bot")
+	var got TraceTarget
+	if err := json.Unmarshal([]byte(body), &got); code != http.StatusOK || err != nil ||
+		got != (TraceTarget{QueryURL: "https://traces.example.com", ProjectID: "p-1", AgentID: "a-1"}) {
+		t.Errorf("known names: %d %s", code, body)
+	}
+	for query, want := range map[string]int{
+		"project=triage":           http.StatusBadRequest,
+		"agent=bot":                http.StatusBadRequest,
+		"project=nosuch&agent=bot": http.StatusNotFound,
+		"project=triage&agent=x":   http.StatusNotFound,
+	} {
+		if code, body := get(namedCore{}, query); code != want {
+			t.Errorf("%s: %d %s, want %d", query, code, body, want)
+		}
+	}
+	code, body = get(namedCore{err: errors.New("db down: s3cret")}, "project=triage&agent=bot")
+	if code != http.StatusInternalServerError || strings.Contains(body, "s3cret") {
+		t.Errorf("a failed lookup: %d %s, want 500 without the cause", code, body)
+	}
+}
 
 func TestAgentSetupReadsBothURLs(t *testing.T) {
 	got, err := agentSetup(func(string) string { return "" })

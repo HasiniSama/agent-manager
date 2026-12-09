@@ -31,6 +31,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -62,12 +63,27 @@ import (
 
 const tracesReadScope = obsproto.UserTracesScope
 
-// obsOrg is an organization signed in with the module's permission (full)
-// and without it (limited), with the project and agent withAgents gives it.
+// obsOrg is an organization signed in with the module's permission (full),
+// without it (limited) and with only it (reader), with the project and agent
+// withAgents gives it.
 type obsOrg struct {
-	id, handle         string
-	projectID, agentID string
-	full, limited      http.Handler
+	id, handle            string
+	projectID, agentID    string
+	full, limited, reader http.Handler
+}
+
+// onlyScopes signs in to an organization with exactly scopes.
+func onlyScopes(org, handle string, scopes ...string) jwtassertion.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			claims := &jwtassertion.TokenClaims{
+				Sub: "trace-reader", Scope: strings.Join(scopes, " "), OuId: org, OuHandle: handle,
+				RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+			}
+			ctx := jwtassertion.ContextWithJWT(jwtassertion.ContextWithTokenClaimsAndScope(r.Context(), claims), "test-token")
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
 }
 
 // obsWorld is the observability module on the integration database, not yet
@@ -102,6 +118,7 @@ func newObsWorld(t *testing.T) obsWorld {
 		o := obsOrg{id: id, handle: "obs-" + id[len(id)-8:]}
 		o.full = api.MakeHTTPHandlerWithModules(params(moduleAuth(o.id, o.handle, tracesReadScope)), nil, nil, host)
 		o.limited = api.MakeHTTPHandlerWithModules(params(moduleAuth(o.id, o.handle)), nil, nil, host)
+		o.reader = api.MakeHTTPHandlerWithModules(params(onlyScopes(o.id, o.handle, tracesReadScope)), nil, nil, host)
 		return o
 	}
 	w := obsWorld{host: host, db: database, a: newOrg(), b: newOrg()}
@@ -199,6 +216,35 @@ func TestObservabilitySetup(t *testing.T) {
 	require.NoError(t, w.host.Disable(ctx, observability.Name))
 	code, _ = w.call(t, w.a.full, http.MethodGet, "/m/observability/setup", nil)
 	assert.Equal(t, http.StatusNotFound, code, "after disable")
+}
+
+// TestObservabilityTraceTarget: GET /target gives a user with only trace:read
+// the query URL and their own organization's IDs for the names, though both
+// organizations share them; without trace:read it is refused.
+func TestObservabilityTraceTarget(t *testing.T) {
+	w := newObsWorld(t)
+	_, err := w.host.Install(context.Background(), observability.Name, false)
+	require.NoError(t, err)
+	w.withAgents(t)
+	target := "/m/observability/target?project=" + obsProject + "&agent=" + obsAgent
+
+	code, body := w.call(t, w.a.limited, http.MethodGet, target, nil)
+	assert.Equal(t, http.StatusForbidden, code, "without trace:read: "+string(body))
+	for path, want := range map[string]int{
+		"/m/observability/target?project=nosuch&agent=" + obsAgent:        http.StatusNotFound,
+		"/m/observability/target?project=" + obsProject + "&agent=nosuch": http.StatusNotFound,
+		"/m/observability/target?project=" + obsProject:                   http.StatusBadRequest,
+	} {
+		code, body := w.call(t, w.a.reader, http.MethodGet, path, nil)
+		assert.Equal(t, want, code, path+": "+string(body))
+	}
+	for _, o := range []obsOrg{w.a, w.b} {
+		code, body := w.call(t, o.reader, http.MethodGet, target, nil)
+		require.Equal(t, http.StatusOK, code, string(body))
+		var got observability.TraceTarget
+		require.NoError(t, json.Unmarshal(body, &got))
+		assert.Equal(t, observability.TraceTarget{QueryURL: "http://localhost:9098", ProjectID: o.projectID, AgentID: o.agentID}, got)
+	}
 }
 
 // signIn signs an admin of o in with file login and returns their token.
