@@ -32,7 +32,7 @@ Both add [`docker-compose.observability.yml`](../../deployments/standalone/docke
 | `otel-collector` | Receives spans over OTLP/HTTP on `http://localhost:4318` (`AMP_OTLP_PORT`, on `127.0.0.1` only); on a first start, restarts until amp-observer has the keys |
 | `clickhouse` | The bundled trace store, on internal networks only |
 
-`observability-init` runs on every start and keeps what an earlier run generated, so the passwords stay valid. Running containers keep the files they started with: after changing a setting, run `make down`, then the command you started with, with the same options (for example `make up-observability STORE=own`). The bundled ClickHouse needs Docker Engine 26 or later (it mounts one file of a volume with `subpath`).
+`observability-init` runs on every start and keeps what an earlier run generated, so the passwords stay valid. After changing a setting, run the command you started with again, with the same options (for example `make up-observability STORE=own`); after changing `MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE` for the bundled ClickHouse, run `make down` first. The bundled ClickHouse needs Docker Engine 26 or later (it mounts one file of a volume with `subpath`).
 
 `make smoke-observability` checks a running stack; `make smoke-observability KEY_CHECKS=1` also checks the keys with `amp-api` down and through a signing key rotation (about 3 minutes; it stops and recreates `amp-api`). With your own ClickHouse, `STORE_CONTAINER=<its container>` lets it count spans there with `clickhouse-client` as that container's default user; otherwise it skips those checks.
 
@@ -179,7 +179,7 @@ amp-observer answers browsers only from the origins in `query.allowed-origins` (
 
 ### With an identity provider
 
-With file login there is nothing to set. When users sign in with an identity provider (`auth.mode: idp` in `amp.yaml`), give amp-observer its address too, in `.env`, then run `docker compose up -d` and `docker compose restart amp-api amp-observer`. For the bundled ThunderID:
+With file login there is nothing to set. When users sign in with an identity provider (`auth.mode: idp` in `amp.yaml`), give amp-observer its address too, in `.env`, then run `docker compose up -d` and `docker compose restart amp-api`. For the bundled ThunderID:
 
 ```bash
 MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL=http://thunder:8080/oauth2/jwks

@@ -85,7 +85,7 @@ On Agent Manager's machine, only agents and browsers on that machine can reach o
 
 1. Put an https proxy in front of it, as [on another machine](#on-another-machine).
 2. Click **Edit** and type the proxy's address as the Public URL.
-3. If people don't open the console at `http://localhost:9000`, add its address to `.env`, and run `docker compose up -d` and `docker compose restart amp-observer`:
+3. If people don't open the console at `http://localhost:9000`, add its address to `.env`, and run `docker compose up -d`:
 
    ```bash
    MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS=https://agent-manager.example.com
@@ -104,7 +104,7 @@ Click **Reconfigure**. The old credential stops working at once.
 
 ### Move it to another ClickHouse
 
-Change the address in `.env`, put an admin login back, and run `docker compose up -d` and `docker compose restart otel-collector amp-observer`. Traces in the old ClickHouse stay there.
+Change the address in `.env`, put an admin login back, and run `docker compose up -d`. Traces in the old ClickHouse stay there.
 
 ### Remove it
 
