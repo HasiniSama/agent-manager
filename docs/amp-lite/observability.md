@@ -189,9 +189,10 @@ With file login there is nothing to set. When users sign in with an identity pro
 ```bash
 MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL=http://thunder:8080/oauth2/jwks
 MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER=http://thunder.amp.localhost:8080
+MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE=urn:wso2:amp,localhost,amp-api-client,amp-console-client,amctl,am-mcp
 ```
 
-For another provider, set its own, and `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE` to what `idp.audience` is in `amp.yaml`. Use https beyond one machine.
+These are the audiences `amp-api` accepts from the bundled ThunderID; if you set `IDP_CLIENT_ID` or `AMP_CONSOLE_CLIENT_ID`, put those in place of `amp-api-client` and `amp-console-client`. For another provider, set its own, and `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE` to what `idp.audience` is in `amp.yaml`. Use https beyond one machine.
 
 ## How the key is checked
 
