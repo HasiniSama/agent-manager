@@ -400,18 +400,31 @@ func TestMonitorLifecycle(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.call(t, orgA, dev, http.MethodGet, monitorURL("quality", ""), nil, nil))
 }
 
-// raceMonitorWrite runs sql once inside the next write to a monitor, as a request that commits just before it.
-func raceMonitorWrite(t *testing.T, db *gorm.DB, sql string, args ...any) {
+// raceWrite calls race once inside the next write to table, on that write's connection,
+// as a request that commits just before it. register is a gorm callback's Register.
+func raceWrite(t *testing.T, register func(string, func(*gorm.DB)) error, table string, race func(context.Context, gorm.ConnPool)) {
 	t.Helper()
 	var once sync.Once
-	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:race:"+uuid.NewString(), func(tx *gorm.DB) {
-		if tx.Statement.Table == monitorsTable {
-			once.Do(func() {
-				_, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context, sql, args...)
-				assert.NoError(t, err)
-			})
+	require.NoError(t, register("test:race:"+uuid.NewString(), func(tx *gorm.DB) {
+		if tx.Statement.Table == table {
+			once.Do(func() { race(tx.Statement.Context, tx.Statement.ConnPool) })
 		}
 	}))
+}
+
+// execSQL is a race that runs statements.
+func execSQL(t *testing.T, stmts ...[]any) func(context.Context, gorm.ConnPool) {
+	return func(ctx context.Context, conn gorm.ConnPool) {
+		for _, st := range stmts {
+			_, err := conn.ExecContext(ctx, st[0].(string), st[1:]...)
+			assert.NoError(t, err)
+		}
+	}
+}
+
+// stopMonitor is a race: the monitor is stopped.
+func stopMonitor(t *testing.T, id string) func(context.Context, gorm.ConnPool) {
+	return execSQL(t, []any{"UPDATE " + monitorsTable + " SET next_run_at = NULL WHERE id = ?", id})
 }
 
 // TestMonitorChangeKeepsAStop: a PATCH racing a stop leaves the monitor stopped.
@@ -421,7 +434,7 @@ func TestMonitorChangeKeepsAStop(t *testing.T) {
 	require.Equal(t, http.StatusCreated, w.call(t, orgA, dev, http.MethodPost, monitorsURL, futureMonitor("quality", eval("accuracy", "Accuracy", nil)), &m))
 	require.NotNil(t, m.NextRunTime)
 
-	raceMonitorWrite(t, w.db, "UPDATE "+monitorsTable+" SET next_run_at = NULL WHERE id = ?", m.ID)
+	raceWrite(t, w.db.Callback().Update().Before("gorm:update").Register, monitorsTable, stopMonitor(t, m.ID))
 	require.Equal(t, http.StatusOK, w.call(t, orgA, dev, http.MethodPatch, monitorURL("quality", ""), map[string]any{"displayName": "Q", "intervalMinutes": 15}, &m))
 	assert.Equal(t, "Suspended", m.Status, "the change did not undo the stop")
 	assert.Nil(t, m.NextRunTime)
@@ -475,7 +488,7 @@ func TestPastMonitorRunsAgainOnlyWhenItsWorkChanges(t *testing.T) {
 	}
 
 	require.Equal(t, http.StatusOK, patch(map[string]any{"samplingRate": 0.25}))
-	raceMonitorWrite(t, w.db, "UPDATE "+monitorsTable+" SET next_run_at = NULL WHERE id = ?", m.ID)
+	raceWrite(t, w.db.Callback().Update().Before("gorm:update").Register, monitorsTable, stopMonitor(t, m.ID))
 	require.Equal(t, http.StatusOK, patch(map[string]any{"displayName": "Raced"}))
 	assert.False(t, queued(), "a rename racing the run doesn't queue the window again")
 
@@ -600,4 +613,15 @@ func TestEvaluatorInUseIsKept(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, w.call(t, orgA, admin, http.MethodDelete, monitorURL("quality", ""), nil, nil))
 	assert.Equal(t, http.StatusNoContent, w.call(t, orgA, admin, http.MethodDelete, "/evaluators/used", nil, nil))
 	assert.Equal(t, http.StatusNotFound, w.call(t, orgA, admin, http.MethodGet, "/evaluators/used", nil, nil))
+
+	// A monitor saved just before the delete keeps its evaluator.
+	require.Equal(t, http.StatusCreated, w.call(t, orgA, admin, http.MethodPost, "/evaluators", judgeBody("Used"), nil))
+	monitorID, now := uuid.NewString(), dbx.Now()
+	raceWrite(t, w.db.Callback().Delete().Before("gorm:delete").Register, evaluatorsTable, execSQL(t,
+		[]any{"INSERT INTO " + monitorsTable + " (id, org_id, project_id, agent_id, name, display_name, description, kind, interval_minutes, sampling_ppm, created_by, created_at, updated_at)" +
+			" VALUES (?, ?, 'p', ?, 'late', 'Late', '', 'future', 60, 1000000, 'u', ?, ?)", monitorID, orgA, agent1, now, now},
+		[]any{"INSERT INTO " + monitorEvaluatorsTable + " (org_id, monitor_id, sort_order, identifier, display_name, config) VALUES (?, ?, 0, 'used', 'Used', '{}')", orgA, monitorID},
+	))
+	assert.Equal(t, http.StatusConflict, w.call(t, orgA, admin, http.MethodDelete, "/evaluators/used", nil, nil))
+	assert.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodGet, "/evaluators/used", nil, nil))
 }

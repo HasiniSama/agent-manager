@@ -362,24 +362,39 @@ func (e evaluation) deleteEvaluator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	modkit.AuditResource(ctx, "evaluator", row.ID, row.Identifier)
-	var users []string
-	if err := e.db().WithContext(ctx).Table(monitorsTable+" m").
-		Joins("JOIN "+monitorEvaluatorsTable+" me ON me.org_id = m.org_id AND me.monitor_id = m.id").
-		Where("me.org_id = ? AND me.identifier = ?", row.OrgID, row.Identifier).
-		Distinct().Order("m.name").Pluck("m.name", &users).Error; err != nil {
-		e.fail(w, r, "deleting the evaluator", err)
+	// One statement, so a monitor saved after a separate check can't be left naming a deleted evaluator.
+	res := e.db().WithContext(ctx).Where("org_id = ? AND id = ?", row.OrgID, row.ID).
+		Where(notInUse, row.OrgID, row.Identifier).Delete(&evaluatorRow{})
+	if res.Error != nil {
+		e.fail(w, r, "deleting the evaluator", res.Error)
 		return
 	}
-	if len(users) > 0 {
-		writeError(w, http.StatusConflict, "the evaluator is used by monitors: "+strings.Join(users, ", "))
-		return
-	}
-	if err := e.db().WithContext(ctx).Where("org_id = ? AND id = ?", row.OrgID, row.ID).Delete(&evaluatorRow{}).Error; err != nil {
-		e.fail(w, r, "deleting the evaluator", err)
+	if res.RowsAffected == 0 {
+		e.refuseInUse(w, r, row, "the evaluator can't be deleted")
 		return
 	}
 	auditEvaluator(r, row)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// notInUse is true when no monitor of the organization names the evaluator; it takes the org ID and identifier.
+const notInUse = "NOT EXISTS (SELECT 1 FROM " + monitorEvaluatorsTable + " me WHERE me.org_id = ? AND me.identifier = ?)"
+
+// refuseInUse answers a write notInUse stopped: 409 naming the monitors, or 404 when the evaluator is gone.
+func (e evaluation) refuseInUse(w http.ResponseWriter, r *http.Request, row evaluatorRow, conflict string) {
+	var users []string
+	err := e.db().WithContext(r.Context()).Table(monitorsTable+" m").
+		Joins("JOIN "+monitorEvaluatorsTable+" me ON me.org_id = m.org_id AND me.monitor_id = m.id").
+		Where("me.org_id = ? AND me.identifier = ?", row.OrgID, row.Identifier).
+		Distinct().Order("m.name").Pluck("m.name", &users).Error
+	switch {
+	case err != nil:
+		e.fail(w, r, "reading the evaluator's monitors", err)
+	case len(users) == 0:
+		writeError(w, http.StatusNotFound, "evaluator not found")
+	default:
+		writeError(w, http.StatusConflict, conflict+" while monitors use it: "+strings.Join(users, ", "))
+	}
 }
 
 // mayWrite refuses, with 403, a caller writing a code evaluator without evaluator:write_code.
