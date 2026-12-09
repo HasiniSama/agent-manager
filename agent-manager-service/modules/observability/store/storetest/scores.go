@@ -42,6 +42,7 @@ type NewScoreStore func(t *testing.T) ScoreBackend
 func RunScores(t *testing.T, newStore NewScoreStore) {
 	t.Run("WriteThenRead", func(t *testing.T) { testScoresWriteThenRead(t, newStore) })
 	t.Run("WritingAgainReplaces", func(t *testing.T) { testScoresReplace(t, newStore) })
+	t.Run("RewriteOnAnotherDayReplaces", func(t *testing.T) { testScoresRewriteOnAnotherDay(t, newStore) })
 	t.Run("OrgsWithCollidingIDsAreIsolated", func(t *testing.T) { testScoresOrgIsolation(t, newStore) })
 	t.Run("EmptyOrgIsRejected", func(t *testing.T) { testScoresEmptyOrg(t, newStore) })
 	t.Run("SkippedIsNotZero", func(t *testing.T) { testScoresSkipped(t, newStore) })
@@ -227,6 +228,25 @@ func testScoresReplace(t *testing.T, newStore NewScoreStore) {
 	again := traceScore("m1", "r6", "Quality", "t1", at, val(0.3))
 	write(t, b, sc, again)
 	sameScores(t, "TraceScores after a skip and a value", traceScores(t, b, sc, "t1")[:1], []store.Score{again})
+}
+
+// testScoresRewriteOnAnotherDay: a score written again with its trace start a day later is still one score.
+func testScoresRewriteOnAnotherDay(t *testing.T, newStore NewScoreStore) {
+	b := newStore(t)
+	ctx := context.Background()
+	sc := scoreScope("org-a")
+	before, after := monday.Add(23*time.Hour), monday.Add(25*time.Hour)
+	write(t, b, sc, traceScore("m1", "r1", "Quality", "t1", before, val(0.2)))
+	newest := traceScore("m1", "r1", "Quality", "t1", after, val(0.9))
+	write(t, b, sc, newest)
+	sameScores(t, "TraceScores", traceScores(t, b, sc, "t1"), []store.Score{newest})
+	sameScores(t, "RunScores", runScores(t, b, sc, "r1"), []store.Score{newest})
+	both := store.MonitorScoreQuery{MonitorID: "m1", StartTime: before.Add(-time.Hour), EndTime: after.Add(time.Hour)}
+	sum, err := b.Scores.MonitorSummary(ctx, sc, both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameSummary(t, "MonitorSummary over both days", sum, []store.EvaluatorSummary{{Evaluator: "Quality", Level: store.LevelTrace, Count: 1, Mean: val(0.9)}})
 }
 
 // testScoresOrgIsolation: two orgs hold scores with the same project, agent,
