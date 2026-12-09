@@ -40,6 +40,8 @@ const (
 	ScopeTracesDelete = "traces.delete"
 	// ScopeHealthReport is observability-query's: it reports the store's health.
 	ScopeHealthReport = "health.report"
+	// ScopeRunsExecute is observability-query's: it leases monitor runs and reports them.
+	ScopeRunsExecute = "runs.execute"
 )
 
 // The module's internal routes for observability-query, under the module's
@@ -52,6 +54,11 @@ const (
 	PathDone       = "/deletes/done"
 	EndpointReport = "report"
 	PathReport     = "/report"
+
+	EndpointRunsLease  = "runs-lease"
+	PathRunsLease      = "/runs/lease"
+	EndpointRunsReport = "runs-report"
+	PathRunsReport     = "/runs/report"
 )
 
 // MaxLease is the most delete tasks one lease returns.
@@ -108,3 +115,94 @@ const (
 	ErrorUnreachable = "unreachable"
 	ErrorTimeout     = "timeout"
 )
+
+// RunLeaseRequest asks for the oldest pending run. With RunID and LeaseID it
+// extends the lease the caller holds on that run instead.
+type RunLeaseRequest struct {
+	RunID   string `json:"runId,omitempty"`
+	LeaseID string `json:"leaseId,omitempty"`
+}
+
+// RunLeaseResponse is the run leased, or null when none is waiting.
+type RunLeaseResponse struct {
+	Run *RunLease `json:"run"`
+}
+
+// RunLease is a monitor run to score: the traces of one agent in one window,
+// with the evaluators to run on them. The caller reports it under LeaseID
+// before LeaseExpires, or asks again with RunID and LeaseID to hold it longer.
+type RunLease struct {
+	ID           string    `json:"id"`
+	LeaseID      string    `json:"leaseId"`
+	Attempt      int       `json:"attempt"`
+	LeaseExpires time.Time `json:"leaseExpires"`
+	// Deadline is when the run fails if it hasn't been reported.
+	Deadline time.Time `json:"deadline"`
+	// OrgID, ProjectID and AgentID are the only traces the run may read.
+	OrgID      string    `json:"orgId"`
+	ProjectID  string    `json:"projectId"`
+	AgentID    string    `json:"agentId"`
+	MonitorID  string    `json:"monitorId"`
+	TraceStart time.Time `json:"traceStart"`
+	TraceEnd   time.Time `json:"traceEnd"`
+	// SamplingRate is the share of the window's traces to score, above 0 and at most 1.
+	SamplingRate float64        `json:"samplingRate"`
+	Evaluators   []RunEvaluator `json:"evaluators"`
+	// Judge is the organization's judge connection, sent only when an evaluator is an LLM judge.
+	Judge *JudgeConnection `json:"judge,omitempty"`
+}
+
+// RunEvaluator is one evaluator of a run. A built-in one runs from the
+// library by Identifier; a custom one runs Source.
+type RunEvaluator struct {
+	// Name is the evaluator's name in the monitor; scores and totals use it.
+	Name       string `json:"name"`
+	Identifier string `json:"identifier"`
+	Builtin    bool   `json:"builtin"`
+	// Kind is code or llm_judge.
+	Kind string `json:"kind"`
+	// Level is trace, agent or llm: what one score is for.
+	Level string `json:"level"`
+	// Source is a custom evaluator's Python code or judge prompt.
+	Source string `json:"source,omitempty"`
+	// Config is the evaluator's settings; a judge's empty model is the judge connection's.
+	Config map[string]any `json:"config"`
+}
+
+// JudgeConnection is where LLM judges send their prompts.
+type JudgeConnection struct {
+	BaseURL string `json:"baseUrl"`
+	Model   string `json:"model"`
+	APIKey  string `json:"apiKey,omitempty"`
+}
+
+// Run states a report may give.
+const (
+	RunSuccess = "success"
+	RunFailed  = "failed"
+)
+
+// RunReport ends a run the caller holds under LeaseID. It carries totals
+// only: no score, trace or explanation of its own.
+type RunReport struct {
+	RunID   string `json:"runId"`
+	LeaseID string `json:"leaseId"`
+	// State is RunSuccess or RunFailed.
+	State string `json:"state"`
+	// Error says what failed, for a failed run or a run that scored only some traces.
+	Error  string     `json:"error,omitempty"`
+	Totals []RunTotal `json:"totals"`
+}
+
+// RunTotal is a run's totals for one of its evaluators.
+type RunTotal struct {
+	// Evaluator is the evaluator's Name in the run.
+	Evaluator string `json:"evaluator"`
+	Level     string `json:"level"`
+	// Total counts every trace or span the evaluator was given, skipped and failed ones included.
+	Total   int `json:"total"`
+	Skipped int `json:"skipped"`
+	Failed  int `json:"failed"`
+	// Mean is the mean score, from 0 to 1, of the ones scored; null when none was.
+	Mean *float64 `json:"mean"`
+}

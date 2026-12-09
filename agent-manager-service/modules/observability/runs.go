@@ -29,8 +29,13 @@ const (
 	runTotalsTable = "mod_observability_run_totals"
 )
 
-// runFailed is the state of a run that ended in an error; the others are pending, running and success.
-const runFailed = "failed"
+// A run's states: made and waiting, leased to observability-query, and how it ended.
+const (
+	runPending = "pending"
+	runRunning = "running"
+	runSuccess = "success"
+	runFailed  = "failed"
+)
 
 // runRow is one run of a monitor over one window. evaluators is the monitor's evaluators when the run was made.
 type runRow struct {

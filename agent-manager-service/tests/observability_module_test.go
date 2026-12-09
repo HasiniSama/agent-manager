@@ -387,7 +387,7 @@ func TestObservabilityQueryWorkload(t *testing.T) {
 		Wl    string `json:"wl"`
 	}
 	require.NoError(t, json.Unmarshal(payload, &claims))
-	assert.Equal(t, obsproto.ScopeTracesDelete+" "+obsproto.ScopeHealthReport, claims.Scope)
+	assert.Equal(t, obsproto.ScopeTracesDelete+" "+obsproto.ScopeHealthReport+" "+obsproto.ScopeRunsExecute, claims.Scope)
 	assert.Equal(t, observability.QueryWorkload, claims.Wl)
 
 	h, err = w.host.Health(ctx, observability.Name)
