@@ -174,7 +174,8 @@ func (r ApiSetJudgeConnectionRequest) Execute() (*JudgeConnectionResponse, *http
 SetJudgeConnection Set the judge connection
 
 Sets the address and model the organization's LLM judges call. A body with `apiKey`
-replaces the stored key; one without it keeps the stored key. The key is kept in the
+replaces the stored key; one without it keeps the stored key, and is refused (400) if the
+address moves to another scheme, host or port. The key is kept in the
 module's secret store, and is never returned, logged or recorded in the audit trail. Needs
 `observability:judge:manage`, which only Agent Manager Admin has.
 

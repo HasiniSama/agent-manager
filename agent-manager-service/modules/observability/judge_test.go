@@ -17,13 +17,19 @@
 package observability
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/obsproto"
 )
 
 // judgeKey is a key the tests look for wherever it must not be.
@@ -77,6 +83,56 @@ func TestJudgeConnection(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.call(t, orgA, judge, http.MethodPut, "/judge-connection", judgeBodyWithKey(judgeKey+"-2"), nil))
 	assert.Equal(t, judgeKey+"-2", w.secrets.m[orgA+"/"+judgeKeyPath])
 	assert.NotContains(t, w.logs.String(), judgeKey)
+}
+
+// TestJudgeKeyStaysWithItsHost: a change without a key may move the address
+// only within its scheme, host and port; elsewhere the key must be sent again.
+func TestJudgeKeyStaysWithItsHost(t *testing.T) {
+	w := newEvalWorld(t)
+	judge := grants(PermJudgeManage)
+	require.Equal(t, http.StatusOK, w.call(t, orgA, judge, http.MethodPut, "/judge-connection", judgeBodyWithKey(judgeKey), nil))
+	for _, url := range []string{"https://evil.example.com/v1", "http://llm.example.com/v1", "https://llm.example.com:8443/v1", "https://llm.example.com.evil.io/v1"} {
+		rec := w.raw(t, orgA, judge, http.MethodPut, "/judge-connection", map[string]any{"baseUrl": url, "model": "m"})
+		assert.Equal(t, http.StatusBadRequest, rec.Code, url)
+		assert.Contains(t, rec.Body.String(), "apiKey is required", url)
+	}
+	var got JudgeConnectionResponse
+	require.Equal(t, http.StatusOK, w.call(t, orgA, judge, http.MethodGet, "/judge-connection", nil, &got))
+	assert.Equal(t, "https://llm.example.com/v1", got.BaseURL, "nothing changed")
+
+	for _, url := range []string{"https://LLM.example.com/v2", "https://llm.example.com:443/v1"} {
+		require.Equal(t, http.StatusOK, w.call(t, orgA, judge, http.MethodPut, "/judge-connection", map[string]any{"baseUrl": url, "model": "m"}, &got), url)
+		assert.True(t, got.HasAPIKey, url)
+	}
+	require.Equal(t, http.StatusOK, w.call(t, orgA, judge, http.MethodPut, "/judge-connection",
+		map[string]any{"baseUrl": "https://other.example.com/v1", "model": "m", "apiKey": judgeKey + "-other"}, &got))
+	assert.Equal(t, judgeKey+"-other", w.secrets.m[orgA+"/"+judgeKeyPath], "with its key, the address may move")
+
+	// Without a stored key there is nothing to keep.
+	require.Equal(t, http.StatusOK, w.call(t, orgB, judge, http.MethodPut, "/judge-connection", map[string]any{"baseUrl": "http://a.example.com", "model": "m"}, nil))
+	assert.Equal(t, http.StatusOK, w.call(t, orgB, judge, http.MethodPut, "/judge-connection", map[string]any{"baseUrl": "http://b.example.com", "model": "m"}, nil))
+}
+
+// TestJudgeConnectionLogsWithoutItsKey: a judge connection, or a lease that
+// holds one, logs and prints without the key; only its JSON carries it.
+func TestJudgeConnectionLogsWithoutItsKey(t *testing.T) {
+	conn := obsproto.JudgeConnection{BaseURL: "https://llm.example.com/v1", Model: "m", APIKey: judgeKey}
+	lease := obsproto.RunLease{ID: "run-1", Judge: &conn}
+	var buf bytes.Buffer
+	for _, h := range []slog.Handler{slog.NewJSONHandler(&buf, nil), slog.NewTextHandler(&buf, nil)} {
+		slog.New(h).Info("lease", "judge", conn, "judgePtr", &conn, "lease", lease, "leasePtr", &lease,
+			"response", obsproto.RunLeaseResponse{Run: &lease})
+	}
+	for _, format := range []string{"%v", "%+v", "%#v", "%s"} {
+		fmt.Fprintf(&buf, format+"\n", conn)
+		fmt.Fprintf(&buf, format+"\n", &conn)
+		fmt.Fprintf(&buf, format+"\n", lease)
+	}
+	assert.Contains(t, buf.String(), "llm.example.com")
+	assert.NotContains(t, buf.String(), judgeKey)
+	raw, err := json.Marshal(conn)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), judgeKey, "the lease sends it")
 }
 
 // TestJudgeConnectionRefusals: a bad address, model or key is refused with a

@@ -560,7 +560,8 @@ paths:
       summary: Set the judge connection
       description: |
         Sets the address and model the organization's LLM judges call. A body with `apiKey`
-        replaces the stored key; one without it keeps the stored key. The key is kept in the
+        replaces the stored key; one without it keeps the stored key, and is refused (400) if the
+        address moves to another scheme, host or port. The key is kept in the
         module's secret store, and is never returned, logged or recorded in the audit trail. Needs
         `observability:judge:manage`, which only Agent Manager Admin has.
       operationId: setJudgeConnection
@@ -1134,7 +1135,9 @@ components:
           minLength: 1
           maxLength: 4096
           writeOnly: true
-          description: The key the judge sends. Left out, the stored key is kept.
+          description: |
+            The key the judge sends. Left out, the stored key is kept; it must be sent again when
+            the address moves to another scheme, host or port.
     JudgeConnectionResponse:
       type: object
       required: [baseUrl, model, hasApiKey, updatedBy, updatedAt]

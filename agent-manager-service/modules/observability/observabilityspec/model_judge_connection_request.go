@@ -23,7 +23,7 @@ type JudgeConnectionRequest struct {
 	BaseUrl string `json:"baseUrl"`
 	// The model an LLM judge uses when its monitor leaves `model` empty.
 	Model string `json:"model"`
-	// The key the judge sends. Left out, the stored key is kept.
+	// The key the judge sends. Left out, the stored key is kept; it must be sent again when the address moves to another scheme, host or port.
 	ApiKey *string `json:"apiKey,omitempty"`
 }
 

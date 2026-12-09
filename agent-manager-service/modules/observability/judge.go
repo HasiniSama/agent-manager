@@ -66,7 +66,8 @@ type judgeConnectionRow struct {
 
 func (judgeConnectionRow) TableName() string { return judgeConnectionsTable }
 
-// JudgeConnectionRequest sets the judge connection. An absent apiKey keeps the stored key.
+// JudgeConnectionRequest sets the judge connection. An absent apiKey keeps the stored key, if the address
+// keeps its scheme, host and port.
 type JudgeConnectionRequest struct {
 	BaseURL string  `json:"baseUrl"`
 	Model   string  `json:"model"`
@@ -114,6 +115,11 @@ func (e evaluation) putJudge(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := map[string]any{"base_url": row.BaseURL, "model": row.Model, "updated_by": row.UpdatedBy, "updated_at": row.UpdatedAt}
 	err := e.db().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if req.APIKey == nil {
+			if err := keyStaysWithItsHost(tx, orgID, row.BaseURL); err != nil {
+				return err
+			}
+		}
 		if req.APIKey != nil {
 			fields["has_api_key"] = true
 			if err := e.secrets().In(tx).Put(ctx, orgID, judgeKeyPath, *req.APIKey); err != nil {
@@ -127,8 +133,7 @@ func (e evaluation) putJudge(w http.ResponseWriter, r *http.Request) {
 		}
 		return tx.Where("org_id = ?", orgID).Take(&row).Error
 	})
-	if err != nil {
-		e.fail(w, r, "setting the judge connection", err)
+	if e.refused(w, r, "setting the judge connection", err) {
 		return
 	}
 	modkit.AuditResource(ctx, "judge_connection", orgID, "judge connection")
@@ -136,6 +141,39 @@ func (e evaluation) putJudge(w http.ResponseWriter, r *http.Request) {
 	modkit.AuditDetail(ctx, "model", row.Model)
 	modkit.AuditDetail(ctx, "apiKeyChanged", req.APIKey != nil)
 	writeJSON(w, http.StatusOK, row.response())
+}
+
+// keyStaysWithItsHost refuses to keep the stored key for an address on another scheme, host or port.
+func keyStaysWithItsHost(tx *gorm.DB, orgID, baseURL string) error {
+	// Locked, so the address the key was set for can't change before this write.
+	err := dbx.LockRow(tx, judgeConnectionsTable, "updated_at", "org_id = ?", orgID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var old judgeConnectionRow
+	if err := tx.Where("org_id = ?", orgID).Take(&old).Error; err != nil {
+		return err
+	}
+	if old.HasAPIKey && origin(old.BaseURL) != origin(baseURL) {
+		return badRequest("apiKey is required when the address's scheme, host or port changes")
+	}
+	return nil
+}
+
+// origin is a URL's scheme, host and port, with the scheme's default port; "" when it doesn't parse.
+func origin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	scheme, port := strings.ToLower(u.Scheme), u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
+	}
+	return scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
 }
 
 // response is the row's response.

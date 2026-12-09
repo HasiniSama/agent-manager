@@ -19,7 +19,11 @@
 // imports only the standard library, so the data plane never links amp.
 package obsproto
 
-import "time"
+import (
+	"fmt"
+	"log/slog"
+	"time"
+)
 
 // Protocol is the version observability-query speaks in its heartbeats.
 const Protocol = "amp-observability/v1"
@@ -152,6 +156,26 @@ type RunLease struct {
 	Judge *JudgeConnection `json:"judge,omitempty"`
 }
 
+// LogValue is the lease without the judge key, for slog.
+func (l RunLease) LogValue() slog.Value {
+	attrs := []slog.Attr{
+		slog.String("id", l.ID), slog.String("orgId", l.OrgID), slog.String("monitorId", l.MonitorID),
+		slog.Int("attempt", l.Attempt), slog.Int("evaluators", len(l.Evaluators)),
+	}
+	if l.Judge != nil {
+		attrs = append(attrs, slog.Any("judge", *l.Judge))
+	}
+	return slog.GroupValue(attrs...)
+}
+
+// LogValue is the leased run without the judge key, for slog.
+func (r RunLeaseResponse) LogValue() slog.Value {
+	if r.Run == nil {
+		return slog.StringValue("no run")
+	}
+	return r.Run.LogValue()
+}
+
 // RunEvaluator is one evaluator of a run. A built-in one runs from the
 // library by Identifier; a custom one runs Source.
 type RunEvaluator struct {
@@ -169,12 +193,25 @@ type RunEvaluator struct {
 	Config map[string]any `json:"config"`
 }
 
-// JudgeConnection is where LLM judges send their prompts.
+// JudgeConnection is where LLM judges send their prompts. It logs and prints without its key.
 type JudgeConnection struct {
 	BaseURL string `json:"baseUrl"`
 	Model   string `json:"model"`
 	APIKey  string `json:"apiKey,omitempty"`
 }
+
+// LogValue is the connection without its key, for slog.
+func (c JudgeConnection) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("baseUrl", c.BaseURL), slog.String("model", c.Model), slog.Bool("hasApiKey", c.APIKey != ""))
+}
+
+// String is the connection without its key, for fmt.
+func (c JudgeConnection) String() string {
+	return fmt.Sprintf("{baseUrl:%s model:%s hasApiKey:%t}", c.BaseURL, c.Model, c.APIKey != "")
+}
+
+// GoString is String, for fmt's %#v.
+func (c JudgeConnection) GoString() string { return c.String() }
 
 // Run states a report may give.
 const (
