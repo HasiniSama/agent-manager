@@ -11,7 +11,7 @@ You can run it in two places:
 
 You need:
 
-- **a ClickHouse server** that the machine can reach, and an admin login for it. Only the first start needs the admin login, to create observability's own four logins. Agent Manager never sees it. If you'd rather not share one, [create the logins yourself](#create-the-clickhouse-logins-yourself).
+- **a ClickHouse server** that the machine can reach, and an admin login for it. Only the first start needs the admin login, to create observability's own four logins. Agent Manager never sees it. If you'd rather not share one, [create the logins yourself](#create-the-clickhouse-logins-yourself). No ClickHouse yet? [Start one to try things out](#start-a-clickhouse-to-try-things-out).
 - **to be an admin**, if you use the console: an Agent Manager Admin in the first organization. There's one observability for every organization, so the admins of the others can't change it. If people sign in with your own identity provider, name that first organization in [`platform.admin_ou_id`](configuration.md#identity-provider).
 
 ## On Agent Manager's machine
@@ -111,6 +111,26 @@ Change the address in `.env`, put an admin login back, and run `docker compose u
 In `.env`, delete the address after `MODULE_OBSERVABILITY_CLICKHOUSE_URL=`, and run `docker compose up -d --remove-orphans`. On another machine, run `docker compose down -v` in the `amp-observability` folder instead.
 
 Saved traces stay in ClickHouse until they're 30 days old.
+
+## Start a ClickHouse to try things out
+
+If you have no ClickHouse, this command starts one with Docker. Put a password of your own in it. It's only for trying things out: anyone on the network can reach it, without https, and nothing is backed up.
+
+```bash
+docker run -d --name amp-clickhouse --restart unless-stopped -p 8123:8123 \
+  -v amp-clickhouse:/var/lib/clickhouse \
+  -e CLICKHOUSE_USER=admin -e CLICKHOUSE_PASSWORD='your password' \
+  -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
+  clickhouse/clickhouse-server:25.8.33.6
+```
+
+Then fill in `.env` like this, with the machine's network address instead of `192.168.1.20`:
+
+```bash
+MODULE_OBSERVABILITY_CLICKHOUSE_URL=http://192.168.1.20:8123
+MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_USER=admin
+MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD='your password'
+```
 
 ## Create the ClickHouse logins yourself
 
