@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -412,12 +413,12 @@ func TestLeaseEndsAndRetries(t *testing.T) {
 // the run is refused and changes nothing.
 func TestRunReport(t *testing.T) {
 	w := newQueueWorld(t)
-	mon := w.monitorID(t, orgA, "quality", eval("latency_performance", "Speed", nil), eval("length_compliance", "Length", nil))
+	mon := w.monitorID(t, orgA, "quality", eval("latency_performance", "Speed", nil), eval("iteration_efficiency", "Steps", nil))
 	id := w.addRun(t, orgA, mon, w.clock.now())
 	mean := 0.75
 	good := obsproto.RunReport{RunID: id, State: obsproto.RunSuccess, Error: "2 traces could not be read", Totals: []obsproto.RunTotal{
-		{Evaluator: "Speed", Level: "trace", Total: 10, Skipped: 1, Failed: 1, Mean: &mean},
-		{Evaluator: "Length", Level: "trace", Total: 3, Skipped: 3},
+		{Evaluator: "Speed", Total: 10, Skipped: 1, Failed: 1, Mean: &mean},
+		{Evaluator: "Steps", Total: 3, Skipped: 3},
 	}}
 	good.LeaseID = uuid.NewString()
 	assert.Equal(t, http.StatusConflict, internal(w.q.report, queryCaller, good).Code, "a pending run")
@@ -437,10 +438,12 @@ func TestRunReport(t *testing.T) {
 		"an unknown evaluator":     func(r *obsproto.RunReport) { r.Totals[0].Evaluator = "Other" },
 		"an evaluator twice":       func(r *obsproto.RunReport) { r.Totals[1] = r.Totals[0] },
 		"too many totals":          func(r *obsproto.RunReport) { r.Totals = append(r.Totals, r.Totals[0]) },
-		"a bad level":              func(r *obsproto.RunReport) { r.Totals[0].Level = "span" },
 		"a negative count":         func(r *obsproto.RunReport) { r.Totals[0].Skipped = -1 },
 		"more skipped than given":  func(r *obsproto.RunReport) { r.Totals[0].Skipped = 11 },
 		"a huge count":             func(r *obsproto.RunReport) { r.Totals[0].Total = maxRunTotal + 1 },
+		"a huge skipped count":     func(r *obsproto.RunReport) { r.Totals[0].Skipped = math.MaxInt },
+		"a huge failed count":      func(r *obsproto.RunReport) { r.Totals[0].Failed = math.MinInt + 5 },
+		"both huge, wrapping":      func(r *obsproto.RunReport) { r.Totals[0].Skipped, r.Totals[0].Failed = math.MaxInt, math.MaxInt },
 		"a mean with none scored":  func(r *obsproto.RunReport) { r.Totals[1].Mean = &one },
 		"no mean with some scored": func(r *obsproto.RunReport) { r.Totals[0].Mean = nil },
 		"a mean above 1":           func(r *obsproto.RunReport) { big := 1.5; r.Totals[0].Mean = &big },
@@ -467,14 +470,14 @@ func TestRunReport(t *testing.T) {
 	assert.Equal(t, "2 traces could not be read", deref(got.ErrorMessage))
 	require.NotNil(t, got.CompletedAt)
 	assert.Equal(t, []ScoreSummary{
-		{EvaluatorName: "Length", Level: "trace", Count: 3, SkippedCount: 3, Aggregations: map[string]any{"mean": nil}},
 		{EvaluatorName: "Speed", Level: "trace", Count: 10, SkippedCount: 1, FailedCount: 1, Aggregations: map[string]any{"mean": 0.75}},
-	}, got.Scores)
+		{EvaluatorName: "Steps", Level: "agent", Count: 3, SkippedCount: 3, Aggregations: map[string]any{"mean": nil}},
+	}, got.Scores, "each level is its evaluator's")
 	var totals []runTotalRow
 	require.NoError(t, w.db.Where("run_id = ?", id).Order("display_name").Find(&totals).Error)
 	require.Len(t, totals, 2)
-	assert.Equal(t, "length_compliance", totals[0].Identifier)
-	assert.Equal(t, "latency_performance", totals[1].Identifier)
+	assert.Equal(t, "latency_performance", totals[0].Identifier)
+	assert.Equal(t, "iteration_efficiency", totals[1].Identifier)
 	assert.Equal(t, orgA, totals[1].OrgID)
 
 	// Another run fails, with its error cut to the column.
@@ -487,18 +490,33 @@ func TestRunReport(t *testing.T) {
 	row := w.run(t, id2)
 	assert.Equal(t, runFailed, row.State)
 	assert.Equal(t, string(long[:2*maxRunError]), deref(row.Error))
+
+	// A run whose custom evaluator was deleted while it ran fails; its report isn't stored.
+	id3 := w.addRun(t, orgA, mon, w.clock.now())
+	lease = w.leaseRun(t, queryCaller)
+	require.Equal(t, id3, lease.ID)
+	require.NoError(t, w.db.Model(&runRow{}).Where("id = ?", id3).
+		Update("evaluators", dbx.JSON([]MonitorEvaluator{{Identifier: "deleted-one", DisplayName: "Gone"}})).Error)
+	rec = internal(w.q.report, queryCaller, obsproto.RunReport{RunID: id3, LeaseID: lease.LeaseID, State: obsproto.RunSuccess,
+		Totals: []obsproto.RunTotal{{Evaluator: "Gone", Total: 1, Skipped: 1}}})
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `the evaluator \"deleted-one\" no longer exists`)
+	assert.Equal(t, runFailed, w.run(t, id3).State)
+	var stored int64
+	require.NoError(t, w.db.Model(&runTotalRow{}).Where("run_id = ?", id3).Count(&stored).Error)
+	assert.Zero(t, stored)
 }
 
 // TestReportCarriesTotalsOnly: a report has no field for a score, a trace,
 // a span or an explanation, and one that sends such a field is refused (rule R10).
 func TestReportCarriesTotalsOnly(t *testing.T) {
 	assert.Equal(t, []string{"error", "leaseId", "runId", "state", "totals"}, slices.Sorted(maps.Keys(jsonFields(reflect.TypeOf(obsproto.RunReport{})))))
-	assert.Equal(t, []string{"evaluator", "failed", "level", "mean", "skipped", "total"}, slices.Sorted(maps.Keys(jsonFields(reflect.TypeOf(obsproto.RunTotal{})))))
+	assert.Equal(t, []string{"evaluator", "failed", "mean", "skipped", "total"}, slices.Sorted(maps.Keys(jsonFields(reflect.TypeOf(obsproto.RunTotal{})))))
 	total := reflect.TypeOf(obsproto.RunTotal{})
 	for i := range total.NumField() {
 		f := total.Field(i)
 		switch f.Name {
-		case "Evaluator", "Level":
+		case "Evaluator":
 			assert.Equal(t, reflect.String, f.Type.Kind(), f.Name)
 		default:
 			assert.Contains(t, []reflect.Kind{reflect.Int, reflect.Pointer}, f.Type.Kind(), "%s is a number", f.Name)
@@ -513,9 +531,10 @@ func TestReportCarriesTotalsOnly(t *testing.T) {
 	head := `{"runId":"` + id + `","leaseId":"` + lease.LeaseID + `","state":"success",`
 	for name, body := range map[string]string{
 		"scores beside the totals": head + `"totals":[],"scores":[{"traceId":"t1","score":0.2}]}`,
-		"a trace in a total":       head + `"totals":[{"evaluator":"Speed","level":"trace","total":1,"skipped":0,"failed":0,"mean":0.2,"traceId":"t1"}]}`,
-		"an explanation":           head + `"totals":[{"evaluator":"Speed","level":"trace","total":1,"skipped":0,"failed":0,"mean":0.2,"explanation":"x"}]}`,
-		"a list as the mean":       head + `"totals":[{"evaluator":"Speed","level":"trace","total":1,"skipped":0,"failed":0,"mean":[0.2]}]}`,
+		"a trace in a total":       head + `"totals":[{"evaluator":"Speed","total":1,"skipped":0,"failed":0,"mean":0.2,"traceId":"t1"}]}`,
+		"an explanation":           head + `"totals":[{"evaluator":"Speed","total":1,"skipped":0,"failed":0,"mean":0.2,"explanation":"x"}]}`,
+		"a list as the mean":       head + `"totals":[{"evaluator":"Speed","total":1,"skipped":0,"failed":0,"mean":[0.2]}]}`,
+		"a level of its own":       head + `"totals":[{"evaluator":"Speed","level":"agent","total":1,"skipped":0,"failed":0,"mean":0.2}]}`,
 	} {
 		assert.Equal(t, http.StatusBadRequest, internal(w.q.report, queryCaller, body).Code, name)
 	}

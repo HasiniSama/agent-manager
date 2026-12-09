@@ -216,7 +216,7 @@ func (q runQueue) answer(ctx context.Context, db *gorm.DB, wl modkit.Workload, r
 // agent, its window, and its evaluators with their source and, for LLM
 // judges, the judge connection.
 func (q runQueue) build(ctx context.Context, row runRow, mon monitorRow) (*obsproto.RunLease, error) {
-	evals, err := q.runEvaluators(ctx, row)
+	evals, err := runEvaluators(q.db().WithContext(ctx), row)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +245,7 @@ func (q runQueue) build(ctx context.Context, row runRow, mon monitorRow) (*obspr
 }
 
 // runEvaluators are the run's evaluators: built-in ones by identifier, custom ones with their kind, level and source.
-func (q runQueue) runEvaluators(ctx context.Context, row runRow) ([]obsproto.RunEvaluator, error) {
+func runEvaluators(db *gorm.DB, row runRow) ([]obsproto.RunEvaluator, error) {
 	if len(row.Evaluators) == 0 {
 		return nil, runFailure("the run has no evaluators")
 	}
@@ -258,7 +258,7 @@ func (q runQueue) runEvaluators(ctx context.Context, row runRow) ([]obsproto.Run
 	byID := map[string]evaluatorRow{}
 	if len(custom) > 0 {
 		var rows []evaluatorRow
-		if err := q.db().WithContext(ctx).Where("org_id = ? AND identifier IN ?", row.OrgID, custom).Find(&rows).Error; err != nil {
+		if err := db.Where("org_id = ? AND identifier IN ?", row.OrgID, custom).Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, c := range rows {
@@ -309,7 +309,8 @@ func (q runQueue) judge(ctx context.Context, orgID string) (*obsproto.JudgeConne
 
 // report serves POST /internal/runs/report: the run the caller holds ends
 // with the report's state, error and totals. Any other run, or a run no
-// longer running, answers 409 and keeps what it has.
+// longer running, answers 409 and keeps what it has. A run whose custom
+// evaluator was deleted while it ran fails, and also answers 409.
 func (q runQueue) report(w http.ResponseWriter, r *http.Request) {
 	wl, ok := queryWorkload(w, r)
 	if !ok {
@@ -324,6 +325,7 @@ func (q runQueue) report(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var row runRow
+	var failure runFailure
 	err := q.db().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := held(tx, wl, rep.RunID, rep.LeaseID).Take(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -331,7 +333,14 @@ func (q runQueue) report(w http.ResponseWriter, r *http.Request) {
 			}
 			return err
 		}
-		totals, err := checkReport(rep, row)
+		evals, err := runEvaluators(tx, row)
+		if errors.As(err, &failure) {
+			return q.end(tx, wl, row, runFailed, failure.Error())
+		}
+		if err != nil {
+			return err
+		}
+		totals, err := checkReport(rep, row, evals)
 		if err != nil {
 			return err
 		}
@@ -351,6 +360,8 @@ func (q runQueue) report(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, bad.Error())
 	case err != nil:
 		q.fail(w, r, "storing a run's report", err)
+	case failure != "":
+		writeError(w, http.StatusConflict, "the run failed: "+failure.Error())
 	default:
 		q.log.InfoContext(ctx, "observability: a monitor run ended", "org", row.OrgID, "run", row.ID, "state", rep.State)
 		w.WriteHeader(http.StatusNoContent)
@@ -370,34 +381,30 @@ func (q runQueue) end(db *gorm.DB, wl modkit.Workload, row runRow, state, messag
 	return res.Error
 }
 
-// checkReport checks a report against its run and returns the totals to store.
-func checkReport(rep obsproto.RunReport, row runRow) ([]runTotalRow, error) {
+// checkReport checks a report against its run's evaluators and returns the totals to store, each with its evaluator's level.
+func checkReport(rep obsproto.RunReport, row runRow, evals []obsproto.RunEvaluator) ([]runTotalRow, error) {
 	switch {
 	case rep.State != obsproto.RunSuccess && rep.State != obsproto.RunFailed:
 		return nil, badRequest("state must be success or failed")
 	case rep.State == obsproto.RunFailed && strings.TrimSpace(rep.Error) == "":
 		return nil, badRequest("a failed run's report needs its error")
-	case len(rep.Totals) > len(row.Evaluators):
-		return nil, badRequest("a report has at most one totals entry for each of the run's evaluators")
 	}
-	identifiers := map[string]string{}
-	for _, ev := range row.Evaluators {
-		identifiers[ev.DisplayName] = ev.Identifier
+	byName := map[string]obsproto.RunEvaluator{}
+	for _, ev := range evals {
+		byName[ev.Name] = ev
 	}
 	out := make([]runTotalRow, 0, len(rep.Totals))
 	seen := map[string]bool{}
 	for i, t := range rep.Totals {
 		prefix := fmt.Sprintf("totals[%d]", i)
-		id, ok := identifiers[t.Evaluator]
+		ev, ok := byName[t.Evaluator]
 		scored := t.Total - t.Skipped - t.Failed
 		switch {
 		case !ok:
 			return nil, badRequest(prefix + ": the run has no evaluator of that name")
 		case seen[t.Evaluator]:
 			return nil, badRequest(prefix + ": the evaluator already has totals")
-		case t.Level != "trace" && t.Level != "agent" && t.Level != "llm":
-			return nil, badRequest(prefix + ": level must be trace, agent or llm")
-		case t.Total < 0 || t.Skipped < 0 || t.Failed < 0 || t.Total > maxRunTotal || scored < 0:
+		case min(t.Total, t.Skipped, t.Failed) < 0 || max(t.Total, t.Skipped, t.Failed) > maxRunTotal || scored < 0:
 			return nil, badRequest(prefix + ": total, skipped and failed must be counts, with skipped and failed within total")
 		case (scored == 0) != (t.Mean == nil):
 			return nil, badRequest(prefix + ": mean is null exactly when nothing was scored")
@@ -406,7 +413,7 @@ func checkReport(rep obsproto.RunReport, row runRow) ([]runTotalRow, error) {
 		}
 		seen[t.Evaluator] = true
 		total := runTotalRow{
-			OrgID: row.OrgID, RunID: row.ID, DisplayName: t.Evaluator, Identifier: id, Level: t.Level,
+			OrgID: row.OrgID, RunID: row.ID, DisplayName: t.Evaluator, Identifier: ev.Identifier, Level: ev.Level,
 			Total: t.Total, Skipped: t.Skipped, Failed: t.Failed,
 		}
 		if t.Mean != nil {

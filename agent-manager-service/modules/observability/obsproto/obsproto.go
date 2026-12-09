@@ -239,11 +239,10 @@ type RunReport struct {
 	Totals []RunTotal `json:"totals"`
 }
 
-// RunTotal is a run's totals for one of its evaluators.
+// RunTotal is a run's totals for one of its evaluators; its level is the evaluator's.
 type RunTotal struct {
 	// Evaluator is the evaluator's Name in the run.
 	Evaluator string `json:"evaluator"`
-	Level     string `json:"level"`
 	// Total counts every trace or span the evaluator was given, skipped and failed ones included.
 	Total   int `json:"total"`
 	Skipped int `json:"skipped"`

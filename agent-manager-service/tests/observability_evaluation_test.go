@@ -482,7 +482,7 @@ func TestObservabilityRunQueue(t *testing.T) {
 
 	mean := 0.5
 	report := obsproto.RunReport{RunID: runID, LeaseID: run.LeaseID, State: obsproto.RunSuccess, Totals: []obsproto.RunTotal{
-		{Evaluator: "Polite", Level: "trace", Total: 4, Mean: &mean},
+		{Evaluator: "Polite", Total: 4, Mean: &mean},
 	}}
 	code, _ = w.call(t, w.internal, http.MethodPost, reportPath, report, "Authorization", "Bearer "+issued)
 	assert.Equal(t, http.StatusForbidden, code)
