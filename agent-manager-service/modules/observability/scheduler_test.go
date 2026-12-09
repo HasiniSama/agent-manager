@@ -279,7 +279,7 @@ func TestCappedMonitorsDontHoldBackOthers(t *testing.T) {
 			id := uuid.NewString()
 			hour := 60
 			capped = append(capped, monitorRow{
-				ID: id, OrgID: orgA, ProjectID: "p", AgentID: agent1, Name: "c-" + id[:8], DisplayName: "C", Kind: monitorFuture,
+				ID: id, OrgID: orgA, ProjectID: uuid.NewString(), AgentID: agent1, Name: "c-" + id[:8], DisplayName: "C", Kind: monitorFuture,
 				IntervalMinutes: &hour, SamplingPPM: 1_000_000, NextRunAt: at(now.Add(-time.Hour - time.Duration(i)*time.Second)),
 				CreatedBy: "u", CreatedAt: now, UpdatedAt: now,
 			})
