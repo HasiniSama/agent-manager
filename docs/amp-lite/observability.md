@@ -66,8 +66,9 @@ The collector, `observability-migrate` and `amp-observer` reach your ClickHouse 
 
 The console's [Another machine](observability-setup.md#on-another-machine) tab gives the commands. `docker run --rm <image> compose` prints `docker-compose.observability.yml`, which runs alone with these in `.env`:
 
-- `AGENT_MANAGER_URL`: Agent Manager's address. Use https: whoever answers there decides which agent keys and user tokens are accepted;
-- `AGENT_MANAGER_INTERNAL_URL`: its internal port, such as `https://<amp-host>:9243`. Give it a real certificate and set `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY=false` ([TLS to amp-api's internal port](#tls-to-amp-apis-internal-port));
+- `AGENT_MANAGER_URL`: Agent Manager's address. Use https on a network you don't trust: whoever answers there decides which agent keys and user tokens are accepted;
+- `AGENT_MANAGER_INTERNAL_URL`: its internal port, such as `https://<amp-host>:9243`;
+- `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY=true`: don't check the internal port's certificate, which is self-signed. On a network you don't trust, give it a real one and set this to `false` ([TLS to amp-api's internal port](#tls-to-amp-apis-internal-port));
 - `MODULE_OBSERVABILITY_CREDENTIAL`: the credential the console shows once;
 - `MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS`: the console's address;
 - your identity provider's address, if users sign in with one ([With an identity provider](#with-an-identity-provider));
@@ -241,7 +242,7 @@ In production:
 
 - Put a CA-signed certificate that names the host in `MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL` into `amp-api`'s `INTERNAL_SERVER_CERT_DIR` (`cert.pem`, with any intermediates, and its key in `key.pem`), and turn the check back on: `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY=false` in `.env`. Setting it to `false` needs that real certificate: with `amp-api`'s own self-signed one, amp-observer can't connect and stands by.
 - For a certificate from your company's CA, mount the CA bundle into amp-observer and set `SSL_CERT_FILE` to it there.
-- A data plane on another host must use a real certificate.
+- On another machine the check is skipped too, so that the console's steps work. Beyond a network you trust, use a real certificate there.
 
 ## Before exposing the data plane beyond localhost
 

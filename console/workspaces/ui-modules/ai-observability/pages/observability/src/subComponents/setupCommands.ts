@@ -97,6 +97,8 @@ export function configureCommand(image: string, credential: string): string {
     `AMP_OBSERVABILITY_IMAGE=${image || "<amp-observability image>"}`,
     `AGENT_MANAGER_URL=${url}`,
     `AGENT_MANAGER_INTERNAL_URL=${internalUrl}`,
+    // Agent Manager's own certificate is self-signed.
+    "MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY=true",
     credentialLine(credential),
     originLine(),
     ...identityProviderLines(false),

@@ -146,6 +146,11 @@ function RemoteSteps({ connection, credential, reconfigure, replacesEnv }: Remot
           Manager&apos;s machine. You can set it later with Edit.
         </Alert>
       )}
+      <Alert severity="warning">
+        Agent Manager&apos;s certificate isn&apos;t checked, so this trusts whoever answers at its
+        address. On a network you don&apos;t trust, use https addresses with a real certificate, and
+        set MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY to false.
+      </Alert>
       {credentialNote}
       <StepText>
         On that machine, your https proxy at the Public URL sends /v1/traces to 127.0.0.1:4318 and
