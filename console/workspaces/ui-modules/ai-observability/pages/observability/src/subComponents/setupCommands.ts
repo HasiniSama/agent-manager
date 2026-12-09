@@ -80,7 +80,7 @@ export function localLines(): string {
 }
 
 const toEnv = (redirect: ">" | ">>", lines: string[]) =>
-  [`cat ${redirect} .env << 'ENVFILE'`, ...lines, "ENVFILE"].join("\n");
+  [`cat ${redirect} .env << 'ENVFILE'`, ...lines, "ENVFILE", "chmod 600 .env"].join("\n");
 
 /** The command that downloads observability's Compose file. */
 export function downloadCommand(image: string): string {

@@ -101,7 +101,8 @@ MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS=https://agent-manager.example.com
 MODULE_OBSERVABILITY_CLICKHOUSE_URL=
 MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_USER=
 MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD=''
-ENVFILE`);
+ENVFILE
+chmod 600 .env`);
     expect(agentManagerIsLocal()).toBe(false);
   });
 
@@ -136,6 +137,7 @@ ENVFILE`);
     expect(reconfigureCommand("id.secret")).toBe(`cat >> .env << 'ENVFILE'
 
 MODULE_OBSERVABILITY_CREDENTIAL=id.secret
-ENVFILE`);
+ENVFILE
+chmod 600 .env`);
   });
 });

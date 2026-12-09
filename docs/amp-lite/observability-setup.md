@@ -26,6 +26,8 @@ Do this when you first install Agent Manager, or later. A running Agent Manager 
    MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD='your password'
    ```
 
+   Then let only yourself read the file: `chmod 600 .env`.
+
 2. Start it:
 
    ```bash
