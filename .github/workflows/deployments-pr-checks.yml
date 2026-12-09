@@ -78,7 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           main=(amp-api amp-init gateway-controller gateway-runtime thunder thunder-setup)
-          plane=(amp-observer key-refresher observability-credential observability-init observability-migrate observability-query otel-collector)
+          plane=(amp-observer observability-init observability-migrate otel-collector)
           services() { docker compose config --services | sort; }
           hashes() { docker compose config --hash '*' | sort; }
           override() { docker compose config --format json | jq -r '.services["amp-api"].environment.FROM_OVERRIDE'; }
@@ -250,7 +250,7 @@ jobs:
           # customer does: the data plane runs from the released images and
           # amp holds no store setting.
           sed -i 's|^MODULE_OBSERVABILITY_CLICKHOUSE_URL=$|&https://clickhouse.example.com:8443|' .env
-          test "$(docker compose config --services | sort | xargs)" = "amp-api amp-init amp-observer gateway-controller gateway-runtime key-refresher observability-credential observability-init observability-migrate observability-query otel-collector thunder thunder-setup"
+          test "$(docker compose config --services | sort | xargs)" = "amp-api amp-init amp-observer gateway-controller gateway-runtime observability-init observability-migrate otel-collector thunder thunder-setup"
           cfg="$(docker compose config --format json)"
           test "$(jq -r '.services["amp-observer"].image' <<<"$cfg")" = ghcr.io/wso2/amp-observability:v0.0.0-check
           # The image the console's setup commands name.

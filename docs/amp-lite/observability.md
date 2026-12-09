@@ -54,11 +54,12 @@ Both add [`docker-compose.observability.yml`](../../deployments/standalone/docke
 
 A stack that ran the `key-refresher` or `observability-query` container (amp-observer's old name) before needs these first:
 
+- In `.env`, delete the `COMPOSE_PROFILES` line, and take `docker-compose.observability.yml` out of the `COMPOSE_FILE` line, or delete that line too if it names nothing else of yours. `docker-compose.yml` now includes that file itself, and every `docker compose` command fails while it's loaded twice.
 - If users sign in with an identity provider, set it for amp-observer too ([With an identity provider](#with-an-identity-provider)). If you changed file login's `FILE_AUTH_ISSUER` or `FILE_AUTH_AUDIENCE`, set `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER` or `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE` to the same. Otherwise every read answers 401.
 - In your own Compose override files, rename `observability-query` to `amp-observer`.
 - Upgrade amctl too: an older one can't read traces any more.
 
-Then it starts as it is: `observability-init` gives the keys folder and file to amp-observer's user, and amp-observer uses the keys file already there. `docker compose up -d --wait` removes the old containers; `docker volume rm <project>_observability-refresher-files` removes the key refresher's volume. `MODULE_OBSERVABILITY_REFRESHER_JWKS_URL` is no longer read: `amp-observability` logs a warning when it is set and ignores it.
+Then it starts as it is: `observability-init` gives the keys folder and file to amp-observer's user, and amp-observer uses the keys file already there. Start it with `docker compose up -d --remove-orphans`, which removes the old containers; `docker volume rm <project>_observability-refresher-files` removes the key refresher's volume. `MODULE_OBSERVABILITY_REFRESHER_JWKS_URL` is no longer read: `amp-observability` logs a warning when it is set and ignores it.
 
 The collector, `observability-migrate` and `amp-observer` reach your ClickHouse through networks of their own with a route out. The collector shares no network with `amp-api`; amp-observer shares one internal network with `amp-api` and ThunderID alone.
 

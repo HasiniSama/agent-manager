@@ -8,11 +8,11 @@
 # gives for .env; `amp-observability compose` prints it.
 #
 # observability-init writes each reader's files into a folder of its own; each
-# folder is a volume that only its reader mounts, so no container gets
-# another's password. Then observability-migrate creates ClickHouse's logins
-# and tables, and amp-observer starts and downloads Agent Manager's public keys
-# into the keys file. The collector starts after it, and restarts until that
-# file is there.
+# folder is a volume that only its reader mounts, so amp-observer and the
+# collector get only their own passwords. observability-migrate gets all four,
+# to create ClickHouse's logins and tables. Then amp-observer starts and
+# downloads Agent Manager's public keys into the keys file. The collector starts
+# after it, and restarts until that file is there.
 
 x-observability-image: &observability-image
   image: ${AMP_OBSERVABILITY_IMAGE:-amp-observability:lite}
@@ -91,12 +91,11 @@ services:
   # leaves in observability-setup. It keeps the last one it got,
   # and downloads amp-api's public keys into the keys file, which only it
   # writes; it serves at once from a keys file it wrote before, and with none
-  # it waits for amp-api's keys before it listens. While amp-api says the
-  # module is off or doesn't know its credential, it refuses reads and puts a
-  # key set that verifies no token in the file, so the collector refuses every
-  # agent key. It also leases span deletes and reports the store's health. The
-  # only holder of the store's reader and cleaner logins; it never mounts
-  # amp-api's data.
+  # it waits for amp-api's keys before it listens. While amp-api says
+  # observability is off, it refuses reads and puts a key set that verifies no
+  # token in the file, so the collector refuses every agent key. It also leases
+  # span deletes and reports the store's health. The only holder of the store's
+  # reader and cleaner logins; it never mounts amp-api's data.
   amp-observer:
     <<: *observability-image
     user: *query-user
@@ -156,16 +155,6 @@ services:
         condition: service_started
     networks: [observability-otlp]
     restart: unless-stopped
-
-  # Containers of earlier versions, scaled to none so that an upgrade removes
-  # them. observability-query is amp-observer's old name.
-  key-refresher: &removed
-    <<: *observability-image
-    scale: 0
-    pull_policy: never
-    network_mode: none
-  observability-query: *removed
-  observability-credential: *removed
 
 volumes:
   observability-setup:
