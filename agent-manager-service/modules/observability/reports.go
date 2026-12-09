@@ -38,8 +38,8 @@ const (
 	// observability-query reports every 30 seconds.
 	staleReport = 90 * time.Second
 	// staleKeys is how long before its report observability-query may have
-	// last fetched the keys good before Health says so; it fetches them every
-	// 5 minutes.
+	// last loaded or fetched the keys good before Health says so; it fetches
+	// them every 5 minutes.
 	staleKeys = 10 * time.Minute
 	// keepReports is how long an instance's last report is kept: an instance
 	// silent for longer, such as a replaced container, is forgotten.
@@ -127,9 +127,9 @@ func (h reports) report(w http.ResponseWriter, r *http.Request) {
 }
 
 // health is the newest report: the store, whether it answered, its newest
-// span of the last day, how long ago the keys were last fetched good, a line
-// each for the collector and the keys, and notes for what looks wrong. The
-// core adds the workload registry: the module is degraded while no
+// span of the last day, how long ago the keys were last loaded or fetched
+// good, a line each for the collector and the keys, and notes for what looks
+// wrong. The core adds the workload registry: the module is degraded while no
 // observability-query instance is connected.
 func (h reports) health(ctx context.Context, now time.Time) map[string]any {
 	var r healthReport
@@ -144,7 +144,7 @@ func (h reports) health(ctx context.Context, now time.Time) map[string]any {
 		"store": r.Store, "instance": r.Instance, "reportedAt": r.ReportedAt.UTC(),
 		"keysFileAgeSeconds": r.KeysFileAgeSeconds,
 		collector:            collectorLine(r, now),
-		keysLine:             fetchedLine(r, now),
+		keysLine:             keysAgeLine(r, now),
 	}
 	var notes []string
 	if now.Sub(r.ReportedAt) > staleReport {
@@ -189,19 +189,19 @@ func collectorLine(r healthReport, now time.Time) string {
 	}
 }
 
-// fetchedLine says when the keys were last fetched good; past a stale report,
-// only as it was reported.
-func fetchedLine(r healthReport, now time.Time) string {
-	line := "fetched " + age(keysFileAge(r, now)) + " ago"
+// keysAgeLine says when the keys were last loaded or fetched good; past a
+// stale report, only as it was reported.
+func keysAgeLine(r healthReport, now time.Time) string {
+	line := "loaded or fetched " + age(keysFileAge(r, now)) + " ago"
 	if now.Sub(r.ReportedAt) > staleReport {
 		line += " at the last report"
 	}
 	return line
 }
 
-// keysFileAge is how long ago the keys were last fetched good when reported,
-// plus the time since a report that isn't stale; past that they may have been
-// fetched since.
+// keysFileAge is how long ago the keys were last loaded or fetched good when
+// reported, plus the time since a report that isn't stale; past that they may
+// have been fetched since.
 func keysFileAge(r healthReport, now time.Time) time.Duration {
 	reported := time.Duration(r.KeysFileAgeSeconds) * time.Second
 	if since := now.Sub(r.ReportedAt); since > 0 && since <= staleReport {

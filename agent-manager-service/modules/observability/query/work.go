@@ -129,8 +129,8 @@ func (d *Deleter) run(ctx context.Context, task obsproto.DeleteTask) bool {
 }
 
 // Reporter reports the store's health to the core: whether it answers, its
-// newest span of the last day, and how long ago the keys were last fetched
-// good.
+// newest span of the last day, and how long ago the keys were last loaded or
+// fetched good.
 type Reporter struct {
 	session *Session
 	name    string

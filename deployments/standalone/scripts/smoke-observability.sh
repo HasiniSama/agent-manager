@@ -494,10 +494,10 @@ done
 check health-store-reachable true "$(jq -r '.storeReachable' <<<"$HEALTH" 2>/dev/null)"
 check health-newest-span-recent yes "$(jq -r --arg t "$(iso $((T0 - 1)))" \
   'if (.newestSpan | type) == "string" and (.newestSpan | sub("\\.[0-9]+"; "")) >= $t then "yes" else "no" end' <<<"$HEALTH" 2>/dev/null)"
-# The collector sends no heartbeat; Health names it, and the keys' last
-# fetch, from the report.
+# The collector sends no heartbeat; Health names it, and the keys' age, from
+# the report.
 check health-names-collector yes "$(jq -r 'if (."otel-collector" // "" | test("^newest span [0-9]+ (s|min|h) ago$")) then "yes" else "no" end' <<<"$HEALTH" 2>/dev/null)"
-check health-keys-fetched-recently yes "$(jq -r 'if (.keys // "" | test("^fetched [0-9]+ s ago$")) then "yes" else "no" end' <<<"$HEALTH" 2>/dev/null)"
+check health-keys-recent yes "$(jq -r 'if (.keys // "" | test("^loaded or fetched [0-9]+ s ago$")) then "yes" else "no" end' <<<"$HEALTH" 2>/dev/null)"
 
 # --- Refused keys -------------------------------------------------------------------
 NOW=$(date +%s)
