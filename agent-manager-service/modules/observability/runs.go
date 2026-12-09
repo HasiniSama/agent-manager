@@ -231,6 +231,21 @@ var (
 	errTooManyWaiting = errors.New("too many runs waiting")
 )
 
+// addPendingRun adds run as pending, unless its monitor already has maxWaitingRuns runs waiting.
+// The caller has locked the monitor's row, so no other run is added between the count and the insert.
+func addPendingRun(tx *gorm.DB, run runRow) error {
+	var waiting int64
+	if err := tx.Model(&runRow{}).Where("org_id = ? AND monitor_id = ? AND state = ?", run.OrgID, run.MonitorID, runPending).
+		Count(&waiting).Error; err != nil {
+		return err
+	}
+	if waiting >= maxWaitingRuns {
+		return errTooManyWaiting
+	}
+	run.State = runPending
+	return tx.Create(&run).Error
+}
+
 // rerunRun serves POST .../{monitorName}/runs/{runId}/rerun?project=: a new pending run over the same
 // window with the same evaluators, as main does; 409 while the monitor has maxWaitingRuns runs waiting.
 func (e evaluation) rerunRun(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +260,7 @@ func (e evaluation) rerunRun(w http.ResponseWriter, r *http.Request) {
 	}
 	var run runRow
 	err := e.db().WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		// Locked, so no other run is added between the count and the insert.
+		// Locked for addPendingRun.
 		if err := dbx.LockRow(tx, monitorsTable, "updated_at", "org_id = ? AND id = ?", mon.OrgID, mon.ID); err != nil {
 			return err
 		}
@@ -257,19 +272,11 @@ func (e evaluation) rerunRun(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		var waiting int64
-		if err := tx.Model(&runRow{}).Where("org_id = ? AND monitor_id = ? AND state = ?", mon.OrgID, mon.ID, runPending).
-			Count(&waiting).Error; err != nil {
-			return err
-		}
-		if waiting >= maxWaitingRuns {
-			return errTooManyWaiting
-		}
 		run = runRow{
 			ID: uuid.NewString(), OrgID: mon.OrgID, MonitorID: mon.ID, TraceStart: orig.TraceStart, TraceEnd: orig.TraceEnd,
 			Evaluators: nonNil(orig.Evaluators), State: runPending, CreatedAt: dbx.Now(),
 		}
-		return tx.Create(&run).Error
+		return addPendingRun(tx, run)
 	})
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):

@@ -1035,6 +1035,8 @@ CREATE TABLE mod_observability_runs (
 );
 CREATE INDEX idx_mod_observability_runs_monitor_id_created_at ON mod_observability_runs (monitor_id, created_at);
 CREATE INDEX idx_mod_observability_runs_state_created_at ON mod_observability_runs (state, created_at);
+CREATE INDEX idx_mod_observability_runs_monitor_id_state ON mod_observability_runs (monitor_id, state);
+CREATE INDEX idx_mod_observability_runs_monitor_id_trace_end ON mod_observability_runs (monitor_id, trace_end);
 CREATE TABLE mod_observability_run_totals (
     org_id UUID NOT NULL,
     run_id UUID NOT NULL,
@@ -1074,6 +1076,6 @@ INSERT INTO migration_history (id) VALUES ('001');
 INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('ai-gateway', '001_init', 'dccdda6700ad9568e2574c86ca85ac13d1d449f47f61e312e3abe304229c97ac', CURRENT_TIMESTAMP);
 INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('ai-hub', '001_init', 'c8efe4448c8fbacbf0d3104fb39114d768b4a3fb38f5779d956ece8535eef9b1', CURRENT_TIMESTAMP);
 INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('observability', '001_init', 'fb8e6b30574a217b56f01a675c2eb57408f8614ddefe4c2517a2492fa1deb649', CURRENT_TIMESTAMP);
-INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('observability', '002_evaluation', 'cb4d9c08c58f2f7b6e031837871c9745673c705a7f907bb4268f2fb5fd4eb414', CURRENT_TIMESTAMP);
+INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('observability', '002_evaluation', '8405adf79fe3a1cd9f99f7df8b66c7f54b1676dd5cba08e923d6955058e4218f', CURRENT_TIMESTAMP);
 
 COMMIT;

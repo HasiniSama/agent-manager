@@ -267,8 +267,120 @@ func TestSchedulerEndsExpiredRuns(t *testing.T) {
 	})
 }
 
+// TestCappedMonitorsDontHoldBackOthers: monitors with maxWaitingRuns runs
+// waiting, more than one tick takes, don't keep a due monitor from its run.
+func TestCappedMonitorsDontHoldBackOthers(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		clock := &testClock{t: dbx.Now()}
+		now := clock.now()
+		var capped []monitorRow
+		var waiting []runRow
+		for i := range maxDuePerTick + 1 {
+			id := uuid.NewString()
+			hour := 60
+			capped = append(capped, monitorRow{
+				ID: id, OrgID: orgA, ProjectID: "p", AgentID: agent1, Name: "c-" + id[:8], DisplayName: "C", Kind: monitorFuture,
+				IntervalMinutes: &hour, SamplingPPM: 1_000_000, NextRunAt: at(now.Add(-time.Hour - time.Duration(i)*time.Second)),
+				CreatedBy: "u", CreatedAt: now, UpdatedAt: now,
+			})
+			for range maxWaitingRuns {
+				waiting = append(waiting, runRow{
+					ID: uuid.NewString(), OrgID: orgA, MonitorID: id, TraceStart: now.Add(-2 * time.Hour), TraceEnd: now.Add(-time.Hour),
+					Evaluators: []MonitorEvaluator{}, State: runPending, CreatedAt: now,
+				})
+			}
+		}
+		require.NoError(t, db.CreateInBatches(capped, 100).Error)
+		require.NoError(t, db.CreateInBatches(waiting, 100).Error)
+		fresh := addMonitor(t, db, orgA, monitorFuture, at(now.Add(-time.Minute)), now)
+
+		require.NoError(t, newTestScheduler(db, "amp-1", clock).tick(context.Background()))
+		assert.Len(t, runsOf(t, db, fresh.ID), 1, "the due monitor got its run in the first tick")
+		var total int64
+		require.NoError(t, db.Model(&runRow{}).Count(&total).Error)
+		assert.Equal(t, int64(len(waiting)+1), total, "the capped monitors got none")
+	})
+}
+
+// TestWindowsFollowEachOther: each run of a future monitor starts where the
+// last one ended, also after its interval changes or it is stopped and
+// started; after a long stop the window is at most a day.
+func TestWindowsFollowEachOther(t *testing.T) {
+	w := newEvalWorld(t)
+	clock := &testClock{t: dbx.Now()}
+	s := newTestScheduler(w.db, "amp-1", clock)
+	ctx := context.Background()
+	var m MonitorResponse
+	body := with(futureMonitor("quality", eval("latency_performance", "Speed", nil)), "intervalMinutes", 60)
+	require.Equal(t, http.StatusCreated, w.call(t, orgA, admin, http.MethodPost, monitorsURL, body, &m))
+	tickAt := func(d time.Duration) runRow {
+		t.Helper()
+		clock.add(d)
+		require.NoError(t, s.tick(ctx))
+		runs := runsOf(t, w.db, m.ID)
+		require.NotEmpty(t, runs)
+		return runs[len(runs)-1]
+	}
+
+	first := tickAt(time.Minute)
+	assert.True(t, first.TraceEnd.Equal(clock.now().Add(-3*time.Minute)), first.TraceEnd)
+	require.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodPatch, monitorURL("quality", ""), map[string]any{"intervalMinutes": 10}, nil))
+	second := tickAt(time.Hour)
+	assert.True(t, second.TraceStart.Equal(first.TraceEnd), "after an interval change: %s, %s", second.TraceStart, first.TraceEnd)
+	assert.True(t, second.TraceEnd.Equal(clock.now().Add(-30*time.Second)), second.TraceEnd)
+
+	require.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodPost, monitorURL("quality", "/stop"), nil, nil))
+	clock.add(3 * time.Hour)
+	require.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodPost, monitorURL("quality", "/start"), nil, nil))
+	third := tickAt(time.Minute)
+	assert.True(t, third.TraceStart.Equal(second.TraceEnd), "after a stop and start: %s, %s", third.TraceStart, second.TraceEnd)
+
+	require.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodPost, monitorURL("quality", "/stop"), nil, nil))
+	clock.add(72 * time.Hour)
+	require.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodPost, monitorURL("quality", "/start"), nil, nil))
+	fourth := tickAt(time.Minute)
+	assert.True(t, fourth.TraceStart.Equal(fourth.TraceEnd.Add(-minMaxWindow)), "after a long stop, a day: %s", fourth.TraceStart)
+
+	// Ticks with nothing new to score make no run.
+	runs := len(runsOf(t, w.db, m.ID))
+	require.NoError(t, w.db.Model(&monitorRow{}).Where("id = ?", m.ID).Update("next_run_at", clock.now()).Error)
+	require.NoError(t, s.tick(ctx))
+	assert.Len(t, runsOf(t, w.db, m.ID), runs)
+}
+
+// TestTicksTogetherMakeOneRunPerWindow: schedulers ticking at once, with the
+// lock, make one run for each due monitor and window.
+func TestTicksTogetherMakeOneRunPerWindow(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		clock := &testClock{t: dbx.Now()}
+		var monitors []monitorRow
+		for range 6 {
+			monitors = append(monitors, addMonitor(t, db, orgA, monitorFuture, at(clock.now().Add(-time.Minute)), clock.now()))
+		}
+		for round := 1; round <= 2; round++ {
+			var wg sync.WaitGroup
+			for i := range 6 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					assert.NoError(t, newTestScheduler(db, "amp-"+string(rune('a'+i)), clock).tick(context.Background()))
+				}()
+			}
+			wg.Wait()
+			for _, m := range monitors {
+				runs := runsOf(t, db, m.ID)
+				require.Len(t, runs, round, "monitor %s", m.ID)
+				if round == 2 {
+					assert.True(t, runs[1].TraceStart.Equal(runs[0].TraceEnd))
+				}
+			}
+			clock.add(2 * time.Hour)
+		}
+	})
+}
+
 // TestSchedulerRunsUntilStopped: the scheduler ticks once at start, and
-// returns when its context ends.
+// returns when its context ends, freeing the lock.
 func TestSchedulerRunsUntilStopped(t *testing.T) {
 	db := queueDB(t)
 	clock := &testClock{t: dbx.Now()}
@@ -287,6 +399,12 @@ func TestSchedulerRunsUntilStopped(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the scheduler didn't stop")
 	}
+	var free int64
+	require.NoError(t, db.Table(locksTable).Where("name = ? AND owner IS NULL AND expires_at IS NULL", schedulerLock).Count(&free).Error)
+	assert.Equal(t, int64(1), free, "it freed the lock")
+	other := addMonitor(t, db, orgA, monitorFuture, at(clock.now()), clock.now())
+	require.NoError(t, newTestScheduler(db, "amp-2", clock).tick(context.Background()))
+	assert.Len(t, runsOf(t, db, other.ID), 1, "another amp-api schedules at once")
 }
 
 // TestStartAndStopTurnSchedulingOnAndOff: through the routes, a stopped

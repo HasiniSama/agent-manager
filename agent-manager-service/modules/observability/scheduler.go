@@ -40,12 +40,14 @@ const (
 	// maxWaitingRuns is how many pending runs a monitor may have. While it has
 	// them it gets no new run, and its next run's window grows to cover the wait.
 	maxWaitingRuns = 5
+	// minMaxWindow is the longest a future monitor's window may be, unless its interval is longer.
+	minMaxWindow = 24 * time.Hour
 	// safetyShare is the share of a future monitor's interval its window ends
 	// before now, so spans that arrive late are in it, as on main.
 	safetyShare = 0.05
 )
 
-// errNotDue is a monitor that was stopped, started or scheduled since the tick read it, or has too many runs waiting.
+// errNotDue is a monitor that was stopped, started or scheduled since the tick read it.
 var errNotDue = errors.New("the monitor is no longer due")
 
 // scheduler adds a pending run for each due monitor and ends runs whose lease
@@ -62,10 +64,11 @@ func newScheduler(db func() *gorm.DB, log *slog.Logger) scheduler {
 	return scheduler{db: db, log: log, owner: "amp-" + uuid.NewString(), now: dbx.Now}
 }
 
-// run ticks every minute until ctx ends, the first time at once.
+// run ticks every minute until ctx ends, the first time at once, and then frees the scheduler lock.
 func (s scheduler) run(ctx context.Context) error {
 	t := time.NewTicker(schedulerTick)
 	defer t.Stop()
+	defer s.unlock(ctx)
 	for {
 		if err := s.tick(ctx); err != nil && ctx.Err() == nil {
 			s.log.ErrorContext(ctx, "observability: scheduling monitor runs failed", "error", err)
@@ -75,6 +78,15 @@ func (s scheduler) run(ctx context.Context) error {
 			return nil
 		case <-t.C:
 		}
+	}
+}
+
+// unlock frees the scheduler lock if this amp-api holds it, so another one schedules at once.
+func (s scheduler) unlock(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := dbx.Unlock(ctx, s.db(), locksTable, schedulerLock, s.owner); err != nil {
+		s.log.WarnContext(ctx, "observability: freeing the scheduler lock failed", "error", err)
 	}
 }
 
@@ -92,10 +104,12 @@ func (s scheduler) tick(ctx context.Context) error {
 	return s.schedule(ctx, now)
 }
 
-// schedule makes a run for each monitor due at now.
+// schedule makes a run for each monitor due at now. A monitor with
+// maxWaitingRuns runs waiting is left out, so it doesn't hold back the rest.
 func (s scheduler) schedule(ctx context.Context, now time.Time) error {
 	var due []monitorRow
 	if err := s.db().WithContext(ctx).Where("next_run_at IS NOT NULL AND next_run_at <= ?", now).
+		Where("(SELECT COUNT(*) FROM "+runsTable+" r WHERE r.monitor_id = "+monitorsTable+".id AND r.state = ?) < ?", runPending, maxWaitingRuns).
 		Order("next_run_at, id").Limit(maxDuePerTick).Find(&due).Error; err != nil {
 		return err
 	}
@@ -111,14 +125,15 @@ func (s scheduler) schedule(ctx context.Context, now time.Time) error {
 // makeRun adds the monitor's pending run and moves its next run time on, in
 // one transaction. It does nothing when the monitor's next run time changed
 // since m was read: another scheduler made the run, or a user stopped or
-// started the monitor.
+// started the monitor. A future monitor with no new time to score gets no
+// run, only its next run time.
 func (s scheduler) makeRun(ctx context.Context, m monitorRow, now time.Time) error {
 	start, end, next, ok := runWindow(m, now)
 	if !ok {
 		s.log.WarnContext(ctx, "observability: a monitor has no interval or window", "org", m.OrgID, "monitor", m.ID)
 		return nil
 	}
-	return s.db().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.db().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		res := tx.Model(&monitorRow{}).Where("org_id = ? AND id = ? AND next_run_at = ?", m.OrgID, m.ID, *m.NextRunAt).
 			Update("next_run_at", next)
 		if res.Error != nil {
@@ -127,29 +142,53 @@ func (s scheduler) makeRun(ctx context.Context, m monitorRow, now time.Time) err
 		if res.RowsAffected == 0 {
 			return errNotDue
 		}
-		var waiting int64
-		if err := tx.Model(&runRow{}).Where("org_id = ? AND monitor_id = ? AND state = ?", m.OrgID, m.ID, runPending).
-			Count(&waiting).Error; err != nil {
-			return err
-		}
-		if waiting >= maxWaitingRuns {
-			return errNotDue
+		if m.Kind == monitorFuture {
+			var err error
+			if start, err = continueWindow(tx, m, start, end); err != nil {
+				return err
+			}
+			if !end.After(start) {
+				return nil
+			}
 		}
 		evals, err := monitorEvaluators(tx, m)
 		if err != nil {
 			return err
 		}
-		return tx.Create(&runRow{
-			ID: uuid.NewString(), OrgID: m.OrgID, MonitorID: m.ID, TraceStart: start, TraceEnd: end,
-			Evaluators: evals, State: runPending, CreatedAt: now,
-		}).Error
+		return addPendingRun(tx, runRow{
+			ID: uuid.NewString(), OrgID: m.OrgID, MonitorID: m.ID, TraceStart: start, TraceEnd: end, Evaluators: evals, CreatedAt: now,
+		})
 	})
+	if errors.Is(err, errTooManyWaiting) {
+		return errNotDue
+	}
+	return err
+}
+
+// continueWindow starts a future monitor's window where its latest run's
+// window ended, so no time is scored twice or skipped, or at start when it has
+// no run; never more than a day, or one interval if longer, before end.
+func continueWindow(tx *gorm.DB, m monitorRow, start, end time.Time) (time.Time, error) {
+	var last runRow
+	err := tx.Select("trace_end").Where("org_id = ? AND monitor_id = ?", m.OrgID, m.ID).Order("trace_end DESC").Take(&last).Error
+	switch {
+	case err == nil:
+		start = last.TraceEnd.UTC()
+	case !errors.Is(err, gorm.ErrRecordNotFound):
+		return start, err
+	}
+	longest := max(minMaxWindow, time.Duration(*m.IntervalMinutes)*time.Minute)
+	if end.Sub(start) > longest {
+		start = end.Add(-longest)
+	}
+	return start, nil
 }
 
 // runWindow is the window of a due monitor's run and its next run time, as
 // main gives them: a past monitor's window once, then no next run; a future
-// monitor's window from where the last one ended to just before now, and the
-// next run one interval after that. false: a monitor without its interval or window.
+// monitor's window from one interval before it was due to just before now,
+// and the next run one interval after that. false: a monitor without its
+// interval or window.
 func runWindow(m monitorRow, now time.Time) (start, end time.Time, next *time.Time, ok bool) {
 	if m.Kind == monitorPast {
 		if m.TraceStart == nil || m.TraceEnd == nil {
