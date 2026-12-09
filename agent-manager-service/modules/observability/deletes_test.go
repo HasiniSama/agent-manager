@@ -39,10 +39,10 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/pkg/sqlitedialect"
 )
 
-// queueDB is a SQLite database with the module's tables.
+// queueDB is a SQLite database with the module's tables, foreign keys on as amp has them.
 func queueDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := "file:" + filepath.Join(t.TempDir(), "amp.db") + "?_pragma=busy_timeout(5000)&_txlock=immediate&_time_format=sqlite"
+	dsn := "file:" + filepath.Join(t.TempDir(), "amp.db") + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate&_time_format=sqlite"
 	db, err := gorm.Open(sqlitedialect.Open(dsn), &gorm.Config{Logger: logger.Discard})
 	require.NoError(t, err)
 	files, err := fs.Glob(migrations, "migrations/sqlite/*.sql")
