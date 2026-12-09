@@ -19,6 +19,7 @@
 package tests
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -28,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -98,6 +100,26 @@ type obsWorld struct {
 	as func(o obsOrg, scopes ...string) http.Handler
 	// audit keeps the audit records of the module's routes.
 	audit *auditCapture
+	// logs keeps what the module host and the default logger write.
+	logs *logBuffer
+}
+
+// logBuffer is a log destination tests read back.
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func newObsWorld(t *testing.T) obsWorld {
@@ -105,7 +127,12 @@ func newObsWorld(t *testing.T) obsWorld {
 	ctx, cancel := context.WithCancel(context.Background())
 	database := db.DB(context.Background())
 	mods := []modkit.Module{observability.New()}
-	host := modhost.NewWith(database, config.GetConfig().Database.Driver, slog.New(slog.DiscardHandler), mods)
+	logs := &logBuffer{}
+	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	prev := slog.Default()
+	slog.SetDefault(logger)
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	host := modhost.NewWith(database, config.GetConfig().Database.Driver, logger, mods)
 	host.PollInterval = 50 * time.Millisecond
 	host.EventRetryBase = 200 * time.Millisecond
 	_, err := modhost.NewWith(dbtest.AdminDB(t), config.GetConfig().Database.Driver, slog.New(slog.DiscardHandler), mods).Migrate(ctx)
@@ -125,7 +152,7 @@ func newObsWorld(t *testing.T) obsWorld {
 		o.reader = api.MakeHTTPHandlerWithModules(params(onlyScopes(o.id, o.handle, tracesReadScope)), nil, nil, host)
 		return o
 	}
-	w := obsWorld{host: host, db: database, a: newOrg(), b: newOrg()}
+	w := obsWorld{host: host, db: database, a: newOrg(), b: newOrg(), logs: logs}
 	w.as = func(o obsOrg, scopes ...string) http.Handler {
 		return api.MakeHTTPHandlerWithModules(params(onlyScopes(o.id, o.handle, scopes...)), nil, nil, host)
 	}

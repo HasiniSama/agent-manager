@@ -418,6 +418,7 @@ func TestObservabilityJudgeConnection(t *testing.T) {
 	all, err := json.Marshal(w.audit.events)
 	require.NoError(t, err)
 	assert.NotContains(t, string(all), key, "no audit record carries the key")
+	assert.NotContains(t, w.logs.String(), key, "no log line carries the key")
 }
 
 // TestObservabilityRunQueue: observability-query's heartbeat token leases a
@@ -479,6 +480,16 @@ func TestObservabilityRunQueue(t *testing.T) {
 	require.Len(t, run.Evaluators, 1)
 	assert.Equal(t, "Is it polite? {trace.output}", run.Evaluators[0].Source)
 	assert.Equal(t, "small", run.Evaluators[0].Config["model"])
+	code, body = w.call(t, w.internal, http.MethodPost, leasePath, obsproto.RunLeaseRequest{RunID: runID, LeaseID: run.LeaseID}, "Authorization", "Bearer "+token)
+	require.Equal(t, http.StatusOK, code, string(body))
+	assert.NotContains(t, string(body), key, "an extension doesn't send the key again")
+	w.audit.mu.Lock()
+	events, err := json.Marshal(w.audit.events)
+	w.audit.mu.Unlock()
+	require.NoError(t, err)
+	assert.NotContains(t, string(events), key, "no audit record carries the key")
+	assert.Contains(t, w.logs.String(), "observability", "the module's log is captured")
+	assert.NotContains(t, w.logs.String(), key, "no log line carries the key")
 
 	mean := 0.5
 	report := obsproto.RunReport{RunID: runID, LeaseID: run.LeaseID, State: obsproto.RunSuccess, Totals: []obsproto.RunTotal{
