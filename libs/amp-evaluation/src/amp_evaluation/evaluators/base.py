@@ -726,7 +726,8 @@ The "explanation" field MUST be formatted as valid Markdown. Use headings, bulle
         """Build per-call routing kwargs when a gateway is configured.
 
         When ``llm_judge.api_base`` is set, every completion is routed through
-        that gateway, authenticated with the gateway ``api-key`` header. The
+        that gateway, authenticated with the key in ``llm_judge.api_key_header``
+        (``api-key`` by default). The
         mechanism for attaching that header differs by provider SDK, so this
         dispatches on the model's provider prefix. With no gateway configured
         the providers are called directly (auth via their own env vars).
@@ -747,7 +748,16 @@ The "explanation" field MUST be formatted as valid Markdown. Use headings, bulle
             return {"api_base": cfg.api_base}
 
         provider = model.replace(":", "/").split("/", 1)[0].lower()
-        header = {"api-key": cfg.api_key}
+        header_name = cfg.api_key_header or "api-key"
+        header = {header_name: cfg.api_key}
+        timeout_args: dict = {"timeout": cfg.timeout} if cfg.timeout else {}
+
+        # The OpenAI and Anthropic SDKs send their own key: a bearer token for an OpenAI-style API.
+        if header_name.lower() == "authorization" and provider in ("openai", "anthropic"):
+            bearer: dict = {"api_base": cfg.api_base, "api_key": cfg.api_key}
+            if timeout_args:
+                bearer["client_args"] = timeout_args
+            return bearer
 
         # Azure SDKs send their api_key in the "api-key" header natively, which
         # is exactly the gateway's auth header — pass the real key straight
@@ -809,13 +819,13 @@ The "explanation" field MUST be formatted as valid Markdown. Use headings, bulle
             )
 
             def _inject_gateway_header(request, **_):
-                request.headers["api-key"] = key
+                request.headers[header_name] = key
 
             bedrock_client.meta.events.register("before-send.bedrock-runtime", _inject_gateway_header)
             return {"client_args": {"client": bedrock_client}}
         else:
             # openai, anthropic, and other OpenAI-style clients accept default_headers.
-            client_args = {"default_headers": header}
+            client_args = {"default_headers": header, **timeout_args}
 
         gateway_key = os.getenv("GATEWAY_API_KEY") or "gateway"
         return {"api_base": cfg.api_base, "api_key": gateway_key, "client_args": client_args}
