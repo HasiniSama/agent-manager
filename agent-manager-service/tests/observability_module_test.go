@@ -157,20 +157,26 @@ const obsProject, obsAgent = "obsproj", "obsagent"
 func (w *obsWorld) withAgents(t *testing.T) {
 	t.Helper()
 	for _, o := range []*obsOrg{&w.a, &w.b} {
-		code, body := w.call(t, o.full, http.MethodPost, "/api/v1/projects", projectDocument(obsProject, obsProject, nil))
-		require.Equal(t, http.StatusAccepted, code, string(body))
-		code, body = w.call(t, o.full, http.MethodPost, "/api/v1/agents", map[string]any{
-			"apiVersion": "ai-control-plane.choreolabs.com/v1", "kind": "Agent",
-			"metadata": map[string]any{"name": obsAgent, "annotations": map[string]any{"ai-control-plane.choreolabs.com/project-id": obsProject}},
-			"spec": map[string]any{
-				"displayName":  obsAgent,
-				"provisioning": map[string]any{"type": "external"},
-				"agentType":    map[string]any{"type": "external-agent-api"},
-			},
-		})
-		require.Equal(t, http.StatusAccepted, code, string(body))
-		o.projectID, o.agentID = resolveIDs(t, w.db, o.id, obsProject, obsAgent)
+		o.projectID, o.agentID = w.addAgent(t, *o, obsProject, obsAgent)
 	}
+}
+
+// addAgent gives an organization a project holding an external agent, and returns their IDs.
+func (w obsWorld) addAgent(t *testing.T, o obsOrg, project, agent string) (string, string) {
+	t.Helper()
+	code, body := w.call(t, o.full, http.MethodPost, "/api/v1/projects", projectDocument(project, project, nil))
+	require.Equal(t, http.StatusAccepted, code, string(body))
+	code, body = w.call(t, o.full, http.MethodPost, "/api/v1/agents", map[string]any{
+		"apiVersion": "ai-control-plane.choreolabs.com/v1", "kind": "Agent",
+		"metadata": map[string]any{"name": agent, "annotations": map[string]any{"ai-control-plane.choreolabs.com/project-id": project}},
+		"spec": map[string]any{
+			"displayName":  agent,
+			"provisioning": map[string]any{"type": "external"},
+			"agentType":    map[string]any{"type": "external-agent-api"},
+		},
+	})
+	require.Equal(t, http.StatusAccepted, code, string(body))
+	return resolveIDs(t, w.db, o.id, project, agent)
 }
 
 // resolveIDs returns the IDs of the named project and agent in an organization.
