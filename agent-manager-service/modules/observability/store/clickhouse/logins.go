@@ -86,7 +86,7 @@ func createLogins(ctx context.Context, cfg LoginsConfig, file []byte) ([]string,
 		return nil, adminError(err)
 	}
 	if len(taken) > 0 {
-		return nil, fmt.Errorf("clickhouse: ClickHouse already has the logins %s, and our passwords for them don't work, so they were left as they are: another Agent Manager may be using them. Use another ClickHouse; or, if nothing uses them, drop them there (DROP USER %s) and try again",
+		return nil, fmt.Errorf("clickhouse: ClickHouse already has the logins %s, but refuses our passwords for them, so they were left as they are. If another Agent Manager uses them, use another ClickHouse. If nothing else does, or if this machine's address changed (they work only from the one they were created at and private networks), drop them there (DROP USER %s) and try again",
 			loginNames(taken), loginNames(taken))
 	}
 	for _, p := range setup.profiles {

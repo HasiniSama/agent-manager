@@ -135,7 +135,8 @@ func TestCreateLoginsNeverReplacesOne(t *testing.T) {
 	f, cfg := newFake(t)
 	f.users["amp_writer"] = "another install's"
 	_, err := CreateLogins(context.Background(), cfg)
-	require.ErrorContains(t, err, "already has the logins amp_writer, and our passwords for them don't work")
+	require.ErrorContains(t, err, "already has the logins amp_writer, but refuses our passwords for them")
+	assert.ErrorContains(t, err, "this machine's address changed")
 	assert.ErrorContains(t, err, "DROP USER amp_writer")
 	assert.Equal(t, "another install's", f.users["amp_writer"])
 	assert.Len(t, f.users, 2, "a login was created")
