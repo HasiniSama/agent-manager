@@ -431,6 +431,44 @@ func TestStartAndStopTurnSchedulingOnAndOff(t *testing.T) {
 	assert.Equal(t, runPending, m.LatestRun.Status)
 }
 
+// TestStopFailsWaitingRuns: stopping a future monitor fails its waiting runs,
+// so none is leased after the stop; a running run goes on. A failed run
+// doesn't change a future monitor's status, as on main.
+func TestStopFailsWaitingRuns(t *testing.T) {
+	w := newQueueWorld(t)
+	s := newTestScheduler(w.db, "amp-1", w.clock)
+	ctx := context.Background()
+	var m MonitorResponse
+	body := with(futureMonitor("quality", eval("latency_performance", "Speed", nil)), "intervalMinutes", 10)
+	require.Equal(t, http.StatusCreated, w.call(t, orgA, admin, http.MethodPost, monitorsURL, body, &m))
+	w.clock.add(time.Minute)
+	require.NoError(t, s.tick(ctx))
+	w.clock.add(10 * time.Minute)
+	require.NoError(t, s.tick(ctx))
+	runs := runsOf(t, w.db, m.ID)
+	require.Len(t, runs, 2)
+	running := w.leaseRun(t, queryCaller)
+	require.NotNil(t, running)
+	require.Equal(t, runs[0].ID, running.ID)
+	waiting := runs[1]
+	require.Equal(t, runPending, waiting.State)
+
+	require.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodPost, monitorURL("quality", "/stop"), nil, &m))
+	assert.Equal(t, "Suspended", m.Status)
+	got := w.run(t, waiting.ID)
+	assert.Equal(t, runFailed, got.State)
+	assert.Equal(t, errMonitorStopped, deref(got.Error))
+	require.NotNil(t, got.CompletedAt)
+	assert.Equal(t, runRunning, w.run(t, running.ID).State, "a running run goes on")
+	assert.Nil(t, w.leaseRun(t, queryCaller), "nothing is leased after the stop")
+
+	require.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodPost, monitorURL("quality", "/start"), nil, nil))
+	require.Equal(t, http.StatusOK, w.call(t, orgA, dev, http.MethodGet, monitorURL("quality", ""), nil, &m))
+	require.NotNil(t, m.LatestRun)
+	assert.Equal(t, runFailed, m.LatestRun.Status)
+	assert.Equal(t, "Active", m.Status, "a future monitor is Active while it is scheduled, whatever its latest run")
+}
+
 // TestPastMonitorStatusFollowsItsScheduledRun: a past monitor is Active while its run
 // waits or runs, and Failed once its run failed; its status comes from its
 // latest run.

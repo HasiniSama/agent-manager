@@ -1387,7 +1387,8 @@ func (r ApiStopMonitorRequest) Execute() (*MonitorResponse, *http.Response, erro
 /*
 StopMonitor Stop a future monitor
 
-It makes no more runs until it is started.
+It makes no more runs until it is started. Its runs still waiting fail with "the monitor
+was stopped before the run started"; a run already running finishes.
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
 	@param agentName The agent's name.

@@ -415,7 +415,9 @@ paths:
     post:
       tags: [monitors]
       summary: Stop a future monitor
-      description: It makes no more runs until it is started.
+      description: |
+        It makes no more runs until it is started. Its runs still waiting fail with "the monitor
+        was stopped before the run started"; a run already running finishes.
       operationId: stopMonitor
       responses:
         "200":

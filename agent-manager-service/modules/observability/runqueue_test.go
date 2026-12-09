@@ -497,8 +497,10 @@ func TestRunReport(t *testing.T) {
 	require.Equal(t, id3, lease.ID)
 	require.NoError(t, w.db.Model(&runRow{}).Where("id = ?", id3).
 		Update("evaluators", dbx.JSON([]MonitorEvaluator{{Identifier: "deleted-one", DisplayName: "Gone"}})).Error)
-	rec = internal(w.q.report, queryCaller, obsproto.RunReport{RunID: id3, LeaseID: lease.LeaseID, State: obsproto.RunSuccess,
-		Totals: []obsproto.RunTotal{{Evaluator: "Gone", Total: 1, Skipped: 1}}})
+	rec = internal(w.q.report, queryCaller, obsproto.RunReport{
+		RunID: id3, LeaseID: lease.LeaseID, State: obsproto.RunSuccess,
+		Totals: []obsproto.RunTotal{{Evaluator: "Gone", Total: 1, Skipped: 1}},
+	})
 	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), `the evaluator \"deleted-one\" no longer exists`)
 	assert.Equal(t, runFailed, w.run(t, id3).State)
