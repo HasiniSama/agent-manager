@@ -142,6 +142,25 @@ func TestVerifyAllowances(t *testing.T) {
 	}
 }
 
+// TestVerifyMatchesAudiencesAsTheCoreDoes: an entry ending in * matches by prefix, any other exactly.
+func TestVerifyMatchesAudiencesAsTheCoreDoes(t *testing.T) {
+	core := querytest.NewSigner(t, "k1")
+	keys, _ := loadKeys(t, core)
+	users := fileLogin(keys)
+	users.Audiences = []string{"urn:tenant:*", "amctl"}
+	for aud, want := range map[string]error{
+		"urn:tenant:console": nil,
+		"amctl":              nil,
+		"amctl-cli":          errToken,
+		"urn:tenant":         errToken,
+		"urn:other:console":  errToken,
+	} {
+		if _, err := users.verify(core.Sign(t, with(querytest.User("acme", testNow), "aud", aud)), testNow); !errors.Is(err, want) {
+			t.Errorf("audience %q: err = %v, want %v", aud, err, want)
+		}
+	}
+}
+
 // TestKeysAreReadOnlyFromMemory: with the keys file gone, known keys still
 // verify and an unknown kid is refused, so no token makes the service read
 // or fetch keys.

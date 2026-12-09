@@ -200,6 +200,16 @@ func (u UserTokens) verify(raw string, now time.Time) (orgID string, err error) 
 	return c.OrgID, nil
 }
 
+// audienceAllowed matches aud exactly, or by prefix to an entry ending in *, as the core does.
+func audienceAllowed(allowed []string, aud string) bool {
+	for _, a := range allowed {
+		if prefix, ok := strings.CutSuffix(a, "*"); a == aud || ok && prefix != "" && strings.HasPrefix(aud, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // valid checks the issuer, the audience, the expiry (no allowance), and that
 // the token isn't from the future.
 func (u UserTokens) valid(c userClaims, now time.Time) bool {
@@ -207,7 +217,7 @@ func (u UserTokens) valid(c userClaims, now time.Time) bool {
 	switch {
 	case !slices.Contains(u.Issuers, c.Issuer):
 		return false
-	case !slices.ContainsFunc(c.Audience, func(a string) bool { return slices.Contains(u.Audiences, a) }):
+	case !slices.ContainsFunc(c.Audience, func(a string) bool { return audienceAllowed(u.Audiences, a) }):
 		return false
 	case c.ExpiresAt == nil || !now.Before(c.ExpiresAt.Time):
 		return false

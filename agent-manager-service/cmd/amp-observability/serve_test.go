@@ -87,6 +87,10 @@ func TestUserTokens(t *testing.T) {
 			t.Errorf("%s with no names: err = %v", env, err)
 		}
 	}
+	if _, _, err := userTokens(config(map[string]string{"query.key-manager-audience": "urn:wso2:amp, *"})); err == nil ||
+		!strings.Contains(err.Error(), "MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE may not be a bare *") {
+		t.Errorf("a bare * audience: err = %v", err)
+	}
 }
 
 func TestServeRefusals(t *testing.T) {

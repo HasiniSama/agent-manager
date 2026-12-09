@@ -183,6 +183,9 @@ func userTokens(config func(string) string) (users query.UserTokens, idpKeysURL 
 			return users, "", fmt.Errorf("observability: %s names none", backends.EnvName(key))
 		}
 	}
+	if slices.Contains(users.Audiences, "*") {
+		return users, "", fmt.Errorf("observability: %s may not be a bare *", backends.EnvName(audienceKey))
+	}
 	if config(keysKey) == "" {
 		return users, "", nil
 	}
