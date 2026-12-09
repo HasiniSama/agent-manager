@@ -41,7 +41,7 @@ const (
 // refusal is a heartbeat the core answered 401, with the error code it gave.
 type refusal struct{ code string }
 
-func (*refusal) Error() string { return "the core refused the heartbeat with 401" }
+func (r *refusal) Error() string { return "the core refused the heartbeat with 401 " + r.code }
 
 // refusedWith reports whether err is the core's refusal with code.
 func refusedWith(err error, code string) bool {

@@ -73,7 +73,7 @@ func newFakeCore(t *testing.T) (*fakeCore, *Session, *bytes.Buffer) {
 		f.heartbeats = append(f.heartbeats, body)
 		if f.beatStatus != http.StatusOK {
 			w.WriteHeader(f.beatStatus)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": f.beatError})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": f.beatError, "message": "what to do"})
 			return
 		}
 		endpoints := map[string]string{
@@ -201,6 +201,47 @@ func TestSessionSaysOnceWhenItsCredentialIsRefused(t *testing.T) {
 	_ = s.beat(ctx)
 	if strings.Contains(logs.String(), refused) {
 		t.Errorf("a disabled module was logged as a refused credential:\n%s", logs.String())
+	}
+}
+
+// TestSessionSaysOnceWhyItCantConnect: any failed heartbeat is logged with its
+// reason, once until the reason changes or it connects.
+func TestSessionSaysOnceWhyItCantConnect(t *testing.T) {
+	const line = "can't connect to amp-api"
+	for name, tc := range map[string]struct {
+		fail func(f *fakeCore, s *Session)
+		want string
+	}{
+		"amp-api is down":       {func(f *fakeCore, _ *Session) { f.srv.Close() }, "connection refused"},
+		"an untrusted one":      {func(_ *fakeCore, s *Session) { s.client, _ = CoreClient(s.heartbeatURL, false) }, "certificate"},
+		"an error":              {func(f *fakeCore, _ *Session) { f.set(http.StatusBadGateway, 0) }, "502"},
+		"another protocol":      {func(f *fakeCore, _ *Session) { f.set(http.StatusConflict, 0) }, "409: what to do"},
+		"the module turned off": {func(f *fakeCore, _ *Session) { f.set(http.StatusUnauthorized, 0) }, obsproto.ModuleInactive},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, s, logs := newFakeCore(t)
+			tc.fail(f, s)
+			for range 3 {
+				if err := s.beat(context.Background()); err == nil {
+					t.Fatal("the heartbeat succeeded")
+				}
+			}
+			if strings.Count(logs.String(), line) != 1 || !strings.Contains(logs.String(), tc.want) {
+				t.Errorf("want one line that says %q:\n%s", tc.want, logs.String())
+			}
+			if strings.Contains(logs.String(), testCredential) {
+				t.Error("logged the credential")
+			}
+		})
+	}
+
+	f, s, logs := newFakeCore(t)
+	for _, status := range []int{http.StatusBadGateway, http.StatusConflict, http.StatusOK, http.StatusConflict} {
+		f.set(status, 0)
+		_ = s.beat(context.Background())
+	}
+	if n := strings.Count(logs.String(), line); n != 3 {
+		t.Errorf("logged %d times, want 3:\n%s", n, logs.String())
 	}
 }
 

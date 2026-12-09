@@ -85,12 +85,12 @@ func (s *Session) newCredential(ctx context.Context) (string, error) {
 		return "", err
 	}
 	var resp obsproto.CredentialResponse
-	status, code, err := s.post(ctx, target, token, []byte("{}"), &resp)
+	status, answer, err := s.post(ctx, target, token, []byte("{}"), &resp)
 	switch {
 	case err != nil:
 		return "", err
 	case status == http.StatusUnauthorized:
-		return "", &refusal{code: code}
+		return "", &refusal{code: answer.Error}
 	case status/100 != 2 || resp.Credential == "":
 		return "", fmt.Errorf("the core answered a credential request with %d", status)
 	}
@@ -108,8 +108,8 @@ func (s *Session) moduleOff(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	status, code, err := s.post(ctx, target, "", []byte("{}"), nil)
-	return err == nil && status == http.StatusUnauthorized && code == obsproto.ModuleInactive
+	status, answer, err := s.post(ctx, target, "", []byte("{}"), nil)
+	return err == nil && status == http.StatusUnauthorized && answer.Error == obsproto.ModuleInactive
 }
 
 // internalURL is the module's internal route at path, which the heartbeat's

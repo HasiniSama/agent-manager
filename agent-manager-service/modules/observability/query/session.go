@@ -63,7 +63,7 @@ type Session struct {
 	token     string
 	endpoints map[string]string
 	connected bool
-	warned    bool
+	warned    string // why it can't connect, as last logged
 	kick      chan struct{}
 }
 
@@ -140,19 +140,18 @@ func (s *Session) beat(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err == nil {
-		s.warned = false
+		s.warned = ""
 		return nil
 	}
-	if !s.warned && ctx.Err() == nil {
+	if s.warned != err.Error() && ctx.Err() == nil {
+		s.warned = err.Error()
 		switch {
 		case refusedWith(err, obsproto.CredentialRefused):
-			s.warned = true
 			s.log.Warn("amp-observer: amp-api doesn't accept amp-observer's credential; in the console, open Observability and select Reconfigure. Spans and reads carry on")
 		case errors.Is(err, errNoCredential):
-			s.warned = true
 			s.log.Warn("amp-observer: waiting for a credential; on a machine other than Agent Manager's, set MODULE_OBSERVABILITY_CREDENTIAL to the one the console shows")
-		case s.connected:
-			s.log.Warn("amp-observer: heartbeat refused, standing by", "error", err)
+		default:
+			s.log.Warn("amp-observer: can't connect to amp-api, trying again", "error", err)
 		}
 	}
 	s.token, s.endpoints, s.connected = "", nil, false
@@ -172,12 +171,14 @@ func (s *Session) heartbeat(ctx context.Context, credential string) error {
 		Token     string            `json:"token"`
 		Endpoints map[string]string `json:"endpoints"`
 	}
-	status, code, err := s.post(ctx, s.heartbeatURL, "", body, &resp)
+	status, answer, err := s.post(ctx, s.heartbeatURL, "", body, &resp)
 	switch {
 	case err != nil:
 		return err
 	case status == http.StatusUnauthorized:
-		return &refusal{code: code}
+		return &refusal{code: answer.Error}
+	case status == http.StatusConflict:
+		return fmt.Errorf("the core answered the heartbeat with 409: %s", answer.Message)
 	case status != http.StatusOK || resp.Token == "":
 		return fmt.Errorf("the core answered the heartbeat with %d", status)
 	}
@@ -241,13 +242,20 @@ func (s *Session) standBy() {
 	}
 }
 
+// coreAnswer is the core's answer when it refuses: a code and why.
+type coreAnswer struct {
+	Error   string `json:"error"`
+	Message string `json:"message"`
+}
+
 // post sends a JSON body, with token as a bearer if any, decodes a 2xx JSON
-// answer into out, and returns the error code of any other answer. Errors
-// name no token, credential or body.
-func (s *Session) post(ctx context.Context, target, token string, body []byte, out any) (int, string, error) {
+// answer into out, and returns what any other answer says. Errors name no
+// token, credential or body.
+func (s *Session) post(ctx context.Context, target, token string, body []byte, out any) (int, coreAnswer, error) {
+	var answer coreAnswer
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return 0, "", errors.New("invalid core URL")
+		return 0, answer, errors.New("invalid core URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
@@ -255,26 +263,23 @@ func (s *Session) post(ctx context.Context, target, token string, body []byte, o
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return 0, "", fmt.Errorf("calling the core: %w", redact(err))
+		return 0, answer, fmt.Errorf("calling the core: %w", redact(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return resp.StatusCode, "", fmt.Errorf("reading the core's answer: %w", err)
+		return resp.StatusCode, answer, fmt.Errorf("reading the core's answer: %w", err)
 	}
 	if resp.StatusCode/100 != 2 {
-		var refusal struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(b, &refusal)
-		return resp.StatusCode, refusal.Error, nil
+		_ = json.Unmarshal(b, &answer)
+		return resp.StatusCode, answer, nil
 	}
 	if out != nil && len(b) > 0 {
 		if err := json.Unmarshal(b, out); err != nil {
-			return resp.StatusCode, "", errors.New("the core's answer is not the expected JSON")
+			return resp.StatusCode, answer, errors.New("the core's answer is not the expected JSON")
 		}
 	}
-	return resp.StatusCode, "", nil
+	return resp.StatusCode, answer, nil
 }
 
 // redact keeps a transport error's cause without the URL it was for.
