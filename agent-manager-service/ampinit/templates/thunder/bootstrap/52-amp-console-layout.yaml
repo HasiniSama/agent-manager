@@ -5,7 +5,7 @@
 # with this fixed id, or the id mismatch causes a conflict.
 resource_type: layout
 id: "0e0dc039-bae9-4563-82b9-ee4e76f9a58c"
-handle: "choreo-agent-manager-console"
+handle: "wso2-agent-manager-console"
 displayName: "Choreo Agent Manager Console Layout"
 layout:
   head:

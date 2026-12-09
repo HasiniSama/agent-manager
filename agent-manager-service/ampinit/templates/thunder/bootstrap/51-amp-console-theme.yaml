@@ -1,6 +1,6 @@
 resource_type: theme
 id: amp-console-theme
-handle: "choreo-agent-manager-console"
+handle: "wso2-agent-manager-console"
 displayName: "Choreo Agent Manager Console Theme"
 theme:
   colorSchemes:
