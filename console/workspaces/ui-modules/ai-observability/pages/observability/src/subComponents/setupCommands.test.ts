@@ -133,6 +133,16 @@ chmod 600 .env`);
     );
   });
 
+  it("asks for the identity provider when Agent Manager doesn't know it", () => {
+    config.authMode = "idp";
+    for (const authConfig of [undefined, { baseUrl: "" }]) {
+      config.authConfig = authConfig as AppConfig["authConfig"];
+      for (const lines of [configureCommand(IMAGE, "c"), localLines()]) {
+        expect(lines).toContain("KEY_MANAGER_JWKS_URL=<your identity provider's keys address>");
+      }
+    }
+  });
+
   it("changes the credential alone when it is reconfigured", () => {
     expect(reconfigureCommand("id.secret")).toBe(`cat >> .env << 'ENVFILE'
 

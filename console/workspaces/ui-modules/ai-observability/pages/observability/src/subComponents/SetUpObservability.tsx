@@ -43,7 +43,7 @@ function Waiting({ connected, onDone }: { connected: boolean; onDone: () => void
           <CircularProgress size={16} />
           <Typography variant="body2" color="text.secondary">
             Waiting for observability to connect… If it doesn&apos;t, run docker compose logs
-            observability-migrate amp-observer to see why.
+            observability-init observability-migrate amp-observer to see why.
           </Typography>
         </Stack>
       )}

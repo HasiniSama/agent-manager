@@ -163,10 +163,10 @@ describe("the Observability page", () => {
     expect(path()).toBe(`${HOME}/edit`);
   });
 
-  it("says that nobody sent a span yet, and where it looks for observability", () => {
+  it("says that nobody sent a span lately, and where it looks for observability", () => {
     state.connection = connection({ newestSpan: undefined });
     open();
-    expect(screen.getByText("None yet")).toBeInTheDocument();
+    expect(screen.getByText("None in the last day")).toBeInTheDocument();
     expect(text()).toContain("None. Agents and people use Agent Manager's machine.");
   });
 
@@ -244,6 +244,7 @@ describe("the Observability page", () => {
     state.error = Object.assign(new Error("forbidden"), { status: 403 });
     open();
     expect(screen.getByText("You can't set up observability")).toBeInTheDocument();
+    expect(text()).toContain("platform.admin_ou_id in amp.yaml");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
@@ -383,6 +384,7 @@ describe("setting up observability", () => {
     const { rerender } = open(`${HOME}/setup`);
     await steps();
     expect(text()).toContain("Waiting for observability to connect…");
+    expect(text()).toContain("docker compose logs observability-init observability-migrate");
     expect(state.createCredential).not.toHaveBeenCalled();
     state.connection = connection();
     rerender();

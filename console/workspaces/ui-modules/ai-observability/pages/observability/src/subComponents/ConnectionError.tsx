@@ -18,6 +18,7 @@
 
 import { Lock } from "@wso2/oxygen-ui-icons-react";
 import { LoadErrorNotice, StateNotice } from "@agent-management-platform/views";
+import { usesIdentityProvider } from "./setupCommands";
 
 interface ConnectionErrorProps {
   error: unknown;
@@ -31,7 +32,11 @@ export function ConnectionError({ error, onRetry }: ConnectionErrorProps) {
       <StateNotice
         icon={Lock}
         title="You can't set up observability"
-        description="Every organization shares it, so only an admin of the organization that runs Agent Manager can."
+        description={`Every organization shares it, so only an admin of the organization that runs Agent Manager can.${
+          usesIdentityProvider()
+            ? " With your own identity provider, that's the one platform.admin_ou_id in amp.yaml names."
+            : ""
+        }`}
       />
     );
   }

@@ -183,7 +183,7 @@ export function ObservabilityView() {
               <Detail label="ClickHouse">{storeState(connection)}</Detail>
               <Detail label="Newest span">
                 {formatRelativeTime(connection.newestSpan, {
-                  fallback: connection.storeReachable ? "None yet" : "Unknown",
+                  fallback: connection.storeReachable ? "None in the last day" : "Unknown",
                 })}
               </Detail>
               <OnOffSwitch connection={connection} />

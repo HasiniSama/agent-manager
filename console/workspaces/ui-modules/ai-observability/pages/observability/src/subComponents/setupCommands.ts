@@ -59,6 +59,12 @@ export const usesIdentityProvider = (): boolean =>
 function identityProviderLines(onAgentManagersMachine: boolean): string[] {
   if (!usesIdentityProvider()) return [];
   const issuer = (globalConfig.authConfig?.baseUrl ?? "").replace(/\/$/, "");
+  if (!issuer) {
+    return [
+      "MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL=<your identity provider's keys address>",
+      "MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER=<your identity provider's issuer>",
+    ];
+  }
   const keys = new URL(`${issuer}/oauth2/jwks`);
   if (onAgentManagersMachine && keys.hostname.endsWith(".localhost")) keys.hostname = "thunder";
   return [
