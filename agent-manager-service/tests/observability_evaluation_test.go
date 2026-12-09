@@ -43,7 +43,7 @@ var (
 		"amp:" + observability.EvaluatorRead, "amp:" + observability.EvaluatorCreate, "amp:" + observability.EvaluatorUpdate,
 		"amp:" + observability.EvaluatorDelete, "amp:" + observability.EvaluatorWriteCode,
 		"amp:" + observability.MonitorRead, "amp:" + observability.MonitorCreate, "amp:" + observability.MonitorUpdate,
-		"amp:" + observability.MonitorDelete, "amp:" + observability.MonitorExecute,
+		"amp:" + observability.MonitorDelete, "amp:" + observability.MonitorExecute, "amp:" + observability.JudgeManage,
 	}
 	noCodeScopes = []string{
 		"amp:" + observability.EvaluatorRead, "amp:" + observability.EvaluatorCreate, "amp:" + observability.EvaluatorUpdate,
@@ -98,6 +98,8 @@ func TestObservabilityEvaluationRoutes(t *testing.T) {
 		{http.MethodGet, evalMonitors + "/quality/runs/" + runID + evalProject, nil, http.StatusOK},
 		{http.MethodDelete, evalMonitor(""), nil, http.StatusNoContent},
 		{http.MethodDelete, "/m/observability/evaluators/polite", nil, http.StatusNoContent},
+		{http.MethodPut, "/m/observability/judge-connection", map[string]any{"baseUrl": "http://fake-llm:8080/v1", "model": "small"}, http.StatusOK},
+		{http.MethodGet, "/m/observability/judge-connection", nil, http.StatusOK},
 	}
 	for _, r := range routes {
 		code, body := w.call(t, admin, r.method, r.path, r.body)
@@ -372,4 +374,45 @@ func TestObservabilityEvaluationAudit(t *testing.T) {
 	raw, err := json.Marshal(rec.events)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "marker-in-source", "no record carries the source")
+}
+
+// TestObservabilityJudgeConnection: only the judge permission sets and reads
+// an organization's judge connection; the key is never in an answer or an
+// audit record, and another organization doesn't see it.
+func TestObservabilityJudgeConnection(t *testing.T) {
+	w := newObsWorld(t)
+	_, err := w.host.Install(context.Background(), observability.Name, false)
+	require.NoError(t, err)
+	const key = "sk-integration-judge-key-7d1e"
+	const path = "/m/observability/judge-connection"
+	body := map[string]any{"baseUrl": "https://llm.example.com/v1", "model": "gpt-4o-mini", "apiKey": key}
+	admin, noJudge := w.as(w.a, evaluationScopes...), w.as(w.a, noCodeScopes...)
+
+	for _, method := range []string{http.MethodPut, http.MethodGet} {
+		code, _ := w.call(t, noJudge, method, path, body)
+		assert.Equal(t, http.StatusForbidden, code, method)
+	}
+	code, raw := w.call(t, admin, http.MethodPut, path, body)
+	require.Equal(t, http.StatusOK, code, string(raw))
+	assert.NotContains(t, string(raw), key)
+	code, raw = w.call(t, admin, http.MethodGet, path, nil)
+	require.Equal(t, http.StatusOK, code, string(raw))
+	assert.NotContains(t, string(raw), key)
+	var got observability.JudgeConnectionResponse
+	require.NoError(t, json.Unmarshal(raw, &got))
+	assert.Equal(t, observability.JudgeConnectionResponse{
+		BaseURL: "https://llm.example.com/v1", Model: "gpt-4o-mini", HasAPIKey: true, UpdatedBy: got.UpdatedBy, UpdatedAt: got.UpdatedAt,
+	}, got)
+	code, _ = w.call(t, w.as(w.b, evaluationScopes...), http.MethodGet, path, nil)
+	assert.Equal(t, http.StatusNotFound, code, "another organization has none")
+
+	set := w.audit.outcomes("observability:judge:set")
+	require.Len(t, set, 2, "the refused change and the change")
+	assert.Equal(t, http.StatusForbidden, set[0].StatusCode)
+	assert.Equal(t, http.StatusOK, set[1].StatusCode)
+	assert.Equal(t, true, set[1].Details["apiKeyChanged"])
+	assert.Equal(t, "gpt-4o-mini", set[1].Details["model"])
+	all, err := json.Marshal(w.audit.events)
+	require.NoError(t, err)
+	assert.NotContains(t, string(all), key, "no audit record carries the key")
 }

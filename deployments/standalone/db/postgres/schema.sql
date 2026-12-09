@@ -1048,6 +1048,15 @@ CREATE TABLE mod_observability_run_totals (
     CONSTRAINT pk_mod_observability_run_totals PRIMARY KEY (run_id, display_name),
     CONSTRAINT fk_mod_observability_run_totals_org_id_run_id FOREIGN KEY (org_id, run_id) REFERENCES mod_observability_runs (org_id, id) ON DELETE CASCADE
 );
+CREATE TABLE mod_observability_judge_connections (
+    org_id UUID NOT NULL,
+    base_url VARCHAR(2048) NOT NULL,
+    model VARCHAR(255) NOT NULL,
+    has_api_key BOOLEAN NOT NULL,
+    updated_by VARCHAR(255) NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_mod_observability_judge_connections PRIMARY KEY (org_id)
+);
 
 -- migration history
 CREATE TABLE migration_history (
@@ -1058,6 +1067,6 @@ INSERT INTO migration_history (id) VALUES ('001');
 INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('ai-gateway', '001_init', 'dccdda6700ad9568e2574c86ca85ac13d1d449f47f61e312e3abe304229c97ac', CURRENT_TIMESTAMP);
 INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('ai-hub', '001_init', 'c8efe4448c8fbacbf0d3104fb39114d768b4a3fb38f5779d956ece8535eef9b1', CURRENT_TIMESTAMP);
 INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('observability', '001_init', 'fb8e6b30574a217b56f01a675c2eb57408f8614ddefe4c2517a2492fa1deb649', CURRENT_TIMESTAMP);
-INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('observability', '002_evaluation', '6a07e013ab261a1ad6ee34e470e72366d29a7a10fc13a0a9d44d713781eb1f10', CURRENT_TIMESTAMP);
+INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('observability', '002_evaluation', 'e2f412acd518d0742ced62c159af17ecb9fb3580798d510eb8f51914c85b18cf', CURRENT_TIMESTAMP);
 
 COMMIT;

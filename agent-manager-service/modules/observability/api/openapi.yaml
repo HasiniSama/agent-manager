@@ -6,9 +6,10 @@ info:
     served here: the console and amctl read traces from observability-query, at the query URL and
     with the IDs `GET /target` gives, with the Agent Manager sign-in token.
 
-    Evaluation: the built-in and custom evaluators, an agent's monitors, and their runs with their
-    totals for each evaluator. Every route acts on the caller's organization, from the token; an
-    agent is named by its name and `?project=`, as on the core's agent routes.
+    Evaluation: the built-in and custom evaluators, an agent's monitors, their runs with their
+    totals for each evaluator, and the judge connection LLM judges call. Every route acts on the
+    caller's organization, from the token; an agent is named by its name and `?project=`, as on
+    the core's agent routes.
 
     The routes exist only while the module is active: they answer 404 before it is installed and
     after it is disabled.
@@ -492,6 +493,65 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/ModuleOrResourceNotFound"
+
+  /judge-connection:
+    get:
+      tags: [judge]
+      summary: Get the judge connection
+      description: |
+        The address and model the organization's LLM judges call, and whether a key is stored.
+        The key is never returned. Needs `observability:judge:manage`, which only Agent Manager
+        Admin has.
+      operationId: getJudgeConnection
+      responses:
+        "200":
+          description: The judge connection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JudgeConnectionResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: The module is not active, or no judge connection is set
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    put:
+      tags: [judge]
+      summary: Set the judge connection
+      description: |
+        Sets the address and model the organization's LLM judges call. A body with `apiKey`
+        replaces the stored key; one without it keeps the stored key. The key is kept in the
+        module's secret store, and is never returned, logged or recorded in the audit trail. Needs
+        `observability:judge:manage`, which only Agent Manager Admin has.
+      operationId: setJudgeConnection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JudgeConnectionRequest"
+      responses:
+        "200":
+          description: The judge connection, without its key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JudgeConnectionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/TooLarge"
 
 components:
   securitySchemes:
@@ -1016,3 +1076,44 @@ components:
           type: object
           additionalProperties: true
           description: '"mean" is always present: a number from 0 to 1, or null when nothing was scored.'
+    JudgeConnectionRequest:
+      type: object
+      required: [baseUrl, model]
+      properties:
+        baseUrl:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: |
+            The base URL of an OpenAI-style API, such as an AI gateway's proxy: http or https,
+            with no login, query or fragment.
+          example: https://llm.example.com/v1
+        model:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: The model an LLM judge uses when its monitor leaves `model` empty.
+          example: gpt-4o-mini
+        apiKey:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          writeOnly: true
+          description: The key the judge sends. Left out, the stored key is kept.
+    JudgeConnectionResponse:
+      type: object
+      required: [baseUrl, model, hasApiKey, updatedBy, updatedAt]
+      properties:
+        baseUrl:
+          type: string
+          format: uri
+        model:
+          type: string
+        hasApiKey:
+          type: boolean
+          description: Whether a key is stored. The key itself is never returned.
+        updatedBy:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time

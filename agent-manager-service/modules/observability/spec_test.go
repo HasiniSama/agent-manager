@@ -51,10 +51,12 @@ func TestTypesMatchTheSpec(t *testing.T) {
 		{RunResponse{}, observabilityspec.MonitorRunResponse{}, true},
 		{ScoreSummary{}, observabilityspec.EvaluatorScoreSummary{}, true},
 		{RunListResponse{}, observabilityspec.MonitorRunListResponse{}, true},
+		{JudgeConnectionResponse{}, observabilityspec.JudgeConnectionResponse{}, true},
 		{CreateEvaluatorRequest{}, observabilityspec.CreateEvaluatorRequest{}, false},
 		{UpdateEvaluatorRequest{}, observabilityspec.UpdateEvaluatorRequest{}, false},
 		{CreateMonitorRequest{}, observabilityspec.CreateMonitorRequest{}, false},
 		{UpdateMonitorRequest{}, observabilityspec.UpdateMonitorRequest{}, false},
+		{JudgeConnectionRequest{}, observabilityspec.JudgeConnectionRequest{}, false},
 	} {
 		name := reflect.TypeOf(pair.ours).Name()
 		ours, spec := jsonFields(reflect.TypeOf(pair.ours)), jsonFields(reflect.TypeOf(pair.spec))

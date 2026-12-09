@@ -274,7 +274,7 @@ func TestGatewaySpecMatchesRoutes(t *testing.T) {
 
 // TestObservabilityRoutesAreAuthorized: GET /setup is for any signed-in user;
 // GET /target needs only the module's trace:read; each evaluation route needs
-// its evaluator or monitor permission.
+// its evaluator, monitor or judge permission.
 func TestObservabilityRoutesAreAuthorized(t *testing.T) {
 	_, public, _ := mountedModule(t, observability.New())
 	perms := map[string][]rbac.Permission{}
@@ -301,6 +301,8 @@ func TestObservabilityRoutesAreAuthorized(t *testing.T) {
 		"POST " + monitor + "/stop":                       perm(observability.MonitorExecute),
 		"GET " + monitor + "/runs":                        perm(observability.MonitorRead),
 		"GET " + monitor + "/runs/{runId}":                perm(observability.MonitorRead),
+		"GET /m/observability/judge-connection":           perm(observability.JudgeManage),
+		"PUT /m/observability/judge-connection":           perm(observability.JudgeManage),
 	}, perms)
 }
 
@@ -336,6 +338,8 @@ func TestObservabilityRoutesAreAudited(t *testing.T) {
 	for _, pattern := range []string{"POST /m/observability/evaluators", "PUT /m/observability/evaluators/{identifier}", "DELETE /m/observability/evaluators/{identifier}"} {
 		assert.True(t, failClosed[pattern], "%s changes a custom evaluator, so it refuses to run unrecorded", pattern)
 	}
+	assert.Equal(t, audit.Action("observability:judge:set"), actions["PUT /m/observability/judge-connection"])
+	assert.True(t, failClosed["PUT /m/observability/judge-connection"], "setting the judge key refuses to run unrecorded")
 }
 
 func TestObservabilitySpecMatchesRoutes(t *testing.T) {
