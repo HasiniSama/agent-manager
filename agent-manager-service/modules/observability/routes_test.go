@@ -17,6 +17,8 @@
 package observability
 
 import (
+	"bytes"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -40,11 +42,19 @@ func TestAddresses(t *testing.T) {
 			config: map[string]string{"query-url": "https://traces.example.com"}, state: saved,
 			want: AgentSetup{OTLPEndpoint: saved.publicURL, QueryURL: "https://traces.example.com"},
 		},
+		"one is wrong": {
+			config: map[string]string{"otlp-endpoint": "https://otel.example.com", "query-url": "traces.example.com"}, state: saved,
+			want: AgentSetup{OTLPEndpoint: "https://otel.example.com", QueryURL: saved.publicURL},
+		},
 	} {
-		got, err := configuredAddresses(func(k string) string { return tc.config[k] })
+		var logs bytes.Buffer
+		got := configuredAddresses(func(k string) string { return tc.config[k] }, slog.New(slog.NewTextHandler(&logs, nil)))
 		tc.want.Status = statusNotSetUp
-		if err != nil || got.setup(tc.state) != tc.want {
-			t.Errorf("%s = %+v, %v; want %+v", name, got.setup(tc.state), err, tc.want)
+		if got.setup(tc.state) != tc.want {
+			t.Errorf("%s = %+v; want %+v", name, got.setup(tc.state), tc.want)
+		}
+		if strings.Contains(logs.String(), envName("query-url")) != (name == "one is wrong") {
+			t.Errorf("%s logged %q", name, logs.String())
 		}
 	}
 }

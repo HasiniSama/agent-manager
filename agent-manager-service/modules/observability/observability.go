@@ -126,12 +126,8 @@ func (module) OpenAPI() []byte { return openAPI }
 
 func (module) Activate(_ context.Context, rt modkit.Runtime) error {
 	warnStoreSettings(rt.Config, rt.Logger())
-	configured, err := configuredAddresses(rt.Config)
-	if err != nil {
-		return err
-	}
 	creds := credentials{db: rt.DB, log: rt.Logger(), issuer: rt}
-	conn := connection{db: rt.DB, log: rt.Logger(), creds: creds, configured: configured, image: rt.Config("image")}
+	conn := connection{db: rt.DB, log: rt.Logger(), creds: creds, configured: configuredAddresses(rt.Config, rt.Logger()), image: rt.Config("image")}
 	observabilityControlRoutes(rt, conn)
 	d := deletes{db: rt.DB, log: rt.Logger()}
 	rt.Subscribe(modkit.EventAgentDeleted, d.agentDeleted)

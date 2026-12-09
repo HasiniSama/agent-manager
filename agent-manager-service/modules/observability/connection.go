@@ -266,13 +266,16 @@ func (c connection) fail(w http.ResponseWriter, r *http.Request, err error) {
 type addresses struct{ otlp, query string }
 
 // configuredAddresses reads the trace endpoint and the query URL from config.
-func configuredAddresses(config func(string) string) (addresses, error) {
-	otlp, err := baseURL(config, otlpEndpointKey)
-	if err != nil {
-		return addresses{}, err
+// One that is wrong counts as unset, and is logged.
+func configuredAddresses(config func(string) string, log *slog.Logger) addresses {
+	read := func(key string) string {
+		u, err := baseURL(config, key)
+		if err != nil {
+			log.Error("observability: ignoring a wrong address", "error", err)
+		}
+		return u
 	}
-	query, err := baseURL(config, queryURLKey)
-	return addresses{otlp: otlp, query: query}, err
+	return addresses{otlp: read(otlpEndpointKey), query: read(queryURLKey)}
 }
 
 // settings names the variables that set an address, or is "".
