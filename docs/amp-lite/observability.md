@@ -249,7 +249,7 @@ The collector and observability-query listen on `127.0.0.1` only. Before agents 
 
 - Expiry is checked with no clock leeway: a 90-day key can be refused up to 30 seconds early when the clocks differ.
 - While `amp-api` is down, the collector and observability-query keep the last keys they got, and restart with them, so spans are accepted. Reading traces needs `amp-api`: the console and amctl ask it where an agent's traces are.
-- A key removed from the core stops working once observability-query downloads the new list for the collector: within 5 minutes after `amp-api` serves it, or at once when observability-query restarts; a new signing key must be in the keys file before keys are signed with it (step 2 above).
+- A key removed from the core stops working only once observability-query downloads the new list and writes it into the keys file: within 5 minutes after `amp-api` serves it, or at once after observability-query restarts. While its downloads fail it keeps the old list, even across a restart, so check the keys file as in step 4 above. A new signing key must be in the keys file before keys are signed with it (step 2 above).
 - A user token reads traces until it expires (8 hours with file login), even after the user loses the permission to.
 - A deleted agent's key works until it expires; spans it sends after the delete are kept until the TTL removes them, and only someone who may read the organization's traces and knows the agent's ID can read them.
 - In the Compose stack, observability-query doesn't check `amp-api`'s internal certificate unless `.env` turns the check on ([TLS to amp-api's internal port](#tls-to-amp-apis-internal-port)).
