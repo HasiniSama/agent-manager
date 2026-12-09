@@ -94,6 +94,10 @@ type obsWorld struct {
 	a, b     obsOrg
 	internal http.Handler
 	signer   services.WorkloadTokenSigner
+	// as signs in to o with exactly scopes.
+	as func(o obsOrg, scopes ...string) http.Handler
+	// audit keeps the audit records of the module's routes.
+	audit *auditCapture
 }
 
 func newObsWorld(t *testing.T) obsWorld {
@@ -122,7 +126,13 @@ func newObsWorld(t *testing.T) obsWorld {
 		return o
 	}
 	w := obsWorld{host: host, db: database, a: newOrg(), b: newOrg()}
+	w.as = func(o obsOrg, scopes ...string) http.Handler {
+		return api.MakeHTTPHandlerWithModules(params(onlyScopes(o.id, o.handle, scopes...)), nil, nil, host)
+	}
 	full := params(moduleAuth(w.a.id, w.a.handle, tracesReadScope))
+	// The module's routes are mounted once, with this recorder.
+	w.audit = &auditCapture{}
+	full.AuditRecorder = w.audit
 	w.internal = api.MakeInternalHTTPHandlerWithModules(full, host)
 	w.signer = full.AgentTokenManagerService.(services.WorkloadTokenSigner)
 	stop, err := app.StartModules(ctx, host, database, full)

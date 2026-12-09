@@ -1,0 +1,322 @@
+//go:build integration
+
+// Copyright (c) 2026, Choreo Labs LLC. (https://choreolabs.com).
+//
+// Choreo Labs LLC licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package tests
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/wso2/agent-manager/agent-manager-service/audit"
+	"github.com/wso2/agent-manager/agent-manager-service/modules/observability"
+)
+
+// Evaluation scopes: all of them, and those of a user who may create
+// evaluators and monitors but not write code, as AI Lead.
+var (
+	evaluationScopes = []string{
+		"amp:" + observability.EvaluatorRead, "amp:" + observability.EvaluatorCreate, "amp:" + observability.EvaluatorUpdate,
+		"amp:" + observability.EvaluatorDelete, "amp:" + observability.EvaluatorWriteCode,
+		"amp:" + observability.MonitorRead, "amp:" + observability.MonitorCreate, "amp:" + observability.MonitorUpdate,
+		"amp:" + observability.MonitorDelete, "amp:" + observability.MonitorExecute,
+	}
+	noCodeScopes = []string{
+		"amp:" + observability.EvaluatorRead, "amp:" + observability.EvaluatorCreate, "amp:" + observability.EvaluatorUpdate,
+		"amp:" + observability.MonitorCreate, "amp:" + observability.MonitorRead,
+	}
+)
+
+const (
+	evalMonitors = "/m/observability/agents/" + obsAgent + "/monitors"
+	evalProject  = "?project=" + obsProject
+)
+
+func evalMonitor(suffix string) string {
+	return evalMonitors + "/quality" + suffix + evalProject
+}
+
+// evalRoute is one evaluation route with a body that succeeds.
+type evalRoute struct {
+	method, path string
+	body         any
+	want         int
+}
+
+// TestObservabilityEvaluationRoutes: each route works for a caller with its
+// permission and is refused without it, only while the module is active.
+func TestObservabilityEvaluationRoutes(t *testing.T) {
+	w := newObsWorld(t)
+	ctx := context.Background()
+	code, _ := w.call(t, w.a.full, http.MethodGet, "/m/observability/evaluators", nil)
+	assert.Equal(t, http.StatusNotFound, code, "before install")
+	_, err := w.host.Install(ctx, observability.Name, false)
+	require.NoError(t, err)
+	w.withAgents(t)
+	admin := w.as(w.a, evaluationScopes...)
+	// Core admin and trace:read, but no evaluation permission.
+	none := w.a.full
+
+	// A run, as the scheduler will make one, to read back.
+	runID := uuid.NewString()
+	routes := []evalRoute{
+		{http.MethodGet, "/m/observability/evaluators", nil, http.StatusOK},
+		{http.MethodPost, "/m/observability/evaluators", map[string]any{"displayName": "Polite", "type": "llm_judge", "level": "trace", "source": "Is it polite? {trace.output}"}, http.StatusCreated},
+		{http.MethodGet, "/m/observability/evaluators/polite", nil, http.StatusOK},
+		{http.MethodPut, "/m/observability/evaluators/polite", map[string]any{"description": "Polite answers"}, http.StatusOK},
+		{http.MethodPost, evalMonitors + evalProject, map[string]any{
+			"name": "quality", "displayName": "Quality", "type": "future",
+			"evaluators": []any{map[string]any{"identifier": "polite", "displayName": "Polite"}, map[string]any{"identifier": "accuracy", "displayName": "Accuracy"}},
+		}, http.StatusCreated},
+		{http.MethodGet, evalMonitors + evalProject, nil, http.StatusOK},
+		{http.MethodGet, evalMonitor(""), nil, http.StatusOK},
+		{http.MethodPatch, evalMonitor(""), map[string]any{"intervalMinutes": 30}, http.StatusOK},
+		{http.MethodPost, evalMonitor("/stop"), nil, http.StatusOK},
+		{http.MethodPost, evalMonitor("/start"), nil, http.StatusOK},
+		{http.MethodGet, evalMonitor("/runs"), nil, http.StatusOK},
+		{http.MethodGet, evalMonitors + "/quality/runs/" + runID + evalProject, nil, http.StatusOK},
+		{http.MethodDelete, evalMonitor(""), nil, http.StatusNoContent},
+		{http.MethodDelete, "/m/observability/evaluators/polite", nil, http.StatusNoContent},
+	}
+	for _, r := range routes {
+		code, body := w.call(t, none, r.method, r.path, r.body)
+		assert.Equal(t, http.StatusForbidden, code, "without the permission: %s %s: %s", r.method, r.path, body)
+		if r.path == evalMonitors+"/quality/runs/"+runID+evalProject {
+			addEvalRun(t, w, runID)
+		}
+		code, body = w.call(t, admin, r.method, r.path, r.body)
+		assert.Equal(t, r.want, code, "%s %s: %s", r.method, r.path, body)
+	}
+
+	require.NoError(t, w.host.Disable(ctx, observability.Name))
+	for _, r := range routes {
+		code, _ := w.call(t, admin, r.method, r.path, r.body)
+		assert.Equal(t, http.StatusNotFound, code, "after disable: %s %s", r.method, r.path)
+	}
+}
+
+// addEvalRun stores a run of orgA's monitor "quality", with a total for one evaluator.
+func addEvalRun(t *testing.T, w obsWorld, runID string) {
+	t.Helper()
+	var monitorID string
+	require.NoError(t, w.db.Table("mod_observability_monitors").Where("org_id = ? AND name = ?", w.a.id, "quality").Pluck("id", &monitorID).Error)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	require.NoError(t, w.db.Exec(`INSERT INTO mod_observability_runs (id, org_id, monitor_id, trace_start, trace_end, evaluators, state, attempts, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, 'success', 1, ?)`, runID, w.a.id, monitorID, now.Add(-time.Hour), now, "[]", now).Error)
+	require.NoError(t, w.db.Exec(`INSERT INTO mod_observability_run_totals (org_id, run_id, display_name, identifier, level, total, skipped, failed, mean_ppm)
+		VALUES (?, ?, 'Polite', 'polite', 'trace', 4, 0, 0, 500000)`, w.a.id, runID).Error)
+}
+
+// TestObservabilityEvaluationIsolation: a user of orgB can't see, change or
+// name orgA's monitors and custom evaluators, though both organizations have
+// a project and agent of the same names; orgB's own routes reach orgB's agent.
+func TestObservabilityEvaluationIsolation(t *testing.T) {
+	w := newObsWorld(t)
+	_, err := w.host.Install(context.Background(), observability.Name, false)
+	require.NoError(t, err)
+	w.withAgents(t)
+	a, b := w.as(w.a, evaluationScopes...), w.as(w.b, evaluationScopes...)
+
+	code, body := w.call(t, a, http.MethodPost, "/m/observability/evaluators", map[string]any{"identifier": "secret", "displayName": "Secret", "type": "code", "level": "trace", "source": "def evaluate(trace):\n    return 1"})
+	require.Equal(t, http.StatusCreated, code, string(body))
+	code, body = w.call(t, a, http.MethodPost, evalMonitors+evalProject, map[string]any{
+		"name": "quality", "displayName": "Quality", "type": "future",
+		"evaluators": []any{map[string]any{"identifier": "secret", "displayName": "Secret"}},
+	})
+	require.Equal(t, http.StatusCreated, code, string(body))
+	var made observability.MonitorResponse
+	require.NoError(t, json.Unmarshal(body, &made))
+	assert.Equal(t, w.a.agentID, made.AgentID)
+	runID := uuid.NewString()
+	addEvalRun(t, w, runID)
+
+	for _, r := range []evalRoute{
+		{http.MethodGet, "/m/observability/evaluators/secret", nil, http.StatusNotFound},
+		{http.MethodPut, "/m/observability/evaluators/secret", map[string]any{"source": "def evaluate(trace):\n    return 0"}, http.StatusNotFound},
+		{http.MethodDelete, "/m/observability/evaluators/secret", nil, http.StatusNotFound},
+		{http.MethodGet, evalMonitor(""), nil, http.StatusNotFound},
+		{http.MethodPatch, evalMonitor(""), map[string]any{"displayName": "Mine"}, http.StatusNotFound},
+		{http.MethodPost, evalMonitor("/stop"), nil, http.StatusNotFound},
+		{http.MethodGet, evalMonitor("/runs"), nil, http.StatusNotFound},
+		{http.MethodGet, evalMonitors + "/quality/runs/" + runID + evalProject, nil, http.StatusNotFound},
+		{http.MethodDelete, evalMonitor(""), nil, http.StatusNotFound},
+		// orgB can't name orgA's evaluator in its own monitor.
+		{http.MethodPost, evalMonitors + evalProject, map[string]any{
+			"name": "borrow", "displayName": "Borrow", "type": "future",
+			"evaluators": []any{map[string]any{"identifier": "secret", "displayName": "Secret"}},
+		}, http.StatusBadRequest},
+		// Names orgB doesn't have are not found, whoever has them.
+		{http.MethodGet, "/m/observability/agents/nosuch/monitors" + evalProject, nil, http.StatusNotFound},
+		{http.MethodGet, evalMonitors + "?project=nosuch", nil, http.StatusNotFound},
+	} {
+		code, body := w.call(t, b, r.method, r.path, r.body)
+		assert.Equal(t, r.want, code, "orgB: %s %s: %s", r.method, r.path, body)
+	}
+
+	var list observability.EvaluatorListResponse
+	code, body = w.call(t, b, http.MethodGet, "/m/observability/evaluators?source=custom", nil)
+	require.Equal(t, http.StatusOK, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &list))
+	assert.Empty(t, list.Evaluators)
+	var monitors observability.MonitorListResponse
+	code, body = w.call(t, b, http.MethodGet, evalMonitors+evalProject, nil)
+	require.Equal(t, http.StatusOK, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &monitors))
+	assert.Empty(t, monitors.Monitors)
+
+	// orgA's rows are as they were.
+	var got observability.MonitorResponse
+	code, body = w.call(t, a, http.MethodGet, evalMonitor(""), nil)
+	require.Equal(t, http.StatusOK, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &got))
+	assert.Equal(t, "Quality", got.DisplayName)
+	assert.Equal(t, "Active", got.Status)
+	code, _ = w.call(t, a, http.MethodGet, evalMonitors+"/quality/runs/"+runID+evalProject, nil)
+	assert.Equal(t, http.StatusOK, code)
+
+	// orgB's monitor of the same name is its own agent's.
+	code, body = w.call(t, b, http.MethodPost, evalMonitors+evalProject, map[string]any{
+		"name": "quality", "displayName": "B", "type": "future",
+		"evaluators": []any{map[string]any{"identifier": "accuracy", "displayName": "Accuracy"}},
+	})
+	require.Equal(t, http.StatusCreated, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &got))
+	assert.Equal(t, w.b.agentID, got.AgentID)
+}
+
+// TestObservabilityEvaluationCodeNeedsItsPermission: a user who may create
+// evaluators and monitors but not write code can't create or change a code
+// evaluator, can create a judge, and can use the code evaluator in a monitor.
+// A monitor naming a missing evaluator, or bad settings, is refused.
+func TestObservabilityEvaluationCodeNeedsItsPermission(t *testing.T) {
+	w := newObsWorld(t)
+	_, err := w.host.Install(context.Background(), observability.Name, false)
+	require.NoError(t, err)
+	w.withAgents(t)
+	admin, lead := w.as(w.a, evaluationScopes...), w.as(w.a, noCodeScopes...)
+	code := map[string]any{"identifier": "short", "displayName": "Short", "type": "code", "level": "trace", "source": "def evaluate(trace):\n    return 1"}
+
+	status, body := w.call(t, lead, http.MethodPost, "/m/observability/evaluators", code)
+	assert.Equal(t, http.StatusForbidden, status, string(body))
+	assert.Contains(t, string(body), "amp:"+observability.EvaluatorWriteCode)
+	status, body = w.call(t, lead, http.MethodPost, "/m/observability/evaluators", map[string]any{"displayName": "Kind", "type": "llm_judge", "level": "trace", "source": "Is it kind? {trace.output}"})
+	assert.Equal(t, http.StatusCreated, status, string(body))
+
+	status, body = w.call(t, admin, http.MethodPost, "/m/observability/evaluators", code)
+	require.Equal(t, http.StatusCreated, status, string(body))
+	status, body = w.call(t, lead, http.MethodPut, "/m/observability/evaluators/short", map[string]any{"source": "def evaluate(trace):\n    return 0"})
+	assert.Equal(t, http.StatusForbidden, status, string(body))
+	status, body = w.call(t, lead, http.MethodPut, "/m/observability/evaluators/kind", map[string]any{"source": "Is it kinder? {trace.output}"})
+	assert.Equal(t, http.StatusOK, status, string(body))
+
+	monitor := func(evals ...map[string]any) map[string]any {
+		return map[string]any{"name": "quality", "displayName": "Quality", "type": "future", "evaluators": evals}
+	}
+	for name, ev := range map[string]map[string]any{
+		"missing evaluator":    {"identifier": "nosuch", "displayName": "X"},
+		"unknown setting":      {"identifier": "length_compliance", "displayName": "Length", "config": map[string]any{"colour": "red"}},
+		"setting out of range": {"identifier": "length_compliance", "displayName": "Length", "config": map[string]any{"max_length": 0}},
+	} {
+		status, body := w.call(t, lead, http.MethodPost, evalMonitors+evalProject, monitor(ev))
+		assert.Equal(t, http.StatusBadRequest, status, "%s: %s", name, body)
+	}
+	status, body = w.call(t, lead, http.MethodPost, evalMonitors+evalProject, monitor(
+		map[string]any{"identifier": "short", "displayName": "Short"}, map[string]any{"identifier": "kind", "displayName": "Kind"}))
+	assert.Equal(t, http.StatusCreated, status, string(body))
+}
+
+// auditCapture keeps the audit records it is given.
+type auditCapture struct {
+	mu     sync.Mutex
+	events []audit.Event
+}
+
+func (c *auditCapture) Record(_ context.Context, e audit.Event) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.events = append(c.events, e)
+}
+
+func (c *auditCapture) RecordSync(ctx context.Context, e audit.Event) error {
+	c.Record(ctx, e)
+	return nil
+}
+
+func (c *auditCapture) Close(context.Context) error { return nil }
+
+// outcomes are the records of action that carry a status code, in order.
+func (c *auditCapture) outcomes(action string) []audit.Event {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []audit.Event
+	for _, e := range c.events {
+		if string(e.Action) == action && e.StatusCode != 0 {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// TestObservabilityEvaluationAudit: creating, changing and deleting a code
+// evaluator is recorded with its kind and a hash of its source, never the
+// source; a refused write of code is recorded with the scope it lacked.
+func TestObservabilityEvaluationAudit(t *testing.T) {
+	w := newObsWorld(t)
+	_, err := w.host.Install(context.Background(), observability.Name, false)
+	require.NoError(t, err)
+	rec := w.audit
+	admin, lead := w.as(w.a, evaluationScopes...), w.as(w.a, noCodeScopes...)
+	source := "def evaluate(trace):\n    return 0.5  # marker-in-source"
+	body := map[string]any{"identifier": "half", "displayName": "Half", "type": "code", "level": "trace", "source": source}
+
+	status, _ := w.call(t, lead, http.MethodPost, "/m/observability/evaluators", body)
+	require.Equal(t, http.StatusForbidden, status)
+	status, _ = w.call(t, admin, http.MethodPost, "/m/observability/evaluators", body)
+	require.Equal(t, http.StatusCreated, status)
+	status, _ = w.call(t, admin, http.MethodPut, "/m/observability/evaluators/half", map[string]any{"displayName": "Half score"})
+	require.Equal(t, http.StatusOK, status)
+	status, _ = w.call(t, admin, http.MethodDelete, "/m/observability/evaluators/half", nil)
+	require.Equal(t, http.StatusNoContent, status)
+
+	created := rec.outcomes("observability:evaluator:create")
+	require.Len(t, created, 2)
+	assert.Equal(t, http.StatusForbidden, created[0].StatusCode)
+	assert.Equal(t, "missing-write-code-scope", created[0].Details["reason"])
+	assert.Equal(t, "amp:"+observability.EvaluatorWriteCode, created[0].Details["missingScope"])
+	sum := sha256.Sum256([]byte(source))
+	for _, e := range append(created[1:], append(rec.outcomes("observability:evaluator:update"), rec.outcomes("observability:evaluator:delete")...)...) {
+		assert.Equal(t, "evaluator", e.ResourceType, e.Action)
+		assert.Equal(t, "half", e.ResourceName, e.Action)
+		assert.Equal(t, "code", e.Details["evaluatorType"], e.Action)
+		assert.Equal(t, hex.EncodeToString(sum[:]), e.Details["sourceSha256"], e.Action)
+	}
+	assert.Len(t, rec.outcomes("observability:evaluator:update"), 1)
+	assert.Len(t, rec.outcomes("observability:evaluator:delete"), 1)
+	raw, err := json.Marshal(rec.events)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "marker-in-source", "no record carries the source")
+}
