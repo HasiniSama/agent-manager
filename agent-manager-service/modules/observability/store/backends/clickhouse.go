@@ -164,7 +164,7 @@ func clickHouseCleaner(config func(string) string) (store.Cleaner, error) {
 	user, password := config("clickhouse.cleaner-user"), config("clickhouse.cleaner-password")
 	switch {
 	case user == "" && password == "":
-		return nil, nil //nolint:nilnil // no cleaner login: spans stay until the TTL
+		return nil, nil //nolint:nilnil // no cleaner login: spans and scores stay until the TTL
 	case user == "" || password == "":
 		return nil, errHalfCleaner
 	}

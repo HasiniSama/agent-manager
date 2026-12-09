@@ -5,7 +5,7 @@ The observability module stores your agents' traces and shows them in the consol
 - **The control part**, in `amp-api`: it tells agents where to send spans (`GET /m/observability/setup`) and the console and amctl where to read them (`GET /m/observability/target`), and queues a deleted agent's span delete. It never opens the trace store and holds none of its passwords.
 - **The data plane**, from the `amp-observability` image and the OTel collector's:
   - the **OTel collector** receives spans over OTLP/HTTP, checks each agent key itself and writes the spans to the trace store;
-  - **observability-query** serves traces to signed-in users, whose tokens it checks itself, keeps Agent Manager's public keys in the keys file the collector reads, deletes a deleted agent's spans and reports the store's health;
+  - **observability-query** serves traces to signed-in users, whose tokens it checks itself, keeps Agent Manager's public keys in the keys file the collector reads, deletes a deleted agent's spans and scores and a deleted monitor's scores, and reports the store's health;
   - `amp-observability init` writes each container's files, and `amp-observability migrate` applies the trace store's schema.
 
 The trace store is ClickHouse. There are two ways to run it:
