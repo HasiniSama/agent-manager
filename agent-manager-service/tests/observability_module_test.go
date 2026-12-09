@@ -454,6 +454,10 @@ func TestObservabilityFollowsTheModule(t *testing.T) {
 	assert.True(t, on(), "while amp-api doesn't know the credential")
 	require.NoError(t, w.host.Uninstall(audit.WithRecorder(ctx, audit.NewNoopRecorder()), observability.Name, true))
 	require.Eventually(t, off, 2*wait, tick, "with the module purged")
+	_, err = w.host.Install(ctx, observability.Name, false)
+	require.NoError(t, err)
+	_, body := w.call(t, w.a.full, http.MethodGet, "/m/observability/setup", nil)
+	assert.Contains(t, string(body), `"not_set_up"`, "installed again")
 }
 
 // TestObservabilitySpanDeletes: deleting an agent queues its span delete,

@@ -170,7 +170,7 @@ func TestSessionKeepsTheCredentialItWasGiven(t *testing.T) {
 	assert.True(t, refusedWith(err, obsproto.CredentialRefused))
 	assert.Zero(t, f.made)
 	assert.False(t, errors.Is(err, errNoCredential))
-	assert.Contains(t, logs.String(), "select Reconfigure")
+	assert.Contains(t, logs.String(), "make a new one on the console")
 	assert.Equal(t, 1, strings.Count(logs.String(), "doesn't accept"))
 	assert.NotContains(t, logs.String(), "shown-once")
 }

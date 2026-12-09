@@ -70,8 +70,10 @@ type connection struct {
 type state struct {
 	publicURL string
 	off       bool
-	setUp     bool
-	report    *healthReport
+	// report is amp-observer's newest; with none, observability isn't set up.
+	report *healthReport
+	// replacedAt is when an admin last replaced amp-observer's credential.
+	replacedAt time.Time
 }
 
 func (c connection) state(ctx context.Context) (state, error) {
@@ -96,14 +98,14 @@ func (c connection) state(ctx context.Context) (state, error) {
 	if len(last) > 0 {
 		st.report = &last[0]
 	}
-	made, err := c.creds.made(ctx)
-	st.setUp = made || st.report != nil
+	var err error
+	st.replacedAt, err = c.creds.replacedAt(ctx)
 	return st, err
 }
 
 func (st state) status() string {
 	switch {
-	case !st.setUp:
+	case st.report == nil:
 		return statusNotSetUp
 	case st.off:
 		return statusOff
@@ -166,7 +168,7 @@ func (c connection) view(st state, now time.Time) Connection {
 	if r := st.report; r != nil {
 		at := r.ReportedAt.UTC()
 		v.LastReportAt, v.StoreReachable, v.NewestSpan = &at, r.StoreReachable, r.NewestSpan
-		v.Connected = now.Sub(r.ReportedAt) <= staleReport
+		v.Connected = now.Sub(r.ReportedAt) <= staleReport && r.ReportedAt.After(st.replacedAt)
 	}
 	return v
 }
@@ -239,16 +241,11 @@ func (c connection) update(w http.ResponseWriter, r *http.Request) {
 }
 
 // newCredential serves POST /connection/credential: a credential for
-// amp-observer, shown only here, that replaces every other one. The reports so
-// far came from those, so they are forgotten.
+// amp-observer, shown only here, that replaces every other one.
 func (c connection) newCredential(w http.ResponseWriter, r *http.Request) {
 	secret, err := c.creds.issue(r.Context(), false)
 	if err != nil {
 		c.creds.fail(w, r, err)
-		return
-	}
-	if err := c.db().WithContext(r.Context()).Where("1 = 1").Delete(&healthReport{}).Error; err != nil {
-		c.fail(w, r, err)
 		return
 	}
 	writeSecret(w, http.StatusCreated, obsproto.CredentialResponse{Credential: secret})
@@ -266,13 +263,16 @@ func (c connection) fail(w http.ResponseWriter, r *http.Request, err error) {
 type addresses struct{ otlp, query string }
 
 // configuredAddresses reads the trace endpoint and the query URL from config.
-func configuredAddresses(config func(string) string) (addresses, error) {
-	otlp, err := baseURL(config, otlpEndpointKey)
-	if err != nil {
-		return addresses{}, err
+// One that is wrong counts as unset, and is logged.
+func configuredAddresses(config func(string) string, log *slog.Logger) addresses {
+	read := func(key string) string {
+		u, err := baseURL(config, key)
+		if err != nil {
+			log.Error("observability: ignoring a wrong address", "error", err)
+		}
+		return u
 	}
-	query, err := baseURL(config, queryURLKey)
-	return addresses{otlp: otlp, query: query}, err
+	return addresses{otlp: read(otlpEndpointKey), query: read(queryURLKey)}
 }
 
 // settings names the variables that set an address, or is "".

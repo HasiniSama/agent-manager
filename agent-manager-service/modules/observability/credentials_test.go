@@ -77,10 +77,6 @@ func id(secret string) string { return secret[:36] }
 func TestCredentialsDontFight(t *testing.T) {
 	c, f := newCredentials(t)
 	ctx := context.Background()
-	made, err := c.made(ctx)
-	require.NoError(t, err)
-	assert.False(t, made)
-
 	issue := func(selfMade bool) string {
 		secret, err := c.issue(ctx, selfMade)
 		require.NoError(t, err)
@@ -111,12 +107,9 @@ func TestCredentialsDontFight(t *testing.T) {
 	delete(f.live, shown2)
 	shown3 := issue(false)
 	assert.ElementsMatch(t, []string{shown3}, live())
-	made, err = c.made(ctx)
-	require.NoError(t, err)
-	assert.True(t, made)
 
 	f.err = errors.New("no audit trail")
-	_, err = c.issue(ctx, false)
+	_, err := c.issue(ctx, false)
 	assert.ErrorIs(t, err, f.err)
 }
 
@@ -192,6 +185,16 @@ func TestKeepSetupToken(t *testing.T) {
 	for _, wl := range (module{}).Manifest().Workloads {
 		assert.NotContains(t, wl.Scopes, obsproto.ScopeCredentialIssue)
 	}
+}
+
+// TestNoSetupTokenWhereItCantBeWritten: none is signed for a file that can't
+// be written, here in a folder that is a file.
+func TestNoSetupTokenWhereItCantBeWritten(t *testing.T) {
+	c, f := newCredentials(t)
+	folder := filepath.Join(t.TempDir(), "folder")
+	require.NoError(t, os.WriteFile(folder, nil, 0o600))
+	require.Error(t, c.writeSetupToken(context.Background(), filepath.Join(folder, "setup-token")))
+	assert.Empty(t, f.tokens)
 }
 
 // TestInternalRoot: amp-observer builds its first call's URL from the path the

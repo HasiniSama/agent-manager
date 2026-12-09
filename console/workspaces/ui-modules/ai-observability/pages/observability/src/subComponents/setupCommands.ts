@@ -35,6 +35,9 @@ export const START_COMMAND = "docker compose up -d";
 const isLocalHost = (host: string) =>
   host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".localhost");
 
+/** Whether this page was opened on Agent Manager's machine. */
+export const openedOnLocalhost = (): boolean => isLocalHost(window.location.hostname);
+
 /** url as another machine reaches it: localhost gives way to the host this page was opened at. */
 function fromAnotherMachine(url: string): string {
   const parsed = new URL(/^https?:/.test(url) ? url : `https://${url}`);
@@ -79,7 +82,7 @@ const originLine = () => `MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS=${window.lo
 export function localLines(): string {
   return [
     // The default is the console on localhost.
-    ...(isLocalHost(window.location.hostname) ? [] : [originLine()]),
+    ...(openedOnLocalhost() ? [] : [originLine()]),
     ...identityProviderLines(true),
     ...CLICKHOUSE_LINES,
   ].join("\n");

@@ -22,6 +22,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -104,11 +106,15 @@ func (c credentials) issue(ctx context.Context, selfMade bool) (string, error) {
 	return cred.Secret, nil
 }
 
-// made reports whether the module made a credential that still works.
-func (c credentials) made(ctx context.Context) (bool, error) {
-	var n int64
-	err := c.db().WithContext(ctx).Model(&observerCredential{}).Count(&n).Error
-	return n > 0, err
+// replacedAt is when an admin last made a credential, which replaced every
+// other, or the zero time.
+func (c credentials) replacedAt(ctx context.Context) (time.Time, error) {
+	var last []observerCredential
+	err := c.db().WithContext(ctx).Where("self_made = ?", false).Order("created_at DESC").Limit(1).Find(&last).Error
+	if len(last) == 0 {
+		return time.Time{}, err
+	}
+	return last[0].CreatedAt, err
 }
 
 // observerOnly lets in only amp-observer's heartbeat tokens, and none from a
@@ -185,8 +191,12 @@ func (c credentials) keepSetupToken(ctx context.Context, path string) error {
 	}
 }
 
-// writeSetupToken writes a new setup token to the file at path.
+// writeSetupToken writes a new setup token to the file at path, if it can be
+// written.
 func (c credentials) writeSetupToken(ctx context.Context, path string) error {
+	if err := writable(path); err != nil {
+		return err
+	}
 	token, err := c.issuer.IssueToken(ctx, modkit.TokenRequest{
 		Subject: setupSubject, Scopes: []string{obsproto.ScopeCredentialIssue}, TTL: setupTokenTTL,
 	})
@@ -194,4 +204,16 @@ func (c credentials) writeSetupToken(ctx context.Context, path string) error {
 		return err
 	}
 	return initfiles.WriteFile(path, []byte(token), 0o600, nil)
+}
+
+// writable reports why no file can be written in path's folder, or nil.
+func writable(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".check-")
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Close(), os.Remove(f.Name()))
 }

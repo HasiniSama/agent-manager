@@ -50,13 +50,15 @@ Both add [`docker-compose.observability.yml`](../../deployments/standalone/docke
 
 **If ClickHouse can't be reached,** `observability-migrate` fails and `docker compose up` warns of it, but Agent Manager starts all the same. amp-observer restarts until it can read the schema, and the collector keeps spans in its queue ([The queue](#the-queue)).
 
-**When to run the SQL again.** Each password is generated once and kept in its reader's volume, so the SQL stays valid across restarts. Print it and run it again, before restarting, when a password file was deleted (a new one is generated) and after changing `MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE` (the SQL grants on that database). It is safe to rerun, but it re-creates the logins, so a running stack may have a few reads or writes refused while it runs.
+**When to run the SQL again.** Each password is generated once and kept in its reader's volume, so the SQL stays valid across restarts. Print it and run it again, before restarting, when a password file was deleted (a new one is generated) and after changing `MODULE_OBSERVABILITY_CLICKHOUSE_DATABASE` (the SQL grants on that database; an admin login in `.env` isn't enough, since `observability-migrate` changes no login that works). It is safe to rerun, but it re-creates the logins, so a running stack may have a few reads or writes refused while it runs.
 
 A stack that ran the `key-refresher` or `observability-query` container (amp-observer's old name) before needs these first:
 
 - In `.env`, delete the `COMPOSE_PROFILES` line, and take `docker-compose.observability.yml` out of the `COMPOSE_FILE` line, or delete that line too if it names nothing else of yours. `docker-compose.yml` now includes that file itself, and every `docker compose` command fails while it's loaded twice.
 - If users sign in with an identity provider, set it for amp-observer too ([With an identity provider](#with-an-identity-provider)). If you changed file login's `FILE_AUTH_ISSUER` or `FILE_AUTH_AUDIENCE`, set `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER` or `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE` to the same. Otherwise every read answers 401.
+- If you changed `AMP_OTLP_PORT` or `AMP_QUERY_PORT`, also set `MODULE_OBSERVABILITY_OTLP_ENDPOINT` or `MODULE_OBSERVABILITY_QUERY_URL`, such as `http://localhost:<port>`.
 - In your own Compose override files, rename `observability-query` to `amp-observer`.
+- If the data plane runs on another machine, click **Reconfigure** on the console's Observability page after the upgrade, and put the new credential there: the old one is for the name `observability-query`.
 - Upgrade amctl too: an older one can't read traces any more.
 
 Then it starts as it is: `observability-init` gives the keys folder and file to amp-observer's user, and amp-observer uses the keys file already there. Start it with `docker compose up -d --remove-orphans`, which removes the old containers; `docker volume rm <project>_observability-refresher-files` removes the key refresher's volume. `MODULE_OBSERVABILITY_REFRESHER_JWKS_URL` is no longer read: `amp-observability` logs a warning when it is set and ignores it.
@@ -77,7 +79,7 @@ The console's [Another machine](observability-setup.md#on-another-machine) tab g
 
 ## The connection to Agent Manager
 
-**The credential** proves a heartbeat comes from amp-observer. An admin gets one from the console (`POST /m/observability/connection/credential`), shown once, which ends every other. On Agent Manager's machine amp-observer gets its own instead: `amp-api` keeps a setup token, good for 10 minutes and for that alone, in a volume that only the two of them mount, and amp-observer trades it for a credential whenever it has none that works, such as after `amp-api`'s database is reset. A credential it got this way ends only others got this way, so it never ends the one an admin was shown. One made with `amp module credential observability observability-query` works too, but Reconfigure doesn't end it.
+**The credential** proves a heartbeat comes from amp-observer. An admin gets one from the console (`POST /m/observability/connection/credential`), shown once, which ends every other. On Agent Manager's machine amp-observer gets its own instead: `amp-api` keeps a setup token, good for 10 minutes and for that alone, in a volume that only the two of them mount, and amp-observer trades it for a credential whenever it has none that works, such as after `amp-api`'s database is reset. A credential it got this way ends only others got this way, so it never ends the one an admin was shown. One made with `amp module credential observability amp-observer` works too, but Reconfigure doesn't end it.
 
 **The address** agents and people use is the first of: `MODULE_OBSERVABILITY_OTLP_ENDPOINT` and `MODULE_OBSERVABILITY_QUERY_URL` ([configuration](configuration.md#module-observability)), the Public URL saved in the console, and the default ports on localhost. It never comes from a heartbeat: users' tokens are sent there.
 
@@ -115,7 +117,7 @@ The console's [Another machine](observability-setup.md#on-another-machine) tab g
 | `query.key-manager-audience` | `MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_AUDIENCE` | `urn:wso2:amp` | serve: the audiences of the user tokens that may read traces, comma separated, as the core's KEY_MANAGER_AUDIENCE; a token needs one of them. The default is file login's. |
 | `query.heartbeat-url` | `MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL` |  | serve: the core's workload heartbeat URL on its internal port, https only (https://amp-api:9243/api/internal/v1/workloads/heartbeat); amp-observer heartbeats, leases span deletes and reports the store's health there. |
 | `credential` | `MODULE_OBSERVABILITY_CREDENTIAL` |  | serve: amp-observer's workload credential, as the console shows it once when you set up observability. **Secret.** |
-| `query.credential-file` | `MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE` |  | serve: the file amp-observer keeps its workload credential in when credential is unset. It gets one itself with the setup token; one from `amp module credential observability observability-query --out` works too. |
+| `query.credential-file` | `MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE` |  | serve: the file amp-observer keeps its workload credential in when credential is unset. It gets one itself with the setup token; one from `amp module credential observability amp-observer --out` works too. |
 | `query.setup-token-file` | `MODULE_OBSERVABILITY_QUERY_SETUP_TOKEN_FILE` |  | serve: the file amp-api keeps the setup token in (its own MODULE_OBSERVABILITY_SETUP_TOKEN_FILE), on Agent Manager's machine only. |
 | `query.core-insecure-skip-verify` | `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY` | `false` | serve: true or false. true skips checking the core's internal certificate and logs a warning at start: only for a core whose certificate is self-signed, as in the Compose stack. false checks it against the system's trust store and the heartbeat URL's host. |
 
@@ -244,7 +246,7 @@ Deleting an agent queues a delete of its spans in Agent Manager's database: the 
 
 ## Health
 
-The console's **Observability** page shows whether amp-observer is connected, whether it can reach ClickHouse and the newest span. It is not connected when its last report is over 90 seconds old. `amp module health observability` shows more. It lists amp-observer by its old name, `observability-query`, which its credential was made for. The collector sends no heartbeat, so it isn't listed as a workload; the detail names it from amp-observer's last report by its newest span (`"otel-collector": "newest span 12 s ago"`), says when amp-observer last downloaded Agent Manager's public keys and found them good (`"keys": "fetched 4 s ago"`), or says there is no report yet. The rest of the detail is that report, sent every 10 seconds: the store, whether it answered, its newest span of the last day and how long ago the keys were last fetched (`keysFileAgeSeconds`), with a note when the report is stale, when the keys weren't fetched in the last minute, or when no span arrived for a day. The keys file itself is rewritten only when the keys change, so its age says nothing about whether the fetches work. Reports hold aggregates only, never span content or a store's error text.
+The console's **Observability** page shows whether amp-observer is connected, whether it can reach ClickHouse and the newest span. Observability counts as set up once amp-observer has reported. It is not connected when its last report is over 90 seconds old, or from before an admin last made a credential. `amp module health observability` shows more. The collector sends no heartbeat, so it isn't listed as a workload; the detail names it from amp-observer's last report by its newest span (`"otel-collector": "newest span 12 s ago"`), says when amp-observer last downloaded Agent Manager's public keys and found them good (`"keys": "fetched 4 s ago"`), or says there is no report yet. The rest of the detail is that report, sent every 10 seconds: the store, whether it answered, its newest span of the last day and how long ago the keys were last fetched (`keysFileAgeSeconds`), with a note when the report is stale, when the keys weren't fetched in the last minute, or when no span arrived for a day. The keys file itself is rewritten only when the keys change, so its age says nothing about whether the fetches work. Reports hold aggregates only, never span content or a store's error text.
 
 ## TLS to amp-api's internal port
 
@@ -252,11 +254,11 @@ amp-observer reaches `amp-api`'s internal port (`9243`) over HTTPS only, for its
 
 `amp-api` makes its own internal certificate, self-signed for `localhost`. So the Compose overlay sets `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY` on amp-observer to `true` unless `.env` sets it, and skips the check, as the AI Gateway does; amp-observer logs a warning once at start when it skips it. The traffic stays encrypted, but amp-observer can't tell `amp-api` from another server at that address.
 
-If amp-observer logs that `amp-api` doesn't accept its credential, as on another machine after `amp-api`'s database was reset, click **Reconfigure** on the console's Observability page.
+If amp-observer logs that `amp-api` doesn't accept its credential, make a new one on the console's Observability page: click **Reconfigure**, or **Set up observability** after `amp-api`'s database was reset.
 
 In production:
 
-- Put a CA-signed certificate that names the host in `MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL` into `amp-api`'s `INTERNAL_SERVER_CERT_DIR` (`cert.pem`, with any intermediates, and its key in `key.pem`), and turn the check back on: `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY=false` in `.env`. Setting it to `false` needs that real certificate: with `amp-api`'s own self-signed one, amp-observer can't connect and stands by.
+- Put a CA-signed certificate into `amp-api`'s `INTERNAL_SERVER_CERT_DIR` (`cert.pem`, with any intermediates, and its key in `key.pem`). In `.env`, set `AGENT_MANAGER_INTERNAL_URL=https://<the certificate's host>:9243`, and turn the check back on: `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY=false`. Setting it to `false` needs that real certificate: with `amp-api`'s own self-signed one, amp-observer can't connect and stands by.
 - For a certificate from your company's CA, mount the CA bundle into amp-observer and set `SSL_CERT_FILE` to it there.
 - On another machine the check is skipped too, so that the console's steps work. Beyond a network you trust, use a real certificate there.
 
@@ -290,7 +292,7 @@ A credential that `amp-api` doesn't know (`401 invalid_credential`, as after **R
 |---|---|---|
 | `amp module disable observability` | Stop within about 20 seconds | Kept. An agent deleted meanwhile has its spans deleted once the module is enabled, within 7 days |
 | `amp module uninstall observability` | Stop within about 20 seconds | Kept. An agent deleted meanwhile keeps its spans until the span TTL removes them |
-| `amp module uninstall observability --purge` | Stop within about 20 seconds, until observability has a credential again: click **Reconfigure** if it runs on another machine | Kept until the span TTL removes them; queued span deletes are dropped |
+| `amp module uninstall observability --purge` | Stop within about 20 seconds, until observability has a credential again: click **Set up observability** if it runs on another machine | Kept until the span TTL removes them; queued span deletes are dropped |
 | A `modules:` list in `amp.yaml` that leaves the module out or lists it with `enabled: false` | Stop within about 20 seconds of `amp-api` starting | As `disable` |
 | A module that fails to activate (for example after a bad setting) | Stop within about 20 seconds | Kept |
 

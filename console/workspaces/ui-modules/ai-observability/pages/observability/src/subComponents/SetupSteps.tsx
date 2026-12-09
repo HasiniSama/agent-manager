@@ -36,6 +36,7 @@ import {
   CREDENTIAL_PLACEHOLDER,
   downloadCommand,
   localLines,
+  openedOnLocalhost,
   reconfigureCommand,
   START_COMMAND,
   usesIdentityProvider,
@@ -62,7 +63,7 @@ const StepText = ({ children }: { children: ReactNode }) => (
 const FillIn = () => (
   <>
     <StepText>
-      Then fill in the ClickHouse lines in .env: its address, such as
+      In the ClickHouse lines in .env, put its address, such as
       https://clickhouse.example.com:8443, and an admin login, which only the first start needs.
       Keep the quotes around the password, and put a \ before any &apos; in it.
     </StepText>
@@ -75,13 +76,31 @@ const FillIn = () => (
   </>
 );
 
+const NoPublicUrl = () => (
+  <Alert severity="warning">
+    You left the Public URL empty, so agents and people will look for observability on localhost,
+    their own machine. You can set it later with Edit.
+  </Alert>
+);
+
+const isPublicUrlEmpty = (connection: ObservabilityConnection) =>
+  !connection.publicUrl && !setInConfig(connection);
+
+const PROXY =
+  "On that machine, your https proxy at the Public URL sends /v1/traces to 127.0.0.1:4318 and the rest to 127.0.0.1:9098.";
+
 const StartStep = ({ number }: { number: number }) => (
   <Step number={number} title="Start">
     <CommandField display={START_COMMAND} copyLabel="start command" />
   </Step>
 );
 
-function LocalSteps({ reconfigure }: { reconfigure: boolean }) {
+interface LocalStepsProps {
+  connection: ObservabilityConnection;
+  reconfigure: boolean;
+}
+
+function LocalSteps({ connection, reconfigure }: LocalStepsProps) {
   if (reconfigure) {
     return (
       <StepText>
@@ -92,9 +111,12 @@ function LocalSteps({ reconfigure }: { reconfigure: boolean }) {
   }
   return (
     <>
+      {isPublicUrlEmpty(connection) && !openedOnLocalhost() && <NoPublicUrl />}
+      {connection.publicUrl && <StepText>{PROXY}</StepText>}
       <Step number={1} title="Configure">
         <StepText>
-          Add these lines to the .env file next to Agent Manager&apos;s docker-compose.yml.
+          Fill in these lines in the .env file next to Agent Manager&apos;s docker-compose.yml, or
+          add them if they&apos;re not there.
         </StepText>
         <CommandField display={localLines()} kind=".env" copyLabel=".env lines" />
         <FillIn />
@@ -110,11 +132,9 @@ interface RemoteStepsProps {
   credential: string;
   /** Observability was set up before, and needs only the new credential. */
   reconfigure: boolean;
-  /** Observability may have a .env already. */
-  replacesEnv: boolean;
 }
 
-function RemoteSteps({ connection, credential, reconfigure, replacesEnv }: RemoteStepsProps) {
+function RemoteSteps({ connection, credential, reconfigure }: RemoteStepsProps) {
   const credentialNote = (
     <Alert severity="info">
       Copy the command in step {reconfigure ? 1 : 2} now. Its credential isn&apos;t shown again.
@@ -140,12 +160,7 @@ function RemoteSteps({ connection, credential, reconfigure, replacesEnv }: Remot
   }
   return (
     <>
-      {!connection.publicUrl && !setInConfig(connection) && (
-        <Alert severity="warning">
-          You left the Public URL empty, so agents and people will look for observability on Agent
-          Manager&apos;s machine. You can set it later with Edit.
-        </Alert>
-      )}
+      {isPublicUrlEmpty(connection) && <NoPublicUrl />}
       <Alert severity="warning">
         Agent Manager&apos;s certificate isn&apos;t checked, so this trusts whoever answers at its
         address. On a network you don&apos;t trust, use https addresses with a real certificate, and
@@ -153,19 +168,15 @@ function RemoteSteps({ connection, credential, reconfigure, replacesEnv }: Remot
       </Alert>
       {credentialNote}
       <StepText>
-        On that machine, your https proxy at the Public URL sends /v1/traces to 127.0.0.1:4318 and
-        the rest to 127.0.0.1:9098. The machine must reach Agent Manager on both of the addresses
-        in step 2.
+        {PROXY} The machine must reach Agent Manager on both of the addresses in step 2.
       </StepText>
       <Step number={1} title="Download">
         <CommandField display={downloadCommand(connection.image)} copyLabel="download command" />
       </Step>
       <Step number={2} title="Configure">
-        {replacesEnv && (
-          <StepText>
-            This replaces the .env that&apos;s there, so copy what you need from it first.
-          </StepText>
-        )}
+        <StepText>
+          If there&apos;s a .env already, this replaces it. Copy what you need from it first.
+        </StepText>
         <CommandField
           display={configureCommand(connection.image, CREDENTIAL_PLACEHOLDER)}
           copyValue={configureCommand(connection.image, credential)}
@@ -184,7 +195,7 @@ function RemoteSteps({ connection, credential, reconfigure, replacesEnv }: Remot
   );
 }
 
-interface SetupStepsProps extends Omit<RemoteStepsProps, "credential" | "replacesEnv"> {
+interface SetupStepsProps extends Omit<RemoteStepsProps, "credential"> {
   credential: string | undefined;
   /** Why there is no credential. */
   credentialError: string | undefined;
@@ -215,14 +226,9 @@ export function SetupSteps({
           <Tab value="remote" label="Another machine" />
         </Tabs>
       </Box>
-      {tab === "local" && <LocalSteps reconfigure={reconfigure} />}
+      {tab === "local" && <LocalSteps connection={connection} reconfigure={reconfigure} />}
       {tab === "remote" && credential && (
-        <RemoteSteps
-          connection={connection}
-          credential={credential}
-          reconfigure={reconfigure}
-          replacesEnv={props.reconfigure}
-        />
+        <RemoteSteps connection={connection} credential={credential} reconfigure={reconfigure} />
       )}
       {tab === "remote" && !credential && credentialError && (
         <Alert

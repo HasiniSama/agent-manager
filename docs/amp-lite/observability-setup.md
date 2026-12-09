@@ -64,7 +64,7 @@ The page then changes to **Connected**.
 
 Agent Manager's own certificate is self-signed, so `.env` says not to check it. That trusts whoever answers at Agent Manager's address. On a network you don't trust, [give Agent Manager a real certificate](observability.md#tls-to-amp-apis-internal-port), use `https` in both `AGENT_MANAGER` lines, and set `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY` to `false`.
 
-Copy the Configure command before you leave the page. It holds the credential, a secret that isn't shown again. If you lose it, click [Reconfigure](#get-a-new-credential).
+Copy the Configure command before you leave the page. It holds the credential, a secret that isn't shown again. If you lose it, do these steps again or, once observability has connected, click [Reconfigure](#get-a-new-credential).
 
 ## After the first start
 
@@ -106,9 +106,22 @@ Click **Reconfigure**. The old credential stops working at once.
 
 Change the address in `.env`, put an admin login back, and run `docker compose up -d`. Traces in the old ClickHouse stay there.
 
+### Move it to another machine
+
+1. [Remove it](#remove-it) from the machine it's on now.
+2. Run this on ClickHouse, as an admin, because the new machine makes its own logins:
+
+   ```sql
+   DROP USER amp_migrator, amp_writer, amp_reader, amp_cleaner;
+   ```
+
+3. Click **Edit** and type the new machine's Public URL.
+4. Click **Reconfigure** and **Show all the setup steps**, and run them on the new machine.
+5. Turn it on again.
+
 ### Remove it
 
-In `.env`, delete the address after `MODULE_OBSERVABILITY_CLICKHOUSE_URL=`, and run `docker compose up -d --remove-orphans`. On another machine, run `docker compose down -v` in the `amp-observability` folder instead.
+First [turn it off](#turn-it-off-or-on), so that the Traces pages say so instead of failing. Then, in `.env`, delete the address after `MODULE_OBSERVABILITY_CLICKHOUSE_URL=`, and run `docker compose up -d --remove-orphans`. On another machine, run `docker compose down -v` in the `amp-observability` folder instead.
 
 Saved traces stay in ClickHouse until they're 30 days old.
 
@@ -161,7 +174,7 @@ Do this instead of putting an admin login in `.env`. Don't do it on a ClickHouse
 | `docker compose up -d` says `observability-init` didn't complete | A setting in `.env` is wrong. `docker compose logs observability-init` says which. Correct it, and run `docker compose up -d` again. Agent Manager itself works meanwhile. |
 | The page says **Not connected** | `docker compose logs amp-observer` says why. On another machine, check that it can reach Agent Manager. |
 | The page says your browser can't reach observability | Check the Public URL, your https proxy, and `MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS` in observability's `.env`. |
-| Agent Manager's database was reset | On Agent Manager's machine, observability connects again by itself. On another machine, click **Reconfigure** and run the commands. Type the Public URL again, if you had one. |
+| Agent Manager's database was reset | On Agent Manager's machine, observability connects again by itself. On another machine, click **Set up observability**, run the commands, and put the ClickHouse address back in `.env`. |
 | The console has no **Observability** page | Sign out and in again. If `amp.yaml` has a `modules:` list, it must name `observability`. |
 | An agent gets error 401 | Its key is wrong or expired, or observability is off. |
 

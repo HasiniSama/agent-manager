@@ -147,7 +147,7 @@ func (s *Session) beat(ctx context.Context) error {
 		s.warned = why
 		switch {
 		case refusedWith(err, obsproto.CredentialRefused):
-			s.log.Warn("amp-observer: amp-api doesn't accept amp-observer's credential; in the console, open Observability and select Reconfigure. Spans and reads carry on")
+			s.log.Warn("amp-observer: amp-api doesn't accept amp-observer's credential; make a new one on the console's Observability page. Spans and reads carry on")
 		case errors.Is(err, errNoCredential):
 			s.log.Warn("amp-observer: waiting for a credential; on a machine other than Agent Manager's, set MODULE_OBSERVABILITY_CREDENTIAL to the one the console shows")
 		default:

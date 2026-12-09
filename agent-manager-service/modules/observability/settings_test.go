@@ -17,6 +17,7 @@
 package observability
 
 import (
+	"log/slog"
 	"slices"
 	"testing"
 )
@@ -26,13 +27,10 @@ import (
 // module reads only its control settings; the data plane's are its own.
 func TestEverySettingIsDocumented(t *testing.T) {
 	read := []string{"image", "setup-token-file"}
-	_, err := configuredAddresses(func(key string) string {
+	configuredAddresses(func(key string) string {
 		read = append(read, key)
 		return ""
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	}, slog.Default())
 	var documented []string
 	for _, s := range (module{}).Manifest().Settings {
 		documented = append(documented, s.Key)

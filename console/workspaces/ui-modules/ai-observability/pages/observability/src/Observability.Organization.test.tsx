@@ -120,6 +120,7 @@ const open = (at = HOME) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
   state.connection = connection();
   state.error = null;
   state.updateError = null;
@@ -129,7 +130,7 @@ beforeEach(() => {
   state.canCopy = true;
   state.update.mockResolvedValue({});
   state.createCredential.mockImplementation(async () => {
-    state.connection = { ...state.connection!, status: "on", connected: false };
+    state.connection = { ...state.connection!, connected: false };
     return { credential: SECRET };
   });
 });
@@ -140,15 +141,9 @@ describe("the Observability page", () => {
     open();
     expect(screen.getByText("Observability isn't set up")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Reconfigure" })).not.toBeInTheDocument();
     click("Set up observability");
     expect(path()).toBe(`${HOME}/setup`);
-  });
-
-  it("offers to reconnect one set up before", () => {
-    state.connection = notSetUp();
-    open();
-    click("Reconfigure");
-    expect(path()).toBe(`${HOME}/reconfigure`);
   });
 
   it("shows that it's connected, and how it's doing", () => {
@@ -187,18 +182,19 @@ describe("the Observability page", () => {
     open();
     expect(screen.getByText("Not connected")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "The last heartbeat was 2 minutes ago. Check that amp-observer is running, and that it can reach Agent Manager.",
+      "The last heartbeat was 2 minutes ago. Check that amp-observer is running, and that it can reach Agent Manager. If you clicked Reconfigure, run the commands it gave you.",
     );
+    expect(text()).not.toContain("It hears that it's off");
     expect(screen.getByText("Unknown")).toBeInTheDocument();
     expect(state.checked).not.toContain("http://localhost:9098");
   });
 
-  it("says what to do when it never connected", () => {
-    state.connection = connection({ connected: false, lastReportAt: undefined });
+  it("says that it hears of the switch only once it connects", () => {
+    state.connection = connection({ status: "off", connected: false });
     open();
-    expect(screen.getByRole("alert")).toHaveTextContent("hasn't connected yet");
-    click("Reconfigure");
-    expect(path()).toBe(`${HOME}/reconfigure`);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "run the commands it gave you. It hears that it's off only once it connects.",
+    );
   });
 
   it("says when ClickHouse can't be reached", () => {
@@ -344,8 +340,21 @@ describe("setting up observability", () => {
     await waitFor(() => expect(state.copied).toHaveLength(2));
     expect(state.copied[0]).toContain("MODULE_OBSERVABILITY_CLICKHOUSE_ADMIN_PASSWORD=''");
     expect(state.copied[1]).toBe("docker compose up -d");
+    expect(text()).not.toContain("Public URL");
     expect(state.copied.join()).not.toContain(SECRET);
     expect(text()).not.toContain(SECRET);
+  });
+
+  it("says what Agent Manager's machine needs for others to reach it", async () => {
+    vi.stubGlobal("location", new URL("https://agent-manager.example.com"));
+    const { rerender } = open(`${HOME}/setup`);
+    await steps();
+    expect(text()).toContain("You left the Public URL empty");
+    expect(text()).not.toContain("your https proxy");
+    state.connection = { ...notSetUp(), publicUrl: "https://obs.example.com" };
+    rerender();
+    expect(text()).not.toContain("You left the Public URL empty");
+    expect(text()).toContain("your https proxy at the Public URL sends /v1/traces to 127.0.0.1:4318");
   });
 
   it("gives three steps for another machine, with the credential only in what Copy copies", async () => {
@@ -358,7 +367,7 @@ describe("setting up observability", () => {
     expect(text()).toContain("MODULE_OBSERVABILITY_CREDENTIAL=<your-credential>");
     expect(text()).toContain("replace localhost with Agent Manager's address");
     expect(text()).toContain("The KEY_MANAGER lines are ThunderID's.");
-    expect(text()).not.toContain("This replaces the .env");
+    expect(text()).toContain("If there's a .env already, this replaces it.");
     for (const name of ["download", "configure", "start"]) click(`Copy ${name} command`);
     await waitFor(() => expect(state.copied).toHaveLength(3));
     expect(state.copied[0]).toContain(
@@ -437,7 +446,6 @@ describe("setting up observability", () => {
     await steps();
     click("Show all the setup steps");
     expect(text()).toContain("compose > docker-compose.yml");
-    expect(text()).toContain("This replaces the .env that's there");
     click("Copy configure command");
     await waitFor(() => expect(state.copied).toHaveLength(1));
     expect(state.copied[0]).toContain(`MODULE_OBSERVABILITY_CREDENTIAL=${SECRET}`);
