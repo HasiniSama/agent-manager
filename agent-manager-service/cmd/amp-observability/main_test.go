@@ -22,6 +22,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -516,6 +517,23 @@ func oidcProvider(t *testing.T, c map[string]any) map[string]any {
 	return providers[0].(map[string]any)
 }
 
+// TestInitDropsSpansClickHouseWouldNotKeep: the collector drops spans older
+// than ClickHouse keeps, or than it takes in one batch.
+func TestInitDropsSpansClickHouseWouldNotKeep(t *testing.T) {
+	for days, want := range map[string]string{"": "720h0m0s", "7": "168h0m0s", "365": "2160h0m0s"} {
+		clearSettings(t)
+		setClickHouse(t)
+		t.Setenv("MODULE_OBSERVABILITY_CLICKHOUSE_TTL_DAYS", days)
+		dir := t.TempDir()
+		if err := run(context.Background(), []string{"init", dir}, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(collectorConfig(t, dir)["processors"]); !strings.Contains(got, `Duration("`+want+`")`) {
+			t.Errorf("%s days: %s, want %s", days, got, want)
+		}
+	}
+}
+
 // TestInitRendersTheCollectorConfigFromSettings: the exporter writes to the
 // configured ClickHouse and database as the writer login, reading the password
 // init wrote for it, and the collector accepts the configured issuer's keys
@@ -535,6 +553,7 @@ func TestInitRendersTheCollectorConfigFromSettings(t *testing.T) {
 		"password": "${file:/etc/otelcol-contrib/writer-password}", "create_schema": false, "traces_table_name": "otel_traces",
 	}
 	got := c["exporters"].(map[string]any)["clickhouse"].(map[string]any)
+	delete(got, "timeout")
 	delete(got, "retry_on_failure")
 	delete(got, "sending_queue")
 	if !reflect.DeepEqual(got, want) {

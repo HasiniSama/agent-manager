@@ -33,6 +33,7 @@ import (
 	"slices"
 	"strings"
 	"text/template"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -125,6 +126,8 @@ type Exporter struct {
 	// Config is its settings, a YAML mapping; it names passwords only by their
 	// file (CollectorPasswordFile).
 	Config string
+	// MaxAge is how long ago a span may start; the collector drops older ones.
+	MaxAge time.Duration
 }
 
 // UsersFile is a store's users file or setup file, rendered from its

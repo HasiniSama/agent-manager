@@ -88,15 +88,22 @@ processors:
         - attributes["agent-manager/org-id"] == nil or attributes["agent-manager/org-id"] == ""
         - attributes["agent-manager/project-uid"] == nil or attributes["agent-manager/project-uid"] == ""
         - attributes["agent-manager/agent-uid"] == nil or attributes["agent-manager/agent-uid"] == ""
+  # Drops spans that start too long ago, or more than a day from now.
+  filter/dates:
+    error_mode: propagate
+    traces:
+      span:
+        - start_time < Now() - Duration("{{ .Store.Exporter.MaxAge }}") or start_time > Now() + Duration("24h")
 
 exporters:
   {{ .Store.Exporter.ID }}:
 {{ indent 4 .Store.Exporter.Config }}
     # Spans wait on disk, up to 1 GiB of them, until the trace store takes
-    # them, however long that is. When the queue is full, agents are asked to
-    # send again later. A span is taken from the queue only once it is saved.
+    # them. When the queue is full, agents are asked to send again later. A
+    # span is taken from the queue only once it is saved, or refused for a day.
+    timeout: 30s
     retry_on_failure:
-      max_elapsed_time: 0s
+      max_elapsed_time: 24h
     sending_queue:
       storage: file_storage/queue
       sizer: bytes
@@ -111,5 +118,5 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, resource/drop-identity, attributes/drop-identity, resource/agent-key-identity, filter/no-identity]
+      processors: [memory_limiter, resource/drop-identity, attributes/drop-identity, resource/agent-key-identity, filter/no-identity, filter/dates]
       exporters: [{{ .Store.Exporter.ID }}]

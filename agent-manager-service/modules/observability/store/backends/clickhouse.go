@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/obsinit"
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/store"
@@ -95,7 +96,10 @@ func clickHouseInit(config func(string) string) (obsinit.Store, error) {
 		SetupFile: &obsinit.UsersFile{Name: clickHouseSetupFile, Render: func(passwords map[string]string) ([]byte, error) {
 			return clickhouse.SetupSQL(database, passwords)
 		}},
-		Exporter: &obsinit.Exporter{ID: "clickhouse", Config: exporter},
+		Exporter: &obsinit.Exporter{
+			ID: "clickhouse", Config: exporter,
+			MaxAge: time.Duration(min(days, maxSpanDays)) * 24 * time.Hour,
+		},
 		Settings: map[string]map[string]string{
 			obsinit.QueryDir: {
 				"clickhouse.url":          config("clickhouse.url"),
@@ -112,6 +116,10 @@ func clickHouseInit(config func(string) string) (obsinit.Store, error) {
 		},
 	}, nil
 }
+
+// maxSpanDays is how many days ago a span may start at most. ClickHouse
+// refuses a batch of spans from more than 100 days.
+const maxSpanDays = 90
 
 // databaseOr is db, or ClickHouse's default database when db is "".
 func databaseOr(db string) string {

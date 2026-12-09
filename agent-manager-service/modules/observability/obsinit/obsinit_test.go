@@ -28,6 +28,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,7 +62,7 @@ func hashesFile(name string) *UsersFile {
 
 // testExporter writes to a store as the writer login.
 func testExporter() *Exporter {
-	return &Exporter{ID: "store", Config: "endpoint: http://store:8123\npassword: ${file:" + CollectorPasswordFile("writer") + "}\n"}
+	return &Exporter{ID: "store", Config: "endpoint: http://store:8123\npassword: ${file:" + CollectorPasswordFile("writer") + "}\n", MaxAge: 48 * time.Hour}
 }
 
 // testStore is the logins, the users and setup files, the schema step's
@@ -426,15 +427,20 @@ func TestCollectorConfig(t *testing.T) {
 	assert.Len(t, dig(t, c, "exporters"), 1, "the store's exporter, and no other")
 	assert.Equal(t, "http://store:8123", exporter["endpoint"])
 	assert.Equal(t, "${file:/etc/otelcol-contrib/writer-password}", exporter["password"])
-	// Spans wait on disk, with no time limit. A batch processor would answer
-	// the agent before they are there.
+	// Spans wait on disk. A batch processor would answer the agent before they
+	// are there.
 	queue := exporter["sending_queue"].(map[string]any)
 	assert.Equal(t, "file_storage/queue", queue["storage"])
 	assert.Equal(t, QueueMount, dig(t, c, "extensions", "file_storage/queue", "directory"))
-	assert.Equal(t, map[string]any{"max_elapsed_time": "0s"}, exporter["retry_on_failure"])
+	// A batch the store never takes doesn't wait for ever, nor does one with
+	// spans of too many days reach it.
+	assert.Equal(t, map[string]any{"max_elapsed_time": "24h"}, exporter["retry_on_failure"])
+	assert.Equal(t, "30s", exporter["timeout"])
+	assert.Equal(t, []any{`start_time < Now() - Duration("48h0m0s") or start_time > Now() + Duration("24h")`},
+		dig(t, c, "processors", "filter/dates", "traces", "span"))
 	assert.Equal(t, map[string]any{
 		"receivers":  []any{"otlp"},
-		"processors": []any{"memory_limiter", "resource/drop-identity", "attributes/drop-identity", "resource/agent-key-identity", "filter/no-identity"},
+		"processors": []any{"memory_limiter", "resource/drop-identity", "attributes/drop-identity", "resource/agent-key-identity", "filter/no-identity", "filter/dates"},
 		"exporters":  []any{"store"},
 	}, dig(t, c, "service", "pipelines", "traces"))
 	assert.Equal(t, []any{"health_check", "file_storage/queue", "oidc"}, dig(t, c, "service", "extensions"))

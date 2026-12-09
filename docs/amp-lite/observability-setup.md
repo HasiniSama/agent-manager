@@ -145,7 +145,7 @@ Do this instead of putting an admin login in `.env`. Don't do it on a ClickHouse
 
 - **Traces are kept for 30 days.** To change that, set `MODULE_OBSERVABILITY_CLICKHOUSE_TTL_DAYS` in `.env` and run `docker compose up -d`.
 - **If Agent Manager goes down,** spans are still saved and `amctl` still reads traces.
-- **If ClickHouse goes down,** spans wait on disk, up to 1 GB of them, and are saved when it's back.
+- **If ClickHouse goes down,** spans wait on disk, up to 1 GB of them and for up to a day, and are saved when it's back.
 - **`docker compose down -v` deletes the passwords of observability's ClickHouse logins.** The next start then says which logins to drop from ClickHouse.
 
 More detail: [Traces](observability.md).

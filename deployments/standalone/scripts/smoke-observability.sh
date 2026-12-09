@@ -27,10 +27,10 @@
 #   - the module shows agents the collector's address and the console
 #     amp-observer's, and amp-api serves no trace route;
 #   - a raw OTLP/HTTP span sent with the key is stored under the key's
-#     organization, project and agent, whatever the span itself claims, and
-#     is read back with a user token; a user of another organization reads
-#     none of it, and no token, an agent key, a workload token or a bad user
-#     token reads nothing;
+#     organization, project and agent, whatever the span itself claims, also
+#     when it is sent with spans of 120 days, and is read back with a user
+#     token; a user of another organization reads none of it, and no token,
+#     an agent key, a workload token or a bad user token reads nothing;
 #   - `amp module health observability` shows amp-observer connected,
 #     and no other workload, the store answering and a newest span no older
 #     than this run, and names the collector and the keys' last fetch from
@@ -280,9 +280,13 @@ span_json() {
 }
 # Sends a span to the collector: HEADER_FILE|- TRACE [SPAN [CLAIMED_AGENT_UID]].
 send() {
+  span_json "$2" "${3:-$(openssl rand -hex 8)}" "${4:-}" > "$DIR/span.json"
+  post_spans "$1"
+}
+# Sends the request in span.json to the collector: HEADER_FILE|-.
+post_spans() {
   local auth=()
   [ "$1" != - ] && auth=(-H "@$1")
-  span_json "$2" "${3:-$(openssl rand -hex 8)}" "${4:-}" > "$DIR/span.json"
   curl -s -o /dev/null -w '%{http_code}' ${auth[@]+"${auth[@]}"} -H 'Content-Type: application/json' \
     --data-binary "@$DIR/span.json" "$OTLP/v1/traces"
 }
@@ -482,6 +486,12 @@ check span-agent-from-key "$(claim component_uid)" "$(res agent-manager/agent-ui
 check span-environment-from-key "$(claim environment_uid)" "$(res agent-manager/environment-uid)"
 check span-agent-version-kept smoke-1.2.3 "$(res agent-manager/agent-version)"
 check span-spoofed-org-gone no "$(yes_no grep -q spoofed-org "$BODY")"
+# ClickHouse takes no batch with spans of 120 days, so the old ones are dropped.
+DAYS=$(openssl rand -hex 16)
+span_json "$DAYS" "$(openssl rand -hex 8)" | jq --argjson now "$T0" '.resourceSpans[0].scopeSpans[0].spans |= [
+  .[0] as $s | range(120) | "\($now - . * 86400)000000000" as $t | $s + {startTimeUnixNano: $t, endTimeUnixNano: $t}]' > "$DIR/span.json"
+check spans-of-120-days-accepted 200 "$(post_spans "$DIR/agent.h")"
+check newest-of-120-days-stored yes "$(stored "$DAYS")"
 # amp-observer reads only with a user token, for one agent.
 check query-no-token 401 "$(read_query - "$LIST")"
 check query-agent-key 401 "$(read_query "$DIR/agent.h" "$LIST")"
