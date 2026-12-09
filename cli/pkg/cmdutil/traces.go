@@ -21,8 +21,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 
 	amsvc "github.com/wso2/agent-manager/cli/pkg/clients/amsvc/gen"
 	"github.com/wso2/agent-manager/cli/pkg/clients/observersvc"
@@ -128,6 +130,10 @@ func (f *Factory) queryURL(ctx context.Context) (string, error) {
 		return "", clierr.Newf(clierr.ServerInvalid,
 			"the server named %q as observability-query's URL; it must be an http(s) URL with no login, query or fragment", setup.QueryURL)
 	}
+	if !httpsOrThisMachine(setup.QueryURL) {
+		return "", clierr.Newf(clierr.ServerInvalid,
+			"the server named %q as observability-query's URL; it must be https unless it is on this machine, so your token was not sent to it", setup.QueryURL)
+	}
 	return setup.QueryURL, nil
 }
 
@@ -159,4 +165,19 @@ func isQueryURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" &&
 		u.User == nil && u.RawQuery == "" && u.Fragment == ""
+}
+
+// httpsOrThisMachine reports whether raw is https, or its host is localhost,
+// a .localhost name or a loopback IP.
+func httpsOrThisMachine(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if u.Scheme == "https" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

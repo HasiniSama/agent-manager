@@ -90,7 +90,7 @@ The data plane can run apart from Agent Manager. Give it:
 - `query.credential-file`: a credential minted on Agent Manager's side with `amp module credential observability observability-query --out FILE`, copied as a `0600` file owned by observability-query's user;
 - a real certificate on `amp-api`'s internal port, one the data plane trusts for `<amp-host>`, with `query.core-insecure-skip-verify` left off ([TLS to amp-api's internal port](#tls-to-amp-apis-internal-port)).
 
-Set `otlp-endpoint` and `query-url` in the observability module's config in `amp.yaml` to the collector's and observability-query's addresses as agents and browsers reach them.
+Set `otlp-endpoint` and `query-url` in the observability module's config in `amp.yaml` to the collector's and observability-query's addresses as agents and browsers reach them. `query-url` must be https unless its host is this machine (`localhost`, a name ending in `.localhost`, or a loopback address), since browsers and amctl send the user's sign-in token to it: with plain http to another host, the observability module does not activate, and `amp-api` logs `module failed to activate` with `MODULE_OBSERVABILITY_QUERY_URL` as the reason.
 
 ## Data-plane settings
 

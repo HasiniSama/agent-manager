@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -164,6 +165,69 @@ func TestTracesExplainsARefusal(t *testing.T) {
 				t.Errorf("err = %s %q, want %s %q", cerr.Code, cerr.Message, tc.code, tc.message)
 			}
 		})
+	}
+}
+
+func TestTracesKeepsTheTokenFromAPlainHTTPRemoteQueryURL(t *testing.T) {
+	for name, queryURL := range map[string]string{
+		"a remote host": "http://traces.example.com:9098",
+		"a private IP":  "http://10.0.0.5:9098",
+		"a look-alike":  "http://localhost.example.com:9098",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTraceServers(t)
+			s.answers["/m/observability/setup"] = answer{http.StatusOK, fmt.Sprintf(`{"queryUrl":%q}`, queryURL)}
+			f := traceFactory(t, s.amp.URL)
+			// Anything sent to the named URL lands on the fake observability-query.
+			transport := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if addr != s.amp.Listener.Addr().String() {
+					addr = s.query.Listener.Addr().String()
+				}
+				return (&net.Dialer{}).DialContext(ctx, network, addr)
+			}}
+			t.Cleanup(transport.CloseIdleConnections)
+			f.HTTPClient = func() *http.Client { return &http.Client{Transport: transport} }
+
+			ctx := context.Background()
+			client, err := f.Traces(ctx, "triage", "bot")
+			if err == nil {
+				_, _ = client.ListTraces(ctx, &observersvc.ListTracesParams{})
+			}
+			var cerr clierr.CLIError
+			if !errors.As(err, &cerr) || cerr.Code != clierr.ServerInvalid || !strings.Contains(cerr.Message, "token was not sent") {
+				t.Errorf("err = %v, want a refusal saying the token was not sent", err)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if len(s.queryAuth) != 0 {
+				t.Errorf("the query URL got %d requests, with Authorization %q; want none", len(s.queryAuth), s.queryAuth)
+			}
+		})
+	}
+}
+
+func TestHTTPSOrThisMachine(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://traces.example.com":        true,
+		"http://localhost:9098":             true,
+		"http://LOCALHOST:9098":             true,
+		"http://traces.localhost:9098":      true,
+		"http://127.0.0.1:9098":             true,
+		"http://127.8.9.10":                 true,
+		"http://[::1]:9098":                 true,
+		"http://traces.example.com":         false,
+		"http://10.0.0.5:9098":              false,
+		"http://192.168.1.20:9098":          false,
+		"http://0.0.0.0:9098":               false,
+		"http://[2001:db8::1]:9098":         false,
+		"http://localhost.example.com:9098": false,
+		"http://notlocalhost:9098":          false,
+		"http://:9098":                      false,
+		"http://[::1":                       false,
+	} {
+		if got := httpsOrThisMachine(raw); got != want {
+			t.Errorf("httpsOrThisMachine(%q) = %v, want %v", raw, got, want)
+		}
 	}
 }
 

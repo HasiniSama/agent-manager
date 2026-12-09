@@ -19,6 +19,7 @@ package observability
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -36,7 +37,7 @@ var (
 // controlSettings are the keys the control part reads.
 var controlSettings = []modkit.Setting{
 	{Key: "otlp-endpoint", Default: defaultOTLPEndpoint, Description: "The OTLP/HTTP base URL agents send traces to, without /v1/traces: the OTel collector's, as the Set up agent drawer shows it (GET /m/observability/setup). An http(s) URL with no login, query or fragment."},
-	{Key: "query-url", Default: defaultQueryURL, Description: "observability-query's URL as browsers and amctl reach it, where they read traces (GET /m/observability/setup). An http(s) URL with no login, query or fragment."},
+	{Key: "query-url", Default: defaultQueryURL, Description: "observability-query's URL as browsers and amctl reach it, where they read traces with the user's sign-in token (GET /m/observability/setup). A URL with no login, query or fragment: https, or http only when its host is this machine (localhost, a name ending in .localhost, or a loopback address). The module does not activate with plain http to another host."},
 }
 
 // baseURL is the URL setting key holds, or def when it is unset, with no
@@ -54,7 +55,20 @@ func baseURL(config func(string) string, key, def string) (string, error) {
 	if key == "otlp-endpoint" && strings.HasSuffix(u.Path, "/v1/traces") {
 		return "", fmt.Errorf("observability: %s must be the base URL, without /v1/traces", envName(key))
 	}
+	if key == "query-url" && u.Scheme != "https" && !onThisMachine(u.Hostname()) {
+		return "", fmt.Errorf("observability: %s must be https unless its host is this machine: localhost, a .localhost name or a loopback address", envName(key))
+	}
 	return u.String(), nil
+}
+
+// onThisMachine reports whether host is localhost, a .localhost name or a loopback IP.
+func onThisMachine(host string) bool {
+	host = strings.ToLower(host)
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // envName is a module setting's environment variable.
