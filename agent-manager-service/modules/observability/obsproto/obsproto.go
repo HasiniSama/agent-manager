@@ -120,11 +120,19 @@ const (
 	ErrorTimeout     = "timeout"
 )
 
-// RunLeaseRequest asks for the oldest pending run. With RunID and LeaseID it
-// extends the lease the caller holds on that run instead.
+// RunLeaseRequest asks for the oldest pending run, answered with a
+// RunLeaseResponse. With RunID and LeaseID it extends the lease the caller
+// holds on that run instead, answered with a RunLeaseExtension.
 type RunLeaseRequest struct {
 	RunID   string `json:"runId,omitempty"`
 	LeaseID string `json:"leaseId,omitempty"`
+}
+
+// RunLeaseExtension is an extended lease: the run, its lease, and when the lease now ends.
+type RunLeaseExtension struct {
+	ID           string    `json:"id"`
+	LeaseID      string    `json:"leaseId"`
+	LeaseExpires time.Time `json:"leaseExpires"`
 }
 
 // RunLeaseResponse is the run leased, or null when none is waiting.

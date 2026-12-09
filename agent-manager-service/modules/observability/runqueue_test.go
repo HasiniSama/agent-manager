@@ -209,6 +209,15 @@ func TestRunLeaseCarriesItsMonitor(t *testing.T) {
 	assert.Equal(t, 1, row.Attempts)
 	require.NotNil(t, row.StartedAt)
 	assert.Nil(t, w.leaseRun(t, queryCaller), "nothing else waits")
+
+	// An extension sends no key or source again, and doesn't fail the run if an evaluator went meanwhile.
+	require.NoError(t, w.db.Model(&runRow{}).Where("id = ?", runA).
+		Update("evaluators", dbx.JSON([]MonitorEvaluator{{Identifier: "deleted-one", DisplayName: "Gone"}})).Error)
+	rec := internal(w.q.lease, queryCaller, obsproto.RunLeaseRequest{RunID: runA, LeaseID: lease.LeaseID})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.NotContains(t, rec.Body.String(), judgeKey)
+	assert.NotContains(t, rec.Body.String(), judgeSource)
+	assert.Equal(t, runRunning, w.run(t, runA).State)
 	assert.NotContains(t, w.logs.String(), judgeKey)
 }
 
@@ -221,34 +230,49 @@ func names(evals []obsproto.RunEvaluator) []string {
 }
 
 // TestRunLeaseFailsARunItCantScore: a run whose custom evaluator is gone, or
-// whose judge has no judge connection, fails with a clear message; the lease
-// answers null and the next run is leased.
+// whose judge has no judge connection, fails with a clear message, and the
+// lease tries the next run, up to maxLeaseTries runs in one call.
 func TestRunLeaseFailsARunItCantScore(t *testing.T) {
 	w := newQueueWorld(t)
 	require.Equal(t, http.StatusCreated, w.call(t, orgA, admin, http.MethodPost, "/evaluators", judgeBody("Polite"), nil))
 	judged := w.monitorID(t, orgA, "judged", eval("polite", "Polite", nil))
 	coded := w.monitorID(t, orgA, "coded", eval("latency_performance", "Speed", nil))
-	base := w.clock.now()
-	noJudge := w.addRun(t, orgA, judged, base.Add(-3*time.Minute))
-	gone := w.addRun(t, orgA, coded, base.Add(-2*time.Minute))
-	require.NoError(t, w.db.Model(&runRow{}).Where("id = ?", gone).
-		Update("evaluators", dbx.JSON([]MonitorEvaluator{{Identifier: "deleted-one", DisplayName: "Gone"}})).Error)
-	fine := w.addRun(t, orgA, coded, base.Add(-time.Minute))
+	base := w.clock.now().Add(-10 * time.Minute)
+	gone := func(created time.Time) string {
+		id := w.addRun(t, orgA, coded, created)
+		require.NoError(t, w.db.Model(&runRow{}).Where("id = ?", id).
+			Update("evaluators", dbx.JSON([]MonitorEvaluator{{Identifier: "deleted-one", DisplayName: "Gone"}})).Error)
+		return id
+	}
+	noJudge := w.addRun(t, orgA, judged, base)
+	goneOne := gone(base.Add(time.Minute))
+	fine := w.addRun(t, orgA, coded, base.Add(2*time.Minute))
 
-	assert.Nil(t, w.leaseRun(t, queryCaller))
+	lease := w.leaseRun(t, queryCaller)
+	require.NotNil(t, lease)
+	assert.Equal(t, fine, lease.ID, "the runs before it failed in the same call")
 	row := w.run(t, noJudge)
 	assert.Equal(t, runFailed, row.State)
 	assert.Equal(t, "an evaluator is an LLM judge, but no judge connection is set: an Agent Manager Admin sets it", deref(row.Error))
 	require.NotNil(t, row.CompletedAt)
-
-	assert.Nil(t, w.leaseRun(t, queryCaller))
-	row = w.run(t, gone)
+	row = w.run(t, goneOne)
 	assert.Equal(t, runFailed, row.State)
 	assert.Equal(t, `the evaluator "deleted-one" no longer exists`, deref(row.Error))
 
-	lease := w.leaseRun(t, queryCaller)
+	// One call fails at most maxLeaseTries runs; the next call goes on.
+	var failing []string
+	for i := range maxLeaseTries {
+		failing = append(failing, gone(base.Add(time.Duration(3+i)*time.Minute)))
+	}
+	next := w.addRun(t, orgA, coded, base.Add(time.Duration(3+maxLeaseTries)*time.Minute))
+	assert.Nil(t, w.leaseRun(t, queryCaller))
+	for _, id := range failing {
+		assert.Equal(t, runFailed, w.run(t, id).State)
+	}
+	assert.Equal(t, runPending, w.run(t, next).State)
+	lease = w.leaseRun(t, queryCaller)
 	require.NotNil(t, lease)
-	assert.Equal(t, fine, lease.ID)
+	assert.Equal(t, next, lease.ID)
 }
 
 // TestTwoCallersNeverGetTheSameRun: callers leasing together each get
@@ -337,10 +361,11 @@ func TestLeaseEndsAndRetries(t *testing.T) {
 		w.clock.add(time.Minute)
 		rec := internal(w.q.lease, queryCaller, obsproto.RunLeaseRequest{RunID: id, LeaseID: lease.LeaseID})
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		var again obsproto.RunLeaseResponse
+		var again map[string]any
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &again))
-		assert.True(t, again.Run.LeaseExpires.Equal(w.clock.now().Add(runLease)))
-		assert.Equal(t, lease.LeaseID, again.Run.LeaseID)
+		assert.Equal(t, map[string]any{
+			"id": id, "leaseId": lease.LeaseID, "leaseExpires": w.clock.now().Add(runLease).UTC().Format(time.RFC3339Nano),
+		}, again, "only the new end of the lease")
 		assert.Equal(t, http.StatusConflict, internal(w.q.lease, queryCaller, obsproto.RunLeaseRequest{RunID: id, LeaseID: "not-mine"}).Code)
 		w.clock.add(runLease - time.Second)
 		require.NoError(t, expireRuns(context.Background(), w.db, w.clock.now()))

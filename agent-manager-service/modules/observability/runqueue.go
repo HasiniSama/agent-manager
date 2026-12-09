@@ -51,6 +51,8 @@ const (
 	maxRunError = 1024
 	// runOrder is the order runs are leased in: oldest first.
 	runOrder = "created_at, id"
+	// maxLeaseTries is how many runs one lease call tries when the ones it gets can't be scored.
+	maxLeaseTries = 3
 )
 
 // Why the queue fails a run on its own.
@@ -97,8 +99,9 @@ func held(q *gorm.DB, wl modkit.Workload, runID, leaseID string) *gorm.DB {
 }
 
 // lease serves POST /internal/runs/lease: the oldest pending run, marked
-// running under a new lease, or null when none waits. With runId and
-// leaseId it extends the caller's lease on that run and answers it again.
+// running under a new lease, or null when none waits. A run that can never be
+// scored is failed, and the next one is tried. With runId and leaseId it
+// extends the caller's lease on that run instead.
 func (q runQueue) lease(w http.ResponseWriter, r *http.Request) {
 	wl, ok := queryWorkload(w, r)
 	if !ok {
@@ -113,17 +116,49 @@ func (q runQueue) lease(w http.ResponseWriter, r *http.Request) {
 	ctx, now := r.Context(), q.now()
 	db := q.db().WithContext(ctx)
 	if req.RunID != "" {
-		res := held(db.Model(&runRow{}), wl, req.RunID, req.LeaseID).Update("claimed_until", now.Add(runLease))
+		until := now.Add(runLease)
+		res := held(db.Model(&runRow{}), wl, req.RunID, req.LeaseID).Update("claimed_until", until)
 		switch {
 		case res.Error != nil:
 			q.fail(w, r, "extending a run's lease", res.Error)
 		case res.RowsAffected == 0:
 			writeError(w, http.StatusConflict, errNotHeld.Error())
 		default:
-			q.answer(w, r, wl, req.RunID, req.LeaseID, true)
+			writeJSON(w, http.StatusOK, obsproto.RunLeaseExtension{ID: req.RunID, LeaseID: req.LeaseID, LeaseExpires: until.UTC()})
 		}
 		return
 	}
+	for range maxLeaseTries {
+		id, leaseID, err := q.claim(ctx, db, wl, now)
+		if errors.Is(err, errRunGone) {
+			continue
+		}
+		if err != nil {
+			q.fail(w, r, "leasing a run", err)
+			return
+		}
+		if id == "" {
+			break
+		}
+		lease, ok, err := q.answer(ctx, db, wl, id, leaseID)
+		if err != nil {
+			q.fail(w, r, "reading a leased run", err)
+			return
+		}
+		if ok {
+			writeJSON(w, http.StatusOK, obsproto.RunLeaseResponse{Run: lease})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, obsproto.RunLeaseResponse{})
+}
+
+// errRunGone is a run claimed but failed by its deadline before it could be marked running.
+var errRunGone = errors.New("the claimed run is no longer pending")
+
+// claim marks the oldest pending run running under a new lease and returns
+// its ID and lease ID; "" when none waits.
+func (q runQueue) claim(ctx context.Context, db *gorm.DB, wl modkit.Workload, now time.Time) (string, string, error) {
 	claimed, err := dbx.ClaimRows(ctx, db, dbx.Claim{
 		Table: runsTable, Key: []string{"id"}, Limit: 1, Now: now, Lease: runLease,
 		Due: func(c *gorm.DB) *gorm.DB {
@@ -134,37 +169,25 @@ func (q runQueue) lease(w http.ResponseWriter, r *http.Request) {
 			return c.Order(runOrder)
 		},
 	})
-	if err != nil {
-		q.fail(w, r, "leasing a run", err)
-		return
+	if err != nil || len(claimed.Keys) == 0 {
+		return "", "", err
 	}
-	var ids []string
-	if len(claimed.Keys) > 0 {
-		// The run is still pending: a deadline may have failed it since it was chosen.
-		res := db.Model(&runRow{}).Where("claimed_by = ? AND state = ?", claimed.Token, runPending).Updates(map[string]any{
-			"state": runRunning, "attempts": gorm.Expr("attempts + 1"), "started_at": gorm.Expr("COALESCE(started_at, ?)", now),
-		})
-		if res.Error != nil {
-			q.fail(w, r, "leasing a run", res.Error)
-			return
-		}
-		if err := db.Model(&runRow{}).Where("claimed_by = ? AND state = ?", claimed.Token, runRunning).Pluck("id", &ids).Error; err != nil {
-			q.fail(w, r, "leasing a run", err)
-			return
-		}
+	id := fmt.Sprint(claimed.Keys[0][0])
+	res := db.Model(&runRow{}).Where("id = ? AND claimed_by = ? AND state = ?", id, claimed.Token, runPending).Updates(map[string]any{
+		"state": runRunning, "attempts": gorm.Expr("attempts + 1"), "started_at": gorm.Expr("COALESCE(started_at, ?)", now),
+	})
+	switch {
+	case res.Error != nil:
+		return "", "", res.Error
+	case res.RowsAffected == 0:
+		return "", "", errRunGone
 	}
-	if len(ids) == 0 {
-		writeJSON(w, http.StatusOK, obsproto.RunLeaseResponse{})
-		return
-	}
-	q.answer(w, r, wl, ids[0], claimed.Token, false)
+	return id, claimed.Token, nil
 }
 
-// answer writes the lease of a run the caller holds. A run that can never be
-// scored is failed: a new lease then answers null, and an extension 409.
-func (q runQueue) answer(w http.ResponseWriter, r *http.Request, wl modkit.Workload, runID, leaseID string, extending bool) {
-	ctx := r.Context()
-	db := q.db().WithContext(ctx)
+// answer is the lease of a run the caller holds. A run that can never be
+// scored is failed, and answer returns false, as it does for a run lost meanwhile.
+func (q runQueue) answer(ctx context.Context, db *gorm.DB, wl modkit.Workload, runID, leaseID string) (*obsproto.RunLease, bool, error) {
 	var row runRow
 	var mon monitorRow
 	err := held(db, wl, runID, leaseID).Take(&row).Error
@@ -172,32 +195,21 @@ func (q runQueue) answer(w http.ResponseWriter, r *http.Request, wl modkit.Workl
 		err = db.Where("org_id = ? AND id = ?", row.OrgID, row.MonitorID).Take(&mon).Error
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		writeError(w, http.StatusConflict, errNotHeld.Error())
-		return
+		return nil, false, nil
 	}
 	if err != nil {
-		q.fail(w, r, "reading a leased run", err)
-		return
+		return nil, false, err
 	}
 	lease, err := q.build(ctx, row, mon)
 	var failure runFailure
-	switch {
-	case errors.As(err, &failure):
-		if err := q.end(db, wl, row, runFailed, failure.Error()); err != nil && !errors.Is(err, errNotHeld) {
-			q.fail(w, r, "failing a run", err)
-			return
-		}
-		q.log.WarnContext(ctx, "observability: a monitor run can't be scored", "org", row.OrgID, "run", row.ID, "reason", failure.Error())
-		if extending {
-			writeError(w, http.StatusConflict, "the run failed: "+failure.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, obsproto.RunLeaseResponse{})
-	case err != nil:
-		q.fail(w, r, "reading a leased run", err)
-	default:
-		writeJSON(w, http.StatusOK, obsproto.RunLeaseResponse{Run: lease})
+	if !errors.As(err, &failure) {
+		return lease, err == nil, err
 	}
+	if err := q.end(db, wl, row, runFailed, failure.Error()); err != nil && !errors.Is(err, errNotHeld) {
+		return nil, false, err
+	}
+	q.log.WarnContext(ctx, "observability: a monitor run can't be scored", "org", row.OrgID, "run", row.ID, "reason", failure.Error())
+	return nil, false, nil
 }
 
 // build is the lease of a held run: its monitor's organization, project and
