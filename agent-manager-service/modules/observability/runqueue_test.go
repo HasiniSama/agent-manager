@@ -256,8 +256,10 @@ func TestRunLeaseFailsARunItCantScore(t *testing.T) {
 func TestTwoCallersNeverGetTheSameRun(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *gorm.DB) {
 		clock := &testClock{t: dbx.Now()}
-		q := runQueue{db: func() *gorm.DB { return db }, secrets: func() modkit.Secrets { return &memSecrets{m: map[string]string{}} },
-			log: slog.New(slog.DiscardHandler), now: clock.now}
+		q := runQueue{
+			db: func() *gorm.DB { return db }, secrets: func() modkit.Secrets { return &memSecrets{m: map[string]string{}} },
+			log: slog.New(slog.DiscardHandler), now: clock.now,
+		}
 		m := addMonitor(t, db, orgA, monitorFuture, nil, clock.now())
 		evals, err := monitorEvaluators(db, m)
 		require.NoError(t, err)

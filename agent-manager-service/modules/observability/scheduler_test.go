@@ -245,10 +245,14 @@ func TestSchedulerEndsExpiredRuns(t *testing.T) {
 		s := newTestScheduler(db, "amp-1", clock)
 		m := addMonitor(t, db, orgA, monitorFuture, nil, clock.now())
 		now, lease := clock.now(), "lease-1"
-		leaseEnded := runRow{ID: uuid.NewString(), OrgID: orgA, MonitorID: m.ID, TraceStart: now.Add(-time.Hour), TraceEnd: now,
-			Evaluators: []MonitorEvaluator{}, State: runRunning, Attempts: 1, ClaimedBy: &lease, ClaimedUntil: at(now.Add(-time.Second)), CreatedAt: now.Add(-5 * time.Minute)}
-		old := runRow{ID: uuid.NewString(), OrgID: orgA, MonitorID: m.ID, TraceStart: now.Add(-time.Hour), TraceEnd: now,
-			Evaluators: []MonitorEvaluator{}, State: runPending, CreatedAt: now.Add(-runDeadline - time.Second)}
+		leaseEnded := runRow{
+			ID: uuid.NewString(), OrgID: orgA, MonitorID: m.ID, TraceStart: now.Add(-time.Hour), TraceEnd: now,
+			Evaluators: []MonitorEvaluator{}, State: runRunning, Attempts: 1, ClaimedBy: &lease, ClaimedUntil: at(now.Add(-time.Second)), CreatedAt: now.Add(-5 * time.Minute),
+		}
+		old := runRow{
+			ID: uuid.NewString(), OrgID: orgA, MonitorID: m.ID, TraceStart: now.Add(-time.Hour), TraceEnd: now,
+			Evaluators: []MonitorEvaluator{}, State: runPending, CreatedAt: now.Add(-runDeadline - time.Second),
+		}
 		require.NoError(t, db.Create(&leaseEnded).Error)
 		require.NoError(t, db.Create(&old).Error)
 
@@ -318,8 +322,10 @@ func TestPastMonitorStatusFollowsItsScheduledRun(t *testing.T) {
 	s := newTestScheduler(w.db, "amp-1", clock)
 	ctx := context.Background()
 	start, end := clock.now().Add(-48*time.Hour), clock.now().Add(-24*time.Hour)
-	body := map[string]any{"name": "backfill", "displayName": "Backfill", "type": "past", "traceStart": start, "traceEnd": end,
-		"evaluators": []any{eval("latency_performance", "Speed", nil)}}
+	body := map[string]any{
+		"name": "backfill", "displayName": "Backfill", "type": "past", "traceStart": start, "traceEnd": end,
+		"evaluators": []any{eval("latency_performance", "Speed", nil)},
+	}
 	var m MonitorResponse
 	require.Equal(t, http.StatusCreated, w.call(t, orgA, admin, http.MethodPost, monitorsURL, body, &m))
 	clock.add(time.Minute)

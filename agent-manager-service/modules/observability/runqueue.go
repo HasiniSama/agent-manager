@@ -422,8 +422,11 @@ func expireRuns(ctx context.Context, db *gorm.DB, now time.Time) error {
 		{"state = ? AND created_at < ?", []any{runPending, cutoff}, failed(errNotStarted)},
 		{"state = ? AND created_at < ?", []any{runRunning, cutoff}, failed(errTooLong)},
 		{"state = ? AND claimed_until < ? AND attempts >= ?", []any{runRunning, now, maxRunAttempts}, failed(errNoReport)},
-		{"state = ? AND claimed_until < ? AND attempts < ?", []any{runRunning, now, maxRunAttempts},
-			map[string]any{"state": runPending, "claimed_by": nil, "claimed_until": nil}},
+		{
+			"state = ? AND claimed_until < ? AND attempts < ?",
+			[]any{runRunning, now, maxRunAttempts},
+			map[string]any{"state": runPending, "claimed_by": nil, "claimed_until": nil},
+		},
 	} {
 		if err := db.Model(&runRow{}).Where(step.where, step.args...).Updates(step.fields).Error; err != nil {
 			return err
