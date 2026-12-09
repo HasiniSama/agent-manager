@@ -50,9 +50,7 @@ func TestUsageErrors(t *testing.T) {
 		{"module", "credential", "a", "w", "x"},
 		{"module", "credential", "a", "w", "--subject"},
 		{"module", "credential", "a", "w", "--out", "--subject", "s"},
-		{"module", "credential", "a", "w", "--install=yes"},
 		{"module", "install", "a", "--subject", "s"},
-		{"module", "install", "a", "--install"},
 		{"module", "health", "a", "b"},
 	} {
 		assert.ErrorIs(t, run("amp", args), errUsage, "%v", args)
@@ -63,9 +61,6 @@ func TestModuleArgs(t *testing.T) {
 	a, err := parseModuleArgs("credential", []string{"--subject", "default", "ai-gateway", "gateway-controller", "--out=/amp/gw/credential"})
 	assert.NoError(t, err)
 	assert.Equal(t, moduleArgs{pos: []string{"ai-gateway", "gateway-controller"}, subject: "default", out: "/amp/gw/credential"}, a)
-	a, err = parseModuleArgs("credential", []string{"observability", "observability-query", "--install"})
-	assert.NoError(t, err)
-	assert.True(t, a.install)
 	a, err = parseModuleArgs("install", []string{"x", "--with-deps"})
 	assert.NoError(t, err)
 	assert.True(t, a.withDeps)

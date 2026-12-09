@@ -34,12 +34,12 @@ import (
 )
 
 const (
-	// staleReport is how old the newest report may be before Health says so;
-	// observability-query reports every 30 seconds.
+	// staleReport is how old the newest report may be before amp-observer
+	// counts as not connected; it reports every 10 seconds.
 	staleReport = 90 * time.Second
-	// staleKeys is how long ago observability-query may have last fetched the
-	// keys good before Health says so; it fetches them after every heartbeat,
-	// every 10 seconds.
+	// staleKeys is how long before its report amp-observer may have last
+	// fetched the keys good before Health says so; it fetches them every 10
+	// seconds.
 	staleKeys = time.Minute
 	// keepReports is how long an instance's last report is kept: an instance
 	// silent for longer, such as a replaced container, is forgotten.
@@ -48,23 +48,23 @@ const (
 
 // Health's notes.
 const (
-	noReport      = "observability-query has not reported yet"
-	reportIsStale = "observability-query has not reported in the last 90 seconds"
-	keysAreStale  = "observability-query has not fetched amp-api's public keys in the last minute: a key added or removed may not reach the collector"
+	noReport      = "amp-observer has not reported yet"
+	reportIsStale = "amp-observer has not reported in the last 90 seconds"
+	keysAreStale  = "amp-observer has not fetched amp-api's public keys in the last minute: a key added or removed may not reach the collector"
 	noRecentSpans = "no spans in the last day: the collector may be down, or no agent is sending"
 )
 
-// Health's lines from observability-query's report: the collector, which
-// sends no heartbeat, and the keys observability-query keeps for it.
+// Health's lines from amp-observer's report: the collector, which
+// sends no heartbeat, and the keys amp-observer keeps for it.
 const (
 	collector = "otel-collector"
 	keysLine  = "keys"
 )
 
-// storeName is a store's name as observability-query reports it.
+// storeName is a store's name as amp-observer reports it.
 var storeName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 
-// healthReport is observability-query's last report, one row per instance.
+// healthReport is amp-observer's last report, one row per instance.
 type healthReport struct {
 	Instance           string     `gorm:"column:instance;primaryKey"`
 	Store              string     `gorm:"column:store"`
@@ -77,20 +77,19 @@ type healthReport struct {
 
 func (healthReport) TableName() string { return "mod_observability_reports" }
 
-// reports keeps observability-query's reports and shows the newest in Health.
+// reports keeps amp-observer's reports and shows the newest in Health.
 type reports struct {
 	db  func() *gorm.DB
 	log *slog.Logger
+	// off reports whether an admin turned observability off.
+	off func(ctx context.Context) (bool, error)
 }
 
 // report serves POST /internal/report: the reporting instance's view of the
 // trace store, kept until its next report. A negative keys age is kept as 0.
+// The answer says whether observability is off.
 func (h reports) report(w http.ResponseWriter, r *http.Request) {
-	wl, ok := modkit.WorkloadFrom(r.Context())
-	if !ok || wl.Name != QueryWorkload {
-		writeError(w, http.StatusForbidden, "only observability-query reports the trace store's health")
-		return
-	}
+	wl, _ := modkit.WorkloadFrom(r.Context())
 	var rep obsproto.Report
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxInternalBody)).Decode(&rep); err != nil ||
 		!storeName.MatchString(rep.Store) ||
@@ -123,14 +122,19 @@ func (h reports) report(w http.ResponseWriter, r *http.Request) {
 	if err := db.Where("reported_at < ?", row.ReportedAt.Add(-keepReports)).Delete(&healthReport{}).Error; err != nil {
 		h.log.WarnContext(r.Context(), "observability: removing old health reports failed", "error", err)
 	}
-	w.WriteHeader(http.StatusNoContent)
+	off, err := h.off(r.Context())
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "observability: reading whether observability is off failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "reading whether observability is off failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, obsproto.ReportResponse{Off: off})
 }
 
 // health is the newest report: the store, whether it answered, its newest
 // span of the last day, how long ago the keys were last fetched good, a line
 // each for the collector and the keys, and notes for what looks wrong. The
-// core adds the workload registry: the module is degraded while no
-// observability-query instance is connected.
+// core adds the workload registry.
 func (h reports) health(ctx context.Context, now time.Time) map[string]any {
 	var r healthReport
 	err := h.db().WithContext(ctx).Order("reported_at DESC").Take(&r).Error
@@ -150,7 +154,7 @@ func (h reports) health(ctx context.Context, now time.Time) map[string]any {
 	if now.Sub(r.ReportedAt) > staleReport {
 		notes = append(notes, reportIsStale)
 	}
-	if keysFileAge(r, now) > staleKeys {
+	if time.Duration(r.KeysFileAgeSeconds)*time.Second > staleKeys {
 		notes = append(notes, keysAreStale)
 	}
 	if r.StoreReachable != nil {

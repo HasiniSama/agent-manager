@@ -1,7 +1,7 @@
 {
   "name": "@agent-management-platform/ui-module-ai-observability",
   "version": "1.0.0",
-  "description": "AI Observability UI module: traces.",
+  "description": "AI Observability UI module: traces and their setup.",
   "type": "module",
   "types": "dist/index.d.ts",
   "exports": {
@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@agent-management-platform/types": "workspace:*",
+    "@agent-management-platform/observability": "workspace:*",
     "@agent-management-platform/traces": "workspace:*",
     "@agent-management-platform/api-client": "workspace:*"
   },

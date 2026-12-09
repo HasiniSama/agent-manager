@@ -34,6 +34,7 @@ import (
 	"slices"
 	"strings"
 	"text/template"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -44,33 +45,44 @@ import (
 // The output directory has one folder per reader. Each holds only what that
 // reader needs and is given to its uid, so each can be a volume of its own.
 const (
-	// QueryDir is observability-query's: the passwords of the store logins
+	// QueryDir is amp-observer's: the passwords of the store logins
 	// it reads and deletes spans with, and its settings.
 	QueryDir = "query"
-	// MigrateDir is the schema step's: the password of the store login it
-	// migrates with, and its settings.
+	// MigrateDir is the schema step's: every login's password, as it creates
+	// the logins too, and its settings.
 	MigrateDir = "migrate"
 	// StoreDir is the trace store's. It never holds a password.
 	StoreDir = "store"
 	// CollectorDir is the OTel collector's: its config and the password of
 	// its login.
 	CollectorDir = "collector"
-	// KeysDir is the public keys file's, which only observability-query
-	// writes: Write gives it observability-query's owner and never writes in
+	// KeysDir is the public keys file's, which only amp-observer
+	// writes: Write gives it amp-observer's owner and never writes in
 	// it. The collector reads the file too.
 	KeysDir = "keys"
+	// CredentialDir is where amp-observer keeps its workload credential, and
+	// SetupDir where amp-api leaves it the setup token. Write gives both to
+	// amp-observer's owner, as whom amp-api runs too, and never writes in them.
+	CredentialDir = "credential"
+	SetupDir      = "setup"
+	// QueueDir is where the collector keeps the spans waiting for the trace
+	// store. Write gives it to the collector's owner and never writes in it.
+	QueueDir = "queue"
 )
 
 // privateDirs are the folders only their owner may open.
 var privateDirs = []string{QueryDir, MigrateDir, StoreDir, CollectorDir}
 
-// KeysFile is the public keys file observability-query writes, where every
+// KeysFile is the public keys file amp-observer writes, where every
 // container that reads it mounts the keys folder.
 const KeysFile = "/amp/keys/jwks.json"
 
 // CollectorMount is where the collector mounts CollectorDir; its image reads
 // CollectorConfigFile there.
 const CollectorMount = "/etc/otelcol-contrib"
+
+// QueueMount is where the collector mounts QueueDir.
+const QueueMount = "/var/lib/otelcol-contrib/queue"
 
 // CollectorConfigFile is the collector's config in CollectorDir.
 const CollectorConfigFile = "config.yaml"
@@ -89,7 +101,7 @@ const SettingsFile = "settings.yaml"
 type Login struct {
 	// Name names the password's file, <Name>-password.
 	Name string
-	// Dir is the folder of the password's one reader: QueryDir, MigrateDir or CollectorDir.
+	// Dir is the folder of who logs in with it: QueryDir, MigrateDir or CollectorDir.
 	Dir string
 }
 
@@ -116,6 +128,8 @@ type Exporter struct {
 	// Config is its settings, a YAML mapping; it names passwords only by their
 	// file (CollectorPasswordFile).
 	Config string
+	// MaxAge is how long ago a span may start; the collector drops older ones.
+	MaxAge time.Duration
 }
 
 // UsersFile is a store's users file or setup file, rendered from its
@@ -140,19 +154,25 @@ type Config struct {
 
 // Write writes the files into dir, each mode 0600 in a folder only its owner
 // may open: each login's password, generated on the first run and kept
-// afterwards, only into its reader's folder, the store's users and setup
-// files, the settings files and the collector's config. It gives the keys
-// folder to observability-query's owner but never writes in it.
+// afterwards, only into its reader's folder and the schema step's, the
+// store's users and setup files, the settings files and the collector's
+// config. It gives the keys, credential and setup folders to amp-observer's
+// owner, and the queue folder to the collector's, but never writes in them.
 func Write(cfg Config, dir string) error {
 	for _, d := range privateDirs {
 		if err := privateDir(filepath.Join(dir, d), cfg.Owners[d]); err != nil {
 			return err
 		}
 	}
+	for d, reader := range map[string]string{CredentialDir: QueryDir, SetupDir: QueryDir, QueueDir: CollectorDir} {
+		if err := privateDir(filepath.Join(dir, d), cfg.Owners[reader]); err != nil {
+			return err
+		}
+	}
 	passwords := map[string]string{}
 	for _, l := range cfg.Store.Logins {
 		if l.Dir != QueryDir && l.Dir != MigrateDir && l.Dir != CollectorDir {
-			return fmt.Errorf("%s login: %q is not observability-query's, the schema step's or the collector's folder", l.Name, l.Dir)
+			return fmt.Errorf("%s login: %q is not amp-observer's, the schema step's or the collector's folder", l.Name, l.Dir)
 		}
 		p, err := initfiles.WriteOnce(filepath.Join(dir, l.Dir, passwordFile(l.Name)), 0o600, cfg.Owners[l.Dir], newPassword)
 		if err != nil {
@@ -162,6 +182,12 @@ func Write(cfg Config, dir string) error {
 		passwords[l.Name] = strings.TrimRight(string(p), "\r\n")
 		if passwords[l.Name] == "" {
 			return fmt.Errorf("%s password: %s is blank; delete it to have a new one generated", l.Name, filepath.Join(l.Dir, passwordFile(l.Name)))
+		}
+		if l.Dir == MigrateDir {
+			continue
+		}
+		if err := initfiles.WriteFile(filepath.Join(dir, MigrateDir, passwordFile(l.Name)), p, 0o600, cfg.Owners[MigrateDir]); err != nil {
+			return fmt.Errorf("%s password: %w", l.Name, err)
 		}
 	}
 	for _, u := range []*UsersFile{cfg.Store.UsersFile, cfg.Store.SetupFile} {
@@ -181,7 +207,7 @@ func Write(cfg Config, dir string) error {
 	}
 	for _, d := range slices.Sorted(maps.Keys(cfg.Store.Settings)) {
 		if d != QueryDir && d != MigrateDir {
-			return fmt.Errorf("settings: %q is not observability-query's or the schema step's folder", d)
+			return fmt.Errorf("settings: %q is not amp-observer's or the schema step's folder", d)
 		}
 		content, err := renderSettings(cfg.Store.Settings[d])
 		if err != nil {
@@ -211,7 +237,7 @@ func Write(cfg Config, dir string) error {
 }
 
 // keysDir gives the keys folder, mode 0755, and the keys file in it, if any,
-// mode 0644, to observability-query's owner, whoever held them before: the
+// mode 0644, to amp-observer's owner, whoever held them before: the
 // collector, another user, reads the file.
 func keysDir(dir string, o *initfiles.Owner) error {
 	if err := initfiles.ChownDir(dir, o); err != nil {
@@ -245,8 +271,9 @@ func RenderCollectorConfig(cfg Config) ([]byte, error) {
 func render(name, text string, data any) ([]byte, error) {
 	tmpl, err := template.New(name).Option("missingkey=error").Funcs(template.FuncMap{
 		"q": initfiles.Quote, "indent": indent, "labelClaims": labelClaims,
-		"keysFile": func() string { return KeysFile },
-		"gateway":  func() gatewayToken { return gatewayTokenSpec },
+		"keysFile":    func() string { return KeysFile },
+		"queueFolder": func() string { return QueueMount },
+		"gateway":     func() gatewayToken { return gatewayTokenSpec },
 	}).Parse(text)
 	if err != nil {
 		return nil, err

@@ -277,17 +277,37 @@ export type ExportTracesPathParams = {
 export interface AgentSetup {
   /** The OTLP/HTTP base URL, without /v1/traces. */
   otlpEndpoint: string;
-  /** observability-query's base URL, read with read tokens. */
+  /** amp-observer's base URL. */
   queryUrl: string;
+  status: ObservabilityStatus;
 }
 
-/**
- * A read token for one agent's traces, and observability-query's URL to use
- * it at (POST /m/observability/read-token).
- */
-export interface ReadToken {
-  token: string;
-  /** RFC 3339. */
-  expiresAt: string;
-  queryUrl: string;
+/** Whether observability is set up, and on. */
+export type ObservabilityStatus = "not_set_up" | "on" | "off";
+
+/** One of observability's addresses. */
+export interface ObservabilityAddress {
+  url: string;
+  /** The variable that sets it, when .env or amp.yaml does; it can't be edited then. */
+  setting?: string;
+}
+
+/** How observability is set up (GET /m/observability/connection). */
+export interface ObservabilityConnection {
+  status: ObservabilityStatus;
+  /** The address an admin saved, or "". */
+  publicUrl: string;
+  otlpEndpoint: ObservabilityAddress;
+  queryUrl: ObservabilityAddress;
+  /** amp-observability's image, or "". */
+  image: string;
+  connected: boolean;
+  lastReportAt?: string;
+  storeReachable?: boolean;
+  newestSpan?: string;
+}
+
+export interface ObservabilityConnectionUpdate {
+  publicUrl?: string;
+  enabled?: boolean;
 }

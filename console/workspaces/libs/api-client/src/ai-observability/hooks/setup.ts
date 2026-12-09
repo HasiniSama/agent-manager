@@ -28,6 +28,7 @@ export function useAgentSetup(enabled: boolean) {
     queryKey: ["observability-setup"],
     queryFn: () => getAgentSetup(getToken),
     enabled,
-    staleTime: Infinity,
+    // Observability may be set up, or turned off, at any time.
+    staleTime: 30_000,
   });
 }

@@ -13,11 +13,11 @@
                 history it keeps. No reads or writes of spans.
   amp_writer    INSERT on the span table, for the OTel collector.
   amp_reader    SELECT on the span table and the schema history, for
-                observability-query. Its profile, amp_reader_profile, is
+                amp-observer. Its profile, amp_reader_profile, is
                 read-only, stops a read after 25 s (the query client gives
                 up at 30 s), refuses a max_execution_time outside 1-25 s and
                 cancels a read when the client disconnects.
-  amp_cleaner   DELETE on the span table, for observability-query to
+  amp_cleaner   DELETE on the span table, for amp-observer to
                 remove a deleted agent's spans.
 
   The grants name the otel database. Mounted as is with another

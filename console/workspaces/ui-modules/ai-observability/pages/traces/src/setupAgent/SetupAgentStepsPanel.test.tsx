@@ -18,12 +18,14 @@
 
 import { fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 
 const state = vi.hoisted(() => ({
   modules: undefined as { name: string }[] | undefined,
   setupEnabled: [] as boolean[],
   setupFails: false,
   setupLoading: false,
+  status: "on",
   refetchSetup: vi.fn(),
 }));
 
@@ -42,13 +44,17 @@ vi.mock("@agent-management-platform/api-client", () => ({
     if (state.setupLoading) {
       return { data: undefined, error: null, isLoading: true, refetch: state.refetchSetup };
     }
-    return { data: { otlpEndpoint: "http://localhost:14318" }, error: null, refetch: state.refetchSetup };
+    return { data: { otlpEndpoint: "http://localhost:14318", status: state.status }, error: null, refetch: state.refetchSetup };
   },
+}));
+
+vi.mock("@agent-management-platform/feature-management", () => ({
+  useFeatureAccess: () => false,
 }));
 
 import { PLUGIN_MOUNT_POINTS } from "@agent-management-platform/types";
 import { SetupAgentStepsPanel } from "./SetupAgentStepsPanel";
-import { tracesPlugin, useObservabilityModule } from "../plugin";
+import { tracesPlugin, useObservabilityModule, useObservabilityOn } from "../plugin";
 
 const panel = (apiKey: string | null = null) => (
   <SetupAgentStepsPanel orgName="org" projName="proj" agentName="agent" environment="dev" apiKey={apiKey} firstStep={2} />
@@ -69,6 +75,7 @@ afterEach(() => {
   state.setupEnabled = [];
   state.setupFails = false;
   state.setupLoading = false;
+  state.status = "on";
   state.refetchSetup.mockClear();
   localStorage.clear();
   sessionStorage.clear();
@@ -137,8 +144,45 @@ describe("SetupAgentStepsPanel", () => {
   });
 });
 
+describe("SetupAgentStepsPanel without observability", () => {
+  it.each([
+    ["not_set_up", "Observability isn't set up"],
+    ["off", "Observability is off"],
+  ])("gives no steps: %s", (status, title) => {
+    state.status = status;
+    render(<MemoryRouter>{panel("key-of-agent-dev")}</MemoryRouter>);
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(text()).not.toMatch(/key-of-agent-dev|localhost:14318/);
+  });
+});
+
+describe("the agent overview's traces", () => {
+  const overview = () =>
+    tracesPlugin.contributions.find((c) => c.id === "overview-observability");
+
+  it("show only while observability is on", () => {
+    expect(overview()?.useActivation).toBe(useObservabilityOn);
+    state.modules = [{ name: "observability" }];
+    const { result, rerender } = renderHook(() => useObservabilityOn());
+    expect(result.current).toBe(true);
+    state.status = "off";
+    rerender();
+    expect(result.current).toBe(false);
+    state.setupLoading = true;
+    rerender();
+    expect(result.current).toBeUndefined();
+  });
+
+  it("ask nothing while the module is off", () => {
+    state.modules = [{ name: "ai-gateway" }];
+    const { result } = renderHook(() => useObservabilityOn());
+    expect(result.current).toBe(false);
+    expect(state.setupEnabled).toEqual([false]);
+  });
+});
+
 describe("tracesPlugin's activation", () => {
-  it.each(["overview-observability", "page", "nav"])(
+  it.each(["page", "nav"])(
     "turns %s off while the observability module is off, so nothing calls it",
     (id) => {
       const contribution = tracesPlugin.contributions.find((c) => c.id === id);

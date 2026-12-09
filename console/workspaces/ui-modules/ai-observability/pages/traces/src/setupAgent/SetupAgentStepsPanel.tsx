@@ -22,6 +22,7 @@ import { AlertTriangle } from "@wso2/oxygen-ui-icons-react";
 import { StateNotice, TextInput } from "@agent-management-platform/views";
 import { SetupStep, type SetupAgentStepsPanelProps } from "@agent-management-platform/shared-component";
 import { useAgentSetup } from "@agent-management-platform/api-client";
+import { NoTracesNotice } from "../subComponents/NoTracesNotice";
 
 type Language = "python" | "other";
 
@@ -42,6 +43,8 @@ export const SetupAgentStepsPanel = ({ apiKey, firstStep }: SetupAgentStepsPanel
   const endpointLoading = !setup && !setupError && (
     <Skeleton variant="rounded" height={112} data-testid="setup-endpoint-loading" />
   );
+
+  if (setup && setup.status !== "on") return <NoTracesNotice compact status={setup.status} />;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 3, width: "100%" }}>

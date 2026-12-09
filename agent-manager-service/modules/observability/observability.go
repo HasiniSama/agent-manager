@@ -15,7 +15,7 @@
 // under the License.
 
 // Package observability is an installable module for an organization's
-// traces. Their content is served by observability-query, outside amp.
+// traces. Their content is served by amp-observer, outside amp.
 package observability
 
 import (
@@ -33,9 +33,13 @@ const (
 	// Name is the module's name.
 	Name = "observability"
 	// PermTracesRead lets a caller read the organization's traces.
-	PermTracesRead = "traces-read"
+	PermTracesRead = "trace:read"
+	// PermSetup lets an admin set up observability and turn it on and off.
+	PermSetup = "observability_setup:update"
 	// TracesRead is PermTracesRead's full name, as the host names it.
-	TracesRead = "observability:traces-read"
+	TracesRead = "observability:trace:read"
+	// SetupUpdate is PermSetup's full name.
+	SetupUpdate = "observability:observability_setup:update"
 )
 
 func init() {
@@ -61,40 +65,44 @@ func (module) Manifest() modkit.Manifest {
 		CoreAPI:     modkit.CoreAPIVersion,
 		Permissions: []modkit.Permission{
 			{Name: PermTracesRead, DisplayName: "Read Traces", Description: "Read the organization's traces"},
+			{Name: PermSetup, DisplayName: "Set Up Observability", Description: "Set up observability, change its address, and turn it on or off"},
 		},
+		AuditActions: []modkit.AuditAction{{
+			Name: PermSetup, Severity: "warning", Description: "Observability set up, its address changed, or turned on or off",
+			Details: map[string]string{"publicUrl": "url", "enabled": "flag"},
+		}},
 		RoleGrants: map[string][]string{
-			"Agent Manager Admin": {PermTracesRead},
+			"Agent Manager Admin": {PermTracesRead, PermSetup},
 			"Developer":           {PermTracesRead},
 			"AI Lead":             {PermTracesRead},
 			"Platform Engineer":   {PermTracesRead},
 		},
-		AuditActions: auditActions,
 		UI: &modkit.UI{Pages: []modkit.Page{
 			{ID: "ai-observability/traces", Permission: PermTracesRead},
+			{ID: "ai-observability/observability", Permission: PermSetup},
 		}},
 		Workloads: workloads,
 		Settings:  controlSettings,
 	}
 }
 
-// QueryWorkload is observability-query, the data plane's query service.
+// QueryWorkload is amp-observer, by its old name, which its credentials hold.
 const QueryWorkload = "observability-query"
 
-// workloads is observability-query, the only data-plane container that
-// heartbeats. It is required: the module is degraded while none is connected.
-// The collector sends no heartbeat, so it isn't a workload.
+// workloads is amp-observer, the only data-plane container that heartbeats. It
+// isn't required: an installation may not have set observability up. The
+// collector sends no heartbeat, so it isn't a workload.
 var workloads = []modkit.WorkloadSpec{
 	{
-		Name: QueryWorkload, Kind: modkit.WorkloadService, Trusted: true, Required: true,
-		Scopes:    []string{obsproto.ScopeTracesDelete, obsproto.ScopeHealthReport, obsproto.ScopeKeysRead},
+		Name: QueryWorkload, Kind: modkit.WorkloadService, Trusted: true,
+		Scopes:    []string{obsproto.ScopeTracesDelete, obsproto.ScopeHealthReport},
 		Protocols: []string{obsproto.Protocol},
 		Endpoints: []modkit.Endpoint{
 			{Name: obsproto.EndpointLease, Path: obsproto.PathLease},
 			{Name: obsproto.EndpointDone, Path: obsproto.PathDone},
 			{Name: obsproto.EndpointReport, Path: obsproto.PathReport},
-			{Name: obsproto.EndpointKeys, Path: obsproto.PathKeys},
 		},
-		Description: "Serves trace content to read tokens, deletes a deleted agent's spans, reports the trace store's health and keeps the keys file the collector reads; the only holder of the store's reader and cleaner logins",
+		Description: "Serves traces, deletes a deleted agent's spans, reports the trace store's health and keeps the keys file the collector reads; the only holder of the store's reader and cleaner logins",
 	},
 }
 
@@ -118,23 +126,28 @@ func (module) OpenAPI() []byte { return openAPI }
 
 func (module) Activate(_ context.Context, rt modkit.Runtime) error {
 	warnStoreSettings(rt.Config, rt.Logger())
-	setup, err := agentSetup(rt.Config)
+	configured, err := configuredAddresses(rt.Config)
 	if err != nil {
 		return err
 	}
-	observabilityControlRoutes(rt, setup)
+	creds := credentials{db: rt.DB, log: rt.Logger(), issuer: rt}
+	conn := connection{db: rt.DB, log: rt.Logger(), creds: creds, configured: configured, image: rt.Config("image")}
+	observabilityControlRoutes(rt, conn)
 	d := deletes{db: rt.DB, log: rt.Logger()}
 	rt.Subscribe(modkit.EventAgentDeleted, d.agentDeleted)
-	rt.HandleInternal(http.MethodPost, obsproto.PathLease, obsproto.ScopeTracesDelete, d.lease)
-	rt.HandleInternal(http.MethodPost, obsproto.PathDone, obsproto.ScopeTracesDelete, d.done)
-	rt.HandleInternal(http.MethodPost, obsproto.PathReport, obsproto.ScopeHealthReport, reports{db: rt.DB, log: rt.Logger()}.report)
-	rt.HandleInternal(http.MethodPost, obsproto.PathKeys, obsproto.ScopeKeysRead, publicKeys{keys: rt.PublicKeys, log: rt.Logger()}.serve)
+	rt.HandleInternal(http.MethodPost, obsproto.PathLease, obsproto.ScopeTracesDelete, creds.observerOnly(d.lease))
+	rt.HandleInternal(http.MethodPost, obsproto.PathDone, obsproto.ScopeTracesDelete, creds.observerOnly(d.done))
+	rt.HandleInternal(http.MethodPost, obsproto.PathReport, obsproto.ScopeHealthReport, creds.observerOnly(reports{db: rt.DB, log: rt.Logger(), off: conn.off}.report))
+	rt.HandleInternal(http.MethodPost, obsproto.PathCredential, obsproto.ScopeCredentialIssue, creds.selfIssue)
+	if path := rt.Config("setup-token-file"); path != "" {
+		rt.Go("setup-token", func(ctx context.Context) error { return creds.keepSetupToken(ctx, path) })
+	}
 	return nil
 }
 
 var _ modkit.HealthReporter = module{}
 
-// Health is observability-query's newest report of the trace store; amp
+// Health is amp-observer's newest report of the trace store; amp
 // itself never reads the store.
 func (module) Health(ctx context.Context, rt modkit.Runtime) map[string]any {
 	return reports{db: rt.DB, log: rt.Logger()}.health(ctx, time.Now())

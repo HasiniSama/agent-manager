@@ -175,6 +175,27 @@ export const rootRouteMap: AppRoute = {
                         },
                     },
                 },
+                observability: {
+                    path: 'observability',
+                    index: true,
+                    children: {
+                        setup: {
+                            path: 'setup',
+                            index: true,
+                            children: {},
+                        },
+                        reconfigure: {
+                            path: 'reconfigure',
+                            index: true,
+                            children: {},
+                        },
+                        edit: {
+                            path: 'edit',
+                            index: true,
+                            children: {},
+                        },
+                    },
+                },
                 subscriptionPlans: {
                     path: 'subscription-plans',
                     index: true,

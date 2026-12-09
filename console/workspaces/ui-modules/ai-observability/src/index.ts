@@ -26,6 +26,7 @@ import {
   PLUGIN_API_VERSION,
   type UIModuleManifest,
 } from "@agent-management-platform/types";
+import { observabilityPlugin } from "@agent-management-platform/observability/plugin";
 import { tracesPlugin } from "@agent-management-platform/traces/plugin";
 
 export const aiObservabilityModule: UIModuleManifest = {
@@ -36,32 +37,12 @@ export const aiObservabilityModule: UIModuleManifest = {
   installation: {
     steps: [
       {
-        title: "Add your ClickHouse address",
+        title: "Set up observability",
         description:
-          "In the release bundle's standalone folder, open .env, find this line and put your " +
-          "ClickHouse's address after the =. Edit the line that's already there: a new one at " +
-          "the end of the file doesn't work.",
-        command: "MODULE_OBSERVABILITY_CLICKHOUSE_URL=https://clickhouse.example.com:8443",
-      },
-      {
-        title: "Create the ClickHouse logins",
-        description:
-          "Once, as your ClickHouse's admin. The first command makes a SQL file with no passwords " +
-          "in it, and the second runs it. The logins work only from private network addresses: if " +
-          "your ClickHouse is outside your network, change the HOST lists in the file before you " +
-          "run it (Real installs in docs/amp-lite/observability.md).",
-        command: [
-          "docker compose run --rm observability-init sql > observability-setup.sql",
-          "clickhouse-client --host clickhouse.example.com --secure --user <admin> --ask-password " +
-            "--multiquery < observability-setup.sql",
-        ].join("\n"),
-      },
-      {
-        title: "Start it",
-        description: "Then sign out and sign in again to see your agents' traces.",
-        command: "docker compose up -d --wait",
+          "An admin opens Observability in the console and follows its steps. Agents' traces go " +
+          "to your own ClickHouse.",
       },
     ],
   },
-  plugins: [tracesPlugin],
+  plugins: [observabilityPlugin, tracesPlugin],
 };

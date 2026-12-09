@@ -21,16 +21,22 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/obsproto"
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/query/querytest"
 )
 
@@ -52,21 +58,47 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-// keysSession is a fake core and its session, logging into the returned buffer.
-func keysSession(t *testing.T) (*fakeCore, *Session, *lockedBuffer) {
-	t.Helper()
-	f, s, _ := newFakeCore(t)
-	logs := &lockedBuffer{}
-	s.log = slog.New(slog.NewJSONHandler(logs, nil))
-	return f, s, logs
+// keyServer serves a key set, as amp-api serves its public keys.
+type keyServer struct {
+	*httptest.Server
+	downloads atomic.Int32
+
+	mu     sync.Mutex
+	status int
+	body   []byte
 }
 
-// serve sets what the fake core's keys endpoint answers and, when not nil,
-// the endpoints its heartbeat names.
-func (f *fakeCore) serve(keys []byte, endpoints map[string]string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.keys, f.endpoints = keys, endpoints
+func newKeyServer(t *testing.T, body []byte) *keyServer {
+	t.Helper()
+	k := &keyServer{status: http.StatusOK, body: body}
+	k.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		k.downloads.Add(1)
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" {
+			t.Errorf("%s with Authorization %q, want a GET with no credential", r.Method, r.Header.Get("Authorization"))
+		}
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		if k.status == http.StatusFound {
+			w.Header().Set("Location", k.URL+"/elsewhere")
+		}
+		w.WriteHeader(k.status)
+		_, _ = w.Write(k.body)
+	}))
+	t.Cleanup(k.Close)
+	return k
+}
+
+// answer sets what the key server answers.
+func (k *keyServer) answer(status int, body []byte) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.status, k.body = status, body
+}
+
+// jsonLog logs into the returned buffer.
+func jsonLog() (*slog.Logger, *lockedBuffer) {
+	logs := &lockedBuffer{}
+	return slog.New(slog.NewJSONHandler(logs, nil)), logs
 }
 
 // readFile is the file at path, failing the test if it can't be read.
@@ -79,45 +111,31 @@ func readFile(t *testing.T, path string) []byte {
 	return b
 }
 
-// newKeyFetcher is a key fetcher for s into keys.
-func newKeyFetcher(t *testing.T, s *Session, keys *Keys) *KeyFetcher {
-	t.Helper()
-	kf, err := NewKeyFetcher(s, keys, s.log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return kf
-}
-
-// verifies reports whether keys accept a read token signed by s.
+// verifies reports whether keys accept a user token signed by s.
 func verifies(t *testing.T, keys *Keys, s querytest.Signer) bool {
 	t.Helper()
-	_, err := keys.verify(s.Sign(t, readToken("acme", "shop", "bot")), testNow)
+	_, err := fileLogin(keys).verify(userToken(t, s, "acme"), testNow)
 	return err == nil
 }
 
 // TestKeyFetchReplacesTheKeysFile: a new key set replaces the file by rename,
-// as served and mode 0644, and the keys in use; the same set again leaves
+// mode 0644, and the keys in use; the same keys again, in any order, leave
 // the file alone.
 func TestKeyFetchReplacesTheKeysFile(t *testing.T) {
 	old, rotated := querytest.NewSigner(t, "k1"), querytest.NewSigner(t, "k2")
-	f, s, logs := keysSession(t)
+	core := newKeyServer(t, querytest.KeySet(t, rotated, old))
+	log, logs := jsonLog()
 	keys, path := loadKeys(t, old)
 	ctx := context.Background()
-	if err := s.beat(ctx); err != nil {
-		t.Fatal(err)
-	}
-	kf := newKeyFetcher(t, s, keys)
-	served := querytest.KeySet(t, old, rotated)
-	f.serve(served, nil)
+	kf := newKeyFetcher("amp-api", core.URL, keysInterval, keys, log)
 	before, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	kf.Fetch(ctx)
-	if got := readFile(t, path); !bytes.Equal(got, served) {
-		t.Errorf("keys file = %s, want the set as served", got)
+	if got, want := readFile(t, path), querytest.KeySet(t, old, rotated); !sameJSON(t, got, want) {
+		t.Errorf("keys file = %s, want amp-api's keys sorted by kid: %s", got, want)
 	}
 	after, err := os.Stat(path)
 	if err != nil {
@@ -136,6 +154,7 @@ func TestKeyFetchReplacesTheKeysFile(t *testing.T) {
 		t.Error("the rotated key isn't in use")
 	}
 
+	core.answer(http.StatusOK, querytest.KeySet(t, old, rotated))
 	fetched := time.Now().Add(time.Hour)
 	kf.now = func() time.Time { return fetched }
 	kf.Fetch(ctx)
@@ -144,61 +163,71 @@ func TestKeyFetchReplacesTheKeysFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !os.SameFile(after, again) || !again.ModTime().Equal(after.ModTime()) {
-		t.Error("the same key set rewrote the keys file")
+		t.Error("the same keys in another order rewrote the keys file")
 	}
 	if !keys.checkedAt().Equal(fetched) {
-		t.Errorf("checked at %v, want the unchanged fetch's time %v", keys.checkedAt(), fetched)
+		t.Errorf("checked at %v, want the unchanged download's time %v", keys.checkedAt(), fetched)
 	}
 	if n := strings.Count(logs.String(), "wrote amp-api's public keys to the keys file"); n != 1 {
 		t.Errorf("logged %d writes, want 1:\n%s", n, logs.String())
 	}
 }
 
+// sameJSON reports whether a and b hold the same JSON.
+func sameJSON(t *testing.T, a, b []byte) bool {
+	t.Helper()
+	var x, y any
+	if err := errors.Join(json.Unmarshal(a, &x), json.Unmarshal(b, &y)); err != nil {
+		t.Fatal(err)
+	}
+	return reflect.DeepEqual(x, y)
+}
+
 // TestKeyFetchKeepsTheLastGoodKeys: each kind of failure keeps the file and
 // the keys in use, and is logged once however often it repeats; the next good
-// fetch is logged once too.
+// download is logged once too.
 func TestKeyFetchKeepsTheLastGoodKeys(t *testing.T) {
 	old, rotated := querytest.NewSigner(t, "k1"), querytest.NewSigner(t, "k2")
 	small, err := rsa.GenerateKey(rand.Reader, 1024)
 	if err != nil {
 		t.Fatal(err)
 	}
+	served := querytest.KeySet(t, old, rotated)
+	const failed, invalid = "downloading amp-api's public keys failed", "hold no good key set"
 	for name, tc := range map[string]struct {
-		breakIt func(t *testing.T, f *fakeCore, keys *Keys, served []byte)
+		status  int
+		body    []byte
+		breakIt func(f *KeyFetcher)
 		want    string
 	}{
-		"a 401 with no code": {func(_ *testing.T, f *fakeCore, _ *Keys, _ []byte) { f.set(http.StatusOK, http.StatusUnauthorized) }, "amp-api refused the public key fetch"},
-		"an older amp-api": {func(_ *testing.T, f *fakeCore, _ *Keys, served []byte) {
-			f.serve(served, map[string]string{obsproto.EndpointReport: f.srv.URL + "/report"})
-		}, "upgrade amp-api"},
-		"amp-api unreachable": {func(_ *testing.T, f *fakeCore, _ *Keys, served []byte) {
-			f.serve(served, map[string]string{obsproto.EndpointKeys: "https://127.0.0.1:1/keys"})
-		}, "fetching amp-api's public keys failed"},
-		"an error answer": {func(_ *testing.T, f *fakeCore, _ *Keys, _ []byte) {
-			f.set(http.StatusOK, http.StatusServiceUnavailable)
-		}, "fetching amp-api's public keys failed"},
-		"not JSON": {func(_ *testing.T, f *fakeCore, _ *Keys, _ []byte) { f.serve([]byte("secret-body"), nil) }, "fetching amp-api's public keys failed"},
-		"no key":   {func(_ *testing.T, f *fakeCore, _ *Keys, _ []byte) { f.serve([]byte(`{"keys":[]}`), nil) }, "hold no good key set"},
-		"a 1024-bit key": {func(t *testing.T, f *fakeCore, _ *Keys, _ []byte) {
-			f.serve(querytest.KeySet(t, querytest.Signer{Kid: "k2", Key: small}), nil)
-		}, "hold no good key set"},
+		"amp-api unreachable": {breakIt: func(f *KeyFetcher) { f.url = "http://127.0.0.1:1/jwks.json" }, want: failed},
+		"an error answer":     {status: http.StatusServiceUnavailable, body: served, want: failed},
+		"a redirect":          {status: http.StatusFound, body: served, want: failed},
+		"over 1 MiB":          {body: append(slices.Clone(served), bytes.Repeat([]byte(" "), maxKeySetBytes)...), want: failed},
+		"not JSON":            {body: []byte("secret-body"), want: invalid},
+		"cut short":           {body: served[:len(served)/2], want: invalid},
+		"no key":              {body: []byte(`{"keys":[]}`), want: invalid},
+		"a 1024-bit key":      {body: querytest.KeySet(t, querytest.Signer{Kid: "k2", Key: small}), want: invalid},
 		// A file where the keys folder should be can't be written, even by root.
-		"an unwritable folder": {func(_ *testing.T, _ *fakeCore, keys *Keys, _ []byte) {
-			keys.path = filepath.Join(keys.path, "jwks.json")
-		}, "writing the keys file failed"},
+		"an unwritable folder": {body: served, breakIt: func(f *KeyFetcher) {
+			f.keys.path = filepath.Join(f.keys.path, "jwks.json")
+		}, want: "writing the keys file failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, s, logs := keysSession(t)
+			core := newKeyServer(t, tc.body)
+			if tc.status != 0 {
+				core.answer(tc.status, tc.body)
+			}
+			log, logs := jsonLog()
 			keys, path := loadKeys(t, old)
 			good := readFile(t, path)
 			checked := keys.checkedAt()
-			kf := newKeyFetcher(t, s, keys)
+			kf := newKeyFetcher("amp-api", core.URL, keysInterval, keys, log)
+			if tc.breakIt != nil {
+				tc.breakIt(kf)
+			}
 			ctx := context.Background()
-			served := querytest.KeySet(t, old, rotated)
-			f.serve(served, nil)
-			tc.breakIt(t, f, keys, served)
 			for range 3 {
-				_ = s.beat(ctx)
 				kf.Fetch(ctx)
 			}
 			if got := readFile(t, path); !bytes.Equal(got, good) {
@@ -208,7 +237,7 @@ func TestKeyFetchKeepsTheLastGoodKeys(t *testing.T) {
 				t.Error("the keys in use changed")
 			}
 			if !keys.checkedAt().Equal(checked) {
-				t.Error("a failed fetch counted as a good one")
+				t.Error("a failed download counted as a good one")
 			}
 			if n := strings.Count(logs.String(), tc.want); n != 1 {
 				t.Errorf("logged %q %d times, want once:\n%s", tc.want, n, logs.String())
@@ -216,103 +245,188 @@ func TestKeyFetchKeepsTheLastGoodKeys(t *testing.T) {
 			if strings.Contains(logs.String(), "secret-body") {
 				t.Error("logged what amp-api answered")
 			}
+			if n := core.downloads.Load(); n > 3 {
+				t.Errorf("%d requests for 3 downloads; a redirect was followed", n)
+			}
 
-			f.set(http.StatusOK, http.StatusOK)
-			f.serve(served, nil)
-			keys.path = path
+			core.answer(http.StatusOK, served)
+			kf.url, keys.path = core.URL, path
 			for range 2 {
-				if err := s.beat(ctx); err != nil {
-					t.Fatal(err)
-				}
 				kf.Fetch(ctx)
 			}
-			if !verifies(t, keys, rotated) || !bytes.Equal(readFile(t, path), served) {
-				t.Error("a good fetch after the failure didn't replace the keys")
+			if !verifies(t, keys, rotated) || !sameJSON(t, readFile(t, path), served) {
+				t.Error("a good download after the failure didn't replace the keys")
 			}
-			if n := strings.Count(logs.String(), "fetching amp-api's public keys again"); n != 1 {
+			if n := strings.Count(logs.String(), "downloading amp-api's public keys again"); n != 1 {
 				t.Errorf("logged the recovery %d times, want once:\n%s", n, logs.String())
 			}
 		})
 	}
 }
 
+// TestKeyFetchChecksTheCertificate: keys from an https server with an
+// untrusted certificate are refused.
+func TestKeyFetchChecksTheCertificate(t *testing.T) {
+	signer := querytest.NewSigner(t, "k1")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(querytest.KeySet(t, signer))
+	}))
+	t.Cleanup(srv.Close)
+	log, logs := jsonLog()
+	keys := NewKeys(filepath.Join(t.TempDir(), "jwks.json"))
+	newKeyFetcher("amp-api", srv.URL, keysInterval, keys, log).Fetch(context.Background())
+	if _, ok := keys.key("k1"); ok || !strings.Contains(logs.String(), "certificate") {
+		t.Errorf("keys from an untrusted server were kept, or the certificate wasn't blamed:\n%s", logs.String())
+	}
+}
+
+// TestUnknownKeyIDsDownloadNothing: tokens with made-up key IDs are refused
+// from memory, without a download.
+func TestUnknownKeyIDsDownloadNothing(t *testing.T) {
+	signer := querytest.NewSigner(t, "k1")
+	core := newKeyServer(t, querytest.KeySet(t, signer))
+	log, _ := jsonLog()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	keys, ok := StartKeys(ctx, core.URL, filepath.Join(t.TempDir(), "jwks.json"), nil, log)
+	if !ok {
+		t.Fatal("no keys")
+	}
+	for i := range 100 {
+		made := signer
+		made.Kid = fmt.Sprint("made-up-", i)
+		if verifies(t, keys, made) {
+			t.Fatalf("a token with key ID %s was accepted", made.Kid)
+		}
+	}
+	if n := core.downloads.Load(); n != 1 {
+		t.Errorf("%d downloads, want only the one at start", n)
+	}
+}
+
 // TestStartServesAtOnceFromAGoodFile: with amp-api down, a good keys file is
 // enough to serve, and stays as it was.
 func TestStartServesAtOnceFromAGoodFile(t *testing.T) {
-	core := querytest.NewSigner(t, "k1")
-	f, s, _ := keysSession(t)
-	f.srv.Close()
-	_, path := loadKeys(t, core)
+	signer := querytest.NewSigner(t, "k1")
+	_, path := loadKeys(t, signer)
 	good := readFile(t, path)
-	ctx, cancel := context.WithCancel(context.Background())
+	log, _ := jsonLog()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	done := make(chan *Keys, 1)
-	go func() {
-		keys, _ := s.Start(ctx, path)
-		done <- keys
-	}()
-	select {
-	case keys := <-done:
-		if keys == nil || !verifies(t, keys, core) {
-			t.Fatal("the file's keys aren't in use")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Start waited for amp-api with a good keys file")
+	keys, ok := StartKeys(ctx, "http://127.0.0.1:1/jwks.json", path, nil, log)
+	if !ok {
+		t.Fatal("StartKeys waited for amp-api with a good keys file")
+	}
+	if !verifies(t, keys, signer) {
+		t.Error("the file's keys aren't in use")
 	}
 	if !bytes.Equal(readFile(t, path), good) {
 		t.Error("the keys file changed")
 	}
 }
 
-// TestStartWaitsForTheFirstGoodKeys: with no keys file, while amp-api fails,
-// Start returns only once amp-api's keys are fetched into it, and not at all
-// if ctx ends first.
+// TestStartWaitsForTheFirstGoodKeys: with no keys file, StartKeys returns only
+// once amp-api's keys are downloaded into it, and not at all if ctx ends first.
 func TestStartWaitsForTheFirstGoodKeys(t *testing.T) {
-	core := querytest.NewSigner(t, "k1")
-	f, s, logs := keysSession(t)
-	f.set(http.StatusServiceUnavailable, http.StatusOK)
-	served := querytest.KeySet(t, core)
-	f.serve(served, nil)
+	signer := querytest.NewSigner(t, "k1")
+	core := newKeyServer(t, querytest.KeySet(t, signer))
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		<-release
+		_, _ = w.Write(core.body)
+	}))
+	t.Cleanup(slow.Close)
+	log, logs := jsonLog()
 	path := filepath.Join(t.TempDir(), "jwks.json")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan *Keys, 1)
 	go func() {
-		keys, _ := s.Start(ctx, path)
+		keys, _ := StartKeys(ctx, slow.URL, path, nil, log)
 		done <- keys
 	}()
 	select {
 	case <-done:
-		t.Fatal("Start returned with no keys")
+		t.Fatal("StartKeys returned with no keys")
 	case <-time.After(300 * time.Millisecond):
-	}
-	if _, err := os.Stat(path); err == nil {
-		t.Fatal("a keys file was written while amp-api failed")
 	}
 	if !strings.Contains(logs.String(), "waiting for amp-api's public keys before serving") {
 		t.Errorf("no line saying it waits:\n%s", logs.String())
 	}
 
-	f.set(http.StatusOK, http.StatusOK)
+	close(release)
 	select {
 	case keys := <-done:
-		if keys == nil || !verifies(t, keys, core) {
-			t.Fatal("the fetched keys aren't in use")
+		if keys == nil || !verifies(t, keys, signer) {
+			t.Fatal("the downloaded keys aren't in use")
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("Start didn't return once amp-api answered")
-	}
-	if got := readFile(t, path); !bytes.Equal(got, served) {
-		t.Errorf("keys file = %s, want the set as served", got)
+		t.Fatal("StartKeys didn't return once amp-api answered")
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
 		t.Errorf("keys file: %v, %v; want mode 0644", info, err)
 	}
 
-	_, s2, _ := keysSession(t)
-	ctx2, cancel2 := context.WithCancel(context.Background())
+	ended, cancel2 := context.WithCancel(context.Background())
 	cancel2()
-	if keys, err := s2.Start(ctx2, filepath.Join(t.TempDir(), "jwks.json")); err == nil || keys != nil {
-		t.Error("Start with ctx ended succeeded, want an error")
+	if keys, ok := StartKeys(ended, core.URL, filepath.Join(t.TempDir(), "jwks.json"), nil, log); ok || keys != nil {
+		t.Error("StartKeys with ctx ended = ok, want not")
+	}
+}
+
+// TestAFailedDownloadIsTriedAgainSooner: an identity provider that isn't up yet
+// doesn't cost a whole interval.
+func TestAFailedDownloadIsTriedAgainSooner(t *testing.T) {
+	idp := newKeyServer(t, nil)
+	idp.answer(http.StatusServiceUnavailable, nil)
+	log, logs := jsonLog()
+	keys := NewKeys("")
+	f := newKeyFetcher("the identity provider", idp.URL, time.Hour, keys, log)
+	if f.retry != 10*time.Second {
+		t.Errorf("retry after %v, want 10s", f.retry)
+	}
+	f.retry = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go f.Run(ctx)
+	for deadline := time.Now().Add(5 * time.Second); idp.downloads.Load() < 3; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d downloads, want more after a failed one", idp.downloads.Load())
+		}
+	}
+	idp.answer(http.StatusOK, querytest.KeySet(t, querytest.NewSigner(t, "idp-1")))
+	select {
+	case <-keys.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the identity provider's keys never arrived")
+	}
+	if n := strings.Count(logs.String(), "failed"); n != 1 {
+		t.Errorf("the failure was logged %d times, want once:\n%s", n, logs.String())
+	}
+}
+
+// TestUserKeysStayInMemory: an identity provider's keys are downloaded without
+// a keys file; until they arrive every token is refused as unchecked.
+func TestUserKeysStayInMemory(t *testing.T) {
+	idp := querytest.NewSigner(t, "idp-1")
+	if _, err := fileLogin(NewKeys("")).verify(userToken(t, idp, "acme"), testNow); !errors.Is(err, errNoKeys) {
+		t.Errorf("a token before any keys: %v, want errNoKeys", err)
+	}
+	srv := newKeyServer(t, querytest.KeySet(t, idp))
+	t.Chdir(t.TempDir())
+	log, logs := jsonLog()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	keys := StartUserKeys(ctx, srv.URL, log)
+	select {
+	case <-keys.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the identity provider's keys never arrived")
+	}
+	if !verifies(t, keys, idp) || verifies(t, keys, querytest.NewSigner(t, "k1")) {
+		t.Error("the keys in use aren't the identity provider's")
+	}
+	if files, err := os.ReadDir("."); err != nil || len(files) != 0 || logs.String() != "" {
+		t.Errorf("files %v, %v and logs %q, want none", files, err, logs.String())
 	}
 }

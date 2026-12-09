@@ -76,6 +76,8 @@ export interface FeatureAccessConfig {
   subscription_plan_update: boolean;
   /** Deprecate subscription plans (a soft delete; the plan-delete scope). */
   subscription_plan_delete: boolean;
+  /** Set up observability, and turn it on or off. */
+  observability_setup: boolean;
   evaluator_read: boolean;
   evaluator_write: boolean;
   monitor_read: boolean;

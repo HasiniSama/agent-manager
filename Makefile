@@ -77,17 +77,17 @@ include tools.mk
 # swaps the API image for a hot-reloading source build and leaves the console
 # to `make console`.
 STACK_DIR   := deployments/standalone
-# So a ClickHouse URL in .env starts the observability data plane in the
+STACK       := docker compose --project-directory $(STACK_DIR) -f $(STACK_DIR)/docker-compose.yml -f $(STACK_DIR)/docker-compose.build.yml
+# A blank URL, so one in .env starts the observability data plane in the
 # -observability targets only.
-export COMPOSE_PROFILES :=
-COMPOSE     := docker compose --project-directory $(STACK_DIR) -f $(STACK_DIR)/docker-compose.yml -f $(STACK_DIR)/docker-compose.build.yml
+COMPOSE     := MODULE_OBSERVABILITY_CLICKHOUSE_URL= $(STACK)
 DEV_COMPOSE := $(COMPOSE) -f $(STACK_DIR)/docker-compose.dev.yml
 # amp-core: the core binary without modules (no AI Gateway), as its own
 # Compose project so its data never mixes with the full stack's. It uses the
 # same ports, so run one of the two at a time.
 CORE_COMPOSE := $(COMPOSE) -f $(STACK_DIR)/docker-compose.core.yml -p amp-lite-core
 # The observability data plane (docker-compose.observability.yml, which
-# docker-compose.yml includes, in the observability profile), with
+# docker-compose.yml includes when the ClickHouse URL is set), with
 # docker-compose.observability-build.yml, which builds its image from the
 # checkout, and the bundled ClickHouse
 # (docker-compose.observability-clickhouse.yml, development only) unless .env
@@ -99,11 +99,11 @@ OBS_STORE_URL   := $(strip $(if $(filter undefined,$(origin MODULE_OBSERVABILITY
 OBS_PLANE_FILES := -f $(STACK_DIR)/docker-compose.observability-build.yml
 OBS_ALL_FILES   := $(OBS_PLANE_FILES) -f $(STACK_DIR)/docker-compose.observability-clickhouse.yml
 OBS_FILE        := $(if $(OBS_STORE_URL),$(OBS_PLANE_FILES),$(OBS_ALL_FILES))
-OBS_PROFILES    := --profile observability
-# The data plane's containers, which make up and make dev-up remove.
-OBS_SERVICES    := otel-collector observability-query observability-init observability-migrate observability-credential
-OBS_COMPOSE     := $(COMPOSE) $(OBS_FILE) $(OBS_PROFILES)
-DEV_OBS_COMPOSE := $(COMPOSE) $(OBS_FILE) -f $(STACK_DIR)/docker-compose.dev.yml $(OBS_PROFILES)
+BUNDLED_URL     := MODULE_OBSERVABILITY_CLICKHOUSE_URL=http://clickhouse:8123
+OBS_COMPOSE     := $(if $(OBS_STORE_URL),MODULE_OBSERVABILITY_CLICKHOUSE_URL='$(OBS_STORE_URL)',$(BUNDLED_URL)) $(STACK) $(OBS_FILE)
+DEV_OBS_COMPOSE := $(OBS_COMPOSE) -f $(STACK_DIR)/docker-compose.dev.yml
+# The stop targets name every file, so they stop the data plane too.
+ALL_COMPOSE     := $(BUNDLED_URL) $(STACK) $(OBS_ALL_FILES)
 # Refuses a STORE other than own or bundled (the default), and STORE=own
 # with no URL, in the targets that read it only.
 define check-store
@@ -113,23 +113,6 @@ define check-store
 	@if [ "$(STORE)" = bundled ] && [ -n "$(OBS_STORE_URL)" ]; then \
 		echo "❌ STORE=bundled, but $(STACK_DIR)/.env or the environment names your own ClickHouse; unset MODULE_OBSERVABILITY_CLICKHOUSE_URL" >&2; exit 1; fi
 endef
-# amp-api's amp CLI: the release image's, and in dev the binary air builds,
-# run as the service's user.
-AMP_CLI     := amp
-DEV_AMP_CLI := su-exec 1000:1000 ./tmp/agent-manager-service
-# The stop targets name the observability profile, and the full stack's also
-# name its overlays, so they stop the observability data plane too.
-ALL_PROFILES := --profile observability
-
-# Prints one line when the observability module is active but no
-# observability-query is connected. $(1) is the compose command, $(2)
-# amp-api's amp CLI, $(3) the target that runs one.
-define note-no-query
-	@if $(1) exec -T amp-api $(2) module health observability 2>/dev/null | grep -Eq '^observability +[a-z]+ +observability-query \(required\) +- '; then \
-		echo "ℹ️  The observability module is installed but no observability-query is connected, so no traces are read; make $(3) runs one"; \
-	fi
-endef
-
 # Complete setup
 setup: tools
 	@$(MAKE) dev-up
@@ -139,11 +122,9 @@ setup: tools
 # Full stack from images
 up:
 	@echo "🚀 Building images and starting AMP..."
-	@$(COMPOSE) rm -sf $(OBS_SERVICES)
 	@$(COMPOSE) up -d --build --wait --remove-orphans
-	$(call note-no-query,$(COMPOSE),$(AMP_CLI),up-observability)
 	@echo "✅ AMP is running"
-	@echo "   Console: http://localhost:9000 (sign in as admin; password: $(COMPOSE) exec amp-api amp secret show admin-password)"
+	@echo "   Console: http://localhost:9000 (sign in as admin / admin, unless amp.admin_password is set in amp.yaml)"
 	@echo "   API:     http://localhost:9000/api/v1"
 
 up-observability:
@@ -151,29 +132,29 @@ up-observability:
 	@echo "🚀 Building images and starting AMP with the observability data plane..."
 	@$(OBS_COMPOSE) up -d --build --wait --remove-orphans
 	@echo "✅ AMP is running with the observability data plane"
-	@echo "   Console: http://localhost:9000 (sign in as admin; password: $(COMPOSE) exec amp-api amp secret show admin-password)"
+	@echo "   Console: http://localhost:9000 (sign in as admin / admin, unless amp.admin_password is set in amp.yaml)"
 	@echo "   API:     http://localhost:9000/api/v1"
 
 down:
-	@$(COMPOSE) $(OBS_ALL_FILES) $(ALL_PROFILES) down
+	@$(ALL_COMPOSE) down
 
 logs:
 	@$(COMPOSE) logs -f
 
 reset:
-	@$(COMPOSE) $(OBS_ALL_FILES) $(ALL_PROFILES) down -v
+	@$(ALL_COMPOSE) down -v
 
 up-core:
 	@echo "🚀 Building the amp-core image and starting AMP core (no AI Gateway)..."
 	@$(CORE_COMPOSE) up -d --build --wait --remove-orphans
 	@echo "✅ AMP core is running"
-	@echo "   Console: http://localhost:9000 (sign in as admin; password: $(CORE_COMPOSE) exec amp-api amp secret show admin-password)"
+	@echo "   Console: http://localhost:9000 (sign in as admin / admin, unless amp.admin_password is set in amp.yaml)"
 
 down-core:
-	@$(CORE_COMPOSE) $(ALL_PROFILES) down
+	@$(CORE_COMPOSE) down
 
 reset-core:
-	@$(CORE_COMPOSE) $(ALL_PROFILES) down -v
+	@$(CORE_COMPOSE) down -v
 
 # Smoke checks against a running stack (scripts/smoke.sh).
 smoke:
@@ -227,12 +208,10 @@ setup-console-local-force:
 # running a stale toolchain. Cached layers keep the no-change case near-free.
 dev-up:
 	@echo "🚀 Starting Agent Manager (dev)..."
-	@$(DEV_COMPOSE) rm -sf $(OBS_SERVICES)
 	@$(DEV_COMPOSE) up -d --build --wait --remove-orphans
-	$(call note-no-query,$(DEV_COMPOSE),$(DEV_AMP_CLI),dev-up-observability)
 	@$(MAKE) console BACKGROUND=true
 	@echo "✅ Platform is running!"
-	@echo "   Console: http://localhost:3000 (sign in as admin; password: $(DEV_COMPOSE) exec amp-api cat /var/lib/agent-manager/secrets/admin-password)"
+	@echo "   Console: http://localhost:3000 (sign in as admin / admin, unless amp.admin_password is set in amp.yaml)"
 	@echo "   API:     http://localhost:9000"
 
 dev-up-observability:
@@ -241,12 +220,12 @@ dev-up-observability:
 	@$(DEV_OBS_COMPOSE) up -d --build --wait --remove-orphans
 	@$(MAKE) console BACKGROUND=true
 	@echo "✅ Platform is running with the observability data plane!"
-	@echo "   Console: http://localhost:3000 (sign in as admin; password: $(DEV_COMPOSE) exec amp-api cat /var/lib/agent-manager/secrets/admin-password)"
+	@echo "   Console: http://localhost:3000 (sign in as admin / admin, unless amp.admin_password is set in amp.yaml)"
 	@echo "   API:     http://localhost:9000"
 
 dev-down:
 	@echo "🛑 Stopping Agent Manager..."
-	@$(DEV_COMPOSE) $(OBS_ALL_FILES) $(ALL_PROFILES) down
+	@$(ALL_COMPOSE) -f $(STACK_DIR)/docker-compose.dev.yml down
 	@$(MAKE) stop-console
 	@echo "✅ Platform stopped"
 
@@ -258,7 +237,7 @@ dev-restart:
 
 dev-rebuild:
 	@echo "🧹 Stopping services..."
-	@$(DEV_COMPOSE) $(OBS_ALL_FILES) $(ALL_PROFILES) down
+	@$(ALL_COMPOSE) -f $(STACK_DIR)/docker-compose.dev.yml down
 	@echo "🔨 Rebuilding Docker images..."
 	@$(DEV_COMPOSE) build --no-cache
 	@$(MAKE) dev-up
@@ -429,4 +408,4 @@ security-test-live:
 # Cleanup
 teardown:
 	@$(MAKE) stop-console
-	@$(DEV_COMPOSE) $(OBS_ALL_FILES) $(ALL_PROFILES) down -v
+	@$(ALL_COMPOSE) -f $(STACK_DIR)/docker-compose.dev.yml down -v

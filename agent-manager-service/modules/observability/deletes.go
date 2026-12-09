@@ -32,7 +32,7 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/pkg/dbx"
 )
 
-// spanDeletesTable queues the span deletes observability-query runs.
+// spanDeletesTable queues the span deletes amp-observer runs.
 const spanDeletesTable = "mod_observability_span_deletes"
 
 // deleteLease is how long a leased delete is the leaseholder's; after it,
@@ -60,7 +60,7 @@ type spanDelete struct {
 func (spanDelete) TableName() string { return spanDeletesTable }
 
 // deletes queues a deleted agent's span delete and leases it to
-// observability-query, which deletes the spans and marks it done. amp never
+// amp-observer, which deletes the spans and marks it done. amp never
 // calls the data plane: the query service comes for the work.
 type deletes struct {
 	db  func() *gorm.DB
@@ -98,23 +98,11 @@ func (d deletes) agentDeleted(ctx context.Context, e modkit.Event) error {
 // isUUID reports whether s is a UUID in the 36-character form the core writes.
 func isUUID(s string) bool { return len(s) == 36 && uuid.Validate(s) == nil }
 
-// fromQueryService reports whether the caller is observability-query's
-// heartbeat token. A token minted with IssueToken, a read token among them,
-// names no workload.
-func fromQueryService(r *http.Request) bool {
-	wl, ok := modkit.WorkloadFrom(r.Context())
-	return ok && wl.Name == QueryWorkload
-}
-
 // lease serves POST /internal/deletes/lease: up to the asked number of
 // queued deletes no live lease holds, each under a new lease. The least
 // tried come first, then the oldest, so deletes that keep failing never hold
 // back the rest of the queue.
 func (d deletes) lease(w http.ResponseWriter, r *http.Request) {
-	if !fromQueryService(r) {
-		writeError(w, http.StatusForbidden, "only observability-query leases span deletes")
-		return
-	}
 	var req obsproto.LeaseRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxInternalBody)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "a JSON body with max is required")
@@ -158,10 +146,6 @@ func (d deletes) lease(w http.ResponseWriter, r *http.Request) {
 // queue if the caller's lease still holds it; otherwise 409, and whoever
 // holds it now repeats the delete.
 func (d deletes) done(w http.ResponseWriter, r *http.Request) {
-	if !fromQueryService(r) {
-		writeError(w, http.StatusForbidden, "only observability-query completes span deletes")
-		return
-	}
 	var req obsproto.DoneRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxInternalBody)).Decode(&req); err != nil || !isUUID(req.ID) || req.LeaseID == "" {
 		writeError(w, http.StatusBadRequest, "a JSON body with a span delete's id and its leaseId is required")

@@ -19,154 +19,152 @@ package query
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"maps"
 	"math/big"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
-
-	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/obsproto"
 )
 
-// fetchState is where the key fetches stand; the fetcher logs each change.
+const (
+	// keysInterval is how often amp-api's public keys are downloaded, and how
+	// soon any failed download is tried again.
+	keysInterval = 10 * time.Second
+	// userKeysInterval is how often an identity provider's are.
+	userKeysInterval = time.Minute
+	// keysTimeout bounds one download.
+	keysTimeout = 10 * time.Second
+	// maxKeySetBytes caps a downloaded key set.
+	maxKeySetBytes = 1 << 20
+)
+
+// fetchState is where the key downloads stand; the fetcher logs each change.
 type fetchState int
 
 const (
 	fetchGood fetchState = iota
-	fetchNoEndpoint
-	fetchRefused
 	fetchFailed
 	fetchInvalid
 	fetchUnwritable
 )
 
-const (
-	// refusalsToSwitch is how many module_inactive or invalid_credential
-	// answers in a row switch to the disabled key set.
-	refusalsToSwitch = 2
-	// disabledKid is the disabled key set's one key.
-	disabledKid = "observability-disabled"
-	// credentialFix mints observability-query's credential again.
-	credentialFix = "docker compose up -d observability-credential && docker compose restart observability-query"
-)
-
-// KeyFetcher keeps the keys file the collector and observability-query read
-// current with the core's public keys. While the core says the module is
-// off, or doesn't know observability-query's credential, it puts the disabled
-// key set in their place, so every token is refused.
+// KeyFetcher keeps keys current with the public keys at a URL.
 type KeyFetcher struct {
-	session  *Session
-	keys     *Keys
-	disabled keySet
-	log      *slog.Logger
-	now      func() time.Time
-	state    fetchState
-	// refusals counts the core's module_inactive and invalid_credential
-	// answers in a row.
-	refusals int
-	// off is the code that switched to the disabled key set, while in use.
-	off string
+	// whose names the keys in the log.
+	whose  string
+	url    string
+	every  time.Duration
+	retry  time.Duration
+	client *http.Client
+	keys   *Keys
+	// sw is whether observability is on, for the keys file; while it is off
+	// the keys are the disabled key set.
+	sw    *Switch
+	log   *slog.Logger
+	now   func() time.Time
+	state fetchState
 }
 
-// keySet is a JWK Set as written and as read.
-type keySet struct {
-	raw  []byte
-	keys map[string]*rsa.PublicKey
+// newKeyFetcher downloads the JWK Set at keysURL into keys. It checks an
+// https server's certificate and follows no redirect.
+func newKeyFetcher(whose, keysURL string, every time.Duration, keys *Keys, log *slog.Logger) *KeyFetcher {
+	client := &http.Client{
+		Timeout:       keysTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return &KeyFetcher{
+		whose: whose, url: keysURL, every: every, retry: keysInterval,
+		client: client, keys: keys, log: log, now: time.Now,
+	}
 }
 
-// NewKeyFetcher fetches the core's public keys through session into keys,
-// with a disabled key set made for it.
-func NewKeyFetcher(session *Session, keys *Keys, log *slog.Logger) (*KeyFetcher, error) {
-	disabled, err := newDisabledKeySet()
-	if err != nil {
-		return nil, err
+// CheckKeysURL refuses a URL keys can't be downloaded from.
+func CheckKeysURL(keysURL string) error {
+	u, err := url.Parse(keysURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return errors.New("must be an http or https URL with no login")
 	}
-	return &KeyFetcher{session: session, keys: keys, disabled: disabled, log: log, now: time.Now}, nil
+	return nil
 }
 
-// newDisabledKeySet is a JWK Set of one new RSA public key whose private key
-// is dropped at once, so it verifies no token.
-func newDisabledKeySet() (keySet, error) {
-	k, err := rsa.GenerateKey(rand.Reader, minKeyBits)
-	if err != nil {
-		return keySet{}, fmt.Errorf("the disabled key set: %w", err)
-	}
-	b64 := base64.RawURLEncoding.EncodeToString
-	raw, err := json.Marshal(map[string][]map[string]string{"keys": {{
-		"kty": "RSA", "kid": disabledKid, "use": "sig", "alg": "RS256",
-		"n": b64(k.N.Bytes()), "e": b64(big.NewInt(int64(k.E)).Bytes()),
-	}}})
-	if err != nil {
-		return keySet{}, fmt.Errorf("the disabled key set: %w", err)
-	}
-	keys, err := parseKeySet(raw)
-	if err != nil {
-		return keySet{}, fmt.Errorf("the disabled key set: %w", err)
-	}
-	return keySet{raw: raw, keys: keys}, nil
-}
-
-// Start runs the session until ctx ends, fetching the core's public keys
-// into the keys file at path after each heartbeat. It returns the keys once
-// they hold a set: at once from a good file, otherwise after the first good
-// fetch or the switch to the disabled key set, so a service with no keys
-// never listens. It fails when ctx ends first.
-func (s *Session) Start(ctx context.Context, path string) (*Keys, error) {
+// StartKeys downloads amp-api's public keys from keysURL into the keys file at
+// path until ctx ends, and puts the disabled key set there while sw is off. A
+// file that holds the disabled key set turns sw off. It returns the keys once
+// they hold a good set: at once from a good file, otherwise after the first
+// good download, so a service with no keys never listens. ok is false when ctx
+// ends first.
+func StartKeys(ctx context.Context, keysURL, path string, sw *Switch, log *slog.Logger) (keys *Keys, ok bool) {
 	keys, err := LoadKeys(path)
 	if err != nil {
-		s.log.Warn("observability-query: no good keys file yet; waiting for amp-api's public keys before serving", "error", err)
+		log.Warn("amp-observer: no good keys file yet; waiting for amp-api's public keys before serving", "error", err)
 		keys = NewKeys(path)
+	} else if _, off := keys.key(disabledKid); off {
+		sw.wasOff()
 	}
-	f, err := NewKeyFetcher(s, keys, s.log)
-	if err != nil {
-		return nil, err
-	}
-	go s.Run(ctx, f.AfterBeat)
+	f := newKeyFetcher("amp-api", keysURL, keysInterval, keys, log)
+	f.sw = sw
+	go f.Run(ctx)
 	select {
 	case <-keys.Ready():
-		return keys, nil
+		return keys, true
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, false
 	}
 }
 
-// AfterBeat counts a heartbeat's answer and, when the core answered with a
-// token, fetches its public keys. Run it from one goroutine.
-func (f *KeyFetcher) AfterBeat(ctx context.Context, err error) {
-	if ctx.Err() != nil {
-		return
-	}
-	f.tally(err)
-	if err == nil {
+// StartUserKeys downloads the identity provider's public keys from keysURL
+// until ctx ends, and keeps them in memory only.
+func StartUserKeys(ctx context.Context, keysURL string, log *slog.Logger) *Keys {
+	keys := NewKeys("")
+	go newKeyFetcher("the identity provider", keysURL, userKeysInterval, keys, log).Run(ctx)
+	return keys
+}
+
+// Run downloads the keys again and again until ctx ends, and at once when the
+// switch is turned. Nothing else starts a download.
+func (f *KeyFetcher) Run(ctx context.Context) {
+	for {
 		f.Fetch(ctx)
+		wait := f.every
+		if f.state != fetchGood {
+			wait = f.retry
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-f.sw.wake():
+		case <-time.After(wait):
+		}
 	}
 }
 
-// Fetch fetches the core's public keys once and, when they are a good set,
-// makes them the keys file and the keys in use. A refusal counts toward the
-// disabled key set; any other failure keeps the keys file as it is. Run it
-// after each heartbeat the core answers, from one goroutine.
+// Fetch downloads the keys once and, when they are a good set, stores them.
+// Any failure keeps the last good keys. While the switch is off it stores the
+// disabled key set instead.
 func (f *KeyFetcher) Fetch(ctx context.Context) {
-	var raw json.RawMessage
-	err := f.session.Call(ctx, obsproto.EndpointKeys, struct{}{}, &raw)
+	if f.sw.Off() {
+		f.disable()
+		return
+	}
+	raw, err := f.download(ctx)
 	if ctx.Err() != nil {
 		return
 	}
-	f.tally(err)
-	switch {
-	case errors.Is(err, errNoEndpoint):
-		f.enter(fetchNoEndpoint, nil)
+	// Turned off during the download: the next turn, at once, disables.
+	if f.sw.Off() {
 		return
-	case errors.Is(err, errStandBy):
-		f.enter(fetchRefused, nil)
-		return
-	case err != nil:
+	}
+	if err != nil {
 		f.enter(fetchFailed, err)
 		return
 	}
@@ -175,51 +173,58 @@ func (f *KeyFetcher) Fetch(ctx context.Context) {
 		f.enter(fetchInvalid, err)
 		return
 	}
-	changed, err := f.keys.store(raw, keys, f.now())
+	changed, err := f.keys.store(keys, f.now())
 	if err != nil {
 		f.enter(fetchUnwritable, err)
 		return
 	}
-	switch {
-	case f.off != "":
-		f.off, f.state = "", fetchGood
-		f.log.Info("observability-query: amp-api accepts observability-query again; wrote its public keys back to the keys file", "keys", len(keys))
-	case changed:
-		f.log.Info("observability-query: wrote amp-api's public keys to the keys file", "keys", len(keys))
+	if changed {
+		f.log.Info("amp-observer: wrote "+f.whose+"'s public keys to the keys file", "keys", len(keys))
 	}
 	f.enter(fetchGood, nil)
 }
 
-// tally counts an answer toward the disabled key set: the core's
-// module_inactive or invalid_credential adds one and anything else starts
-// over. The second in a row switches to it.
-func (f *KeyFetcher) tally(err error) {
-	code := offCode(err)
-	if code == "" {
-		f.refusals = 0
-		return
+// disable stores the disabled key set, unless it is there already.
+func (f *KeyFetcher) disable() {
+	keys := map[string]*rsa.PublicKey{}
+	if k, ok := f.keys.key(disabledKid); ok {
+		keys[disabledKid] = k
+	} else {
+		var err error
+		if keys, err = newDisabledKeys(); err != nil {
+			f.enter(fetchUnwritable, err)
+			return
+		}
 	}
-	f.refusals++
-	if f.refusals >= refusalsToSwitch && code != f.off {
-		f.switchOff(code)
-	}
-}
-
-// switchOff makes the disabled key set the keys file and the keys in use, so
-// the collector and observability-query refuse every token, and says why.
-func (f *KeyFetcher) switchOff(code string) {
-	if _, err := f.keys.store(f.disabled.raw, f.disabled.keys, time.Time{}); err != nil {
+	if _, err := f.keys.store(keys, f.now()); err != nil {
 		f.enter(fetchUnwritable, err)
 		return
 	}
-	f.off = code
-	const refusing = "; switched to the disabled key set, refusing every agent key and read token"
-	if code == obsproto.CredentialRefused {
-		f.log.Warn("observability-query: amp-api doesn't know observability-query's credential"+refusing+
-			" until it does. Mint it again: "+credentialFix, "code", code)
-		return
+	f.enter(fetchGood, nil)
+}
+
+// download is the body at the fetcher's URL.
+func (f *KeyFetcher) download(ctx context.Context) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url, nil)
+	if err != nil {
+		return nil, errors.New("invalid keys URL")
 	}
-	f.log.Warn("observability-query: amp-api says the observability module is off"+refusing+" until it is on", "code", code)
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return nil, redact(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("answered %d", resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxKeySetBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading the answer: %w", err)
+	}
+	if len(b) > maxKeySetBytes {
+		return nil, errors.New("the answer is over 1 MiB")
+	}
+	return b, nil
 }
 
 // enter moves to state s, logging the move; staying put logs nothing.
@@ -228,27 +233,31 @@ func (f *KeyFetcher) enter(s fetchState, err error) {
 		return
 	}
 	f.state = s
-	const kept = "; kept the keys file as it is"
+	const kept = "; kept the last good keys"
 	switch s {
 	case fetchGood:
-		f.log.Info("observability-query: fetching amp-api's public keys again")
-	case fetchNoEndpoint:
-		f.log.Warn("observability-query: amp-api doesn't serve its public keys to observability-query: upgrade amp-api" + kept)
-	case fetchRefused:
-		f.log.Warn("observability-query: amp-api refused the public key fetch" + kept)
+		f.log.Info("amp-observer: downloading " + f.whose + "'s public keys again")
 	case fetchFailed:
-		f.log.Warn("observability-query: fetching amp-api's public keys failed"+kept, "error", err)
+		f.log.Warn("amp-observer: downloading "+f.whose+"'s public keys failed"+kept, "error", err)
 	case fetchInvalid:
-		f.log.Warn("observability-query: amp-api's public keys hold no good key set"+kept, "error", err)
+		f.log.Warn("amp-observer: "+f.whose+"'s public keys hold no good key set"+kept, "error", err)
 	case fetchUnwritable:
-		f.log.Error("observability-query: writing the keys file failed"+kept, "error", err)
+		f.log.Error("amp-observer: writing the keys file failed"+kept, "error", err)
 	}
 }
 
-// store makes raw, a good key set, the keys file and the keys in use, good as
-// of at (a zero at keeps the last). The file is replaced only when its bytes
-// differ; changed says whether they did.
-func (k *Keys) store(raw []byte, keys map[string]*rsa.PublicKey, at time.Time) (changed bool, err error) {
+// store makes keys the keys file, if there is one, and the keys in use, good
+// as of at. The file is replaced only when the keys differ; changed says
+// whether they did.
+func (k *Keys) store(keys map[string]*rsa.PublicKey, at time.Time) (changed bool, err error) {
+	if k.path == "" {
+		k.set(keys, at)
+		return false, nil
+	}
+	raw, err := encodeKeySet(keys)
+	if err != nil {
+		return false, fmt.Errorf("keys file: %w", err)
+	}
 	if cur, err := os.ReadFile(k.path); err != nil || !bytes.Equal(cur, raw) {
 		if err := replaceFile(k.path, raw); err != nil {
 			return false, fmt.Errorf("keys file: %w", err)
@@ -257,6 +266,30 @@ func (k *Keys) store(raw []byte, keys map[string]*rsa.PublicKey, at time.Time) (
 	}
 	k.set(keys, at)
 	return changed, nil
+}
+
+// encodeKeySet is keys as a JWK Set, sorted by kid.
+func encodeKeySet(keys map[string]*rsa.PublicKey) ([]byte, error) {
+	type jwk struct {
+		Kty string `json:"kty"`
+		Kid string `json:"kid"`
+		Use string `json:"use"`
+		Alg string `json:"alg"`
+		N   string `json:"n"`
+		E   string `json:"e"`
+	}
+	set := struct {
+		Keys []jwk `json:"keys"`
+	}{}
+	b64 := base64.RawURLEncoding.EncodeToString
+	for _, kid := range slices.Sorted(maps.Keys(keys)) {
+		k := keys[kid]
+		set.Keys = append(set.Keys, jwk{
+			Kty: "RSA", Kid: kid, Use: "sig", Alg: "RS256",
+			N: b64(k.N.Bytes()), E: b64(big.NewInt(int64(k.E)).Bytes()),
+		})
+	}
+	return json.Marshal(set)
 }
 
 // replaceFile replaces path with data, mode 0644, by renaming a synced file

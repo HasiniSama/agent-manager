@@ -35,6 +35,9 @@ vi.mock("../apis/traces", async (importOriginal) => ({
   ...(await importOriginal<typeof TracesApi>()),
   getTraceList: vi.fn(),
 }));
+vi.mock("../apis/traceAccess", () => ({
+  getTraceSource: async () => ({ queryUrl: "http://localhost:9098", projectId: "p-1", agentId: "a-1" }),
+}));
 vi.mock("@agent-management-platform/auth", () => ({ useAuthHooks: () => ({ getToken }) }));
 vi.mock("../../shared/react-query-notifications", async () => {
   const rq = await import("@tanstack/react-query");

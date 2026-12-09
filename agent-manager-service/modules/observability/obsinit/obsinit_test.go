@@ -29,6 +29,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,7 +39,7 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/pkg/initfiles"
 )
 
-// logins are two logins observability-query reads, one the schema step
+// logins are two logins amp-observer reads, one the schema step
 // reads and one the collector reads.
 var logins = []Login{
 	{Name: "migrator", Dir: MigrateDir},
@@ -63,7 +64,7 @@ func hashesFile(name string) *UsersFile {
 
 // testExporter writes to a store as the writer login.
 func testExporter() *Exporter {
-	return &Exporter{ID: "store", Config: "endpoint: http://store:8123\npassword: ${file:" + CollectorPasswordFile("writer") + "}\n"}
+	return &Exporter{ID: "store", Config: "endpoint: http://store:8123\npassword: ${file:" + CollectorPasswordFile("writer") + "}\n", MaxAge: 48 * time.Hour}
 }
 
 // testStore is the logins, the users and setup files, the schema step's
@@ -169,9 +170,9 @@ func gidOf(t *testing.T, path string) uint32 {
 	return info.Sys().(*syscall.Stat_t).Gid
 }
 
-// TestEachPasswordOnlyInItsReadersFolder: a password is in one file, in its
-// reader's folder, mode 0600 and given to that reader's owner; every folder
-// opens only to its owner.
+// TestEachPasswordOnlyInItsReadersFolder: a password is only in its reader's
+// folder and the schema step's, mode 0600 and given to that folder's owner;
+// every folder opens only to its owner.
 func TestEachPasswordOnlyInItsReadersFolder(t *testing.T) {
 	owners, gids := distinctOwners(t)
 	if owners == nil {
@@ -194,14 +195,20 @@ func TestEachPasswordOnlyInItsReadersFolder(t *testing.T) {
 			}
 			return err
 		}))
-		want := filepath.Join(l.Dir, passwordFile(l.Name))
-		assert.Equal(t, []string{want}, holders, "files holding the %s password", l.Name)
-		info, err := os.Stat(filepath.Join(dir, want))
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), want)
-		if owners != nil {
-			assert.Equal(t, gids[l.Dir], gidOf(t, filepath.Join(dir, want)), "%s's group", want)
+		dirs := []string{l.Dir, MigrateDir}
+		slices.Sort(dirs)
+		var want []string
+		for _, d := range slices.Compact(dirs) {
+			f := filepath.Join(d, passwordFile(l.Name))
+			want = append(want, f)
+			info, err := os.Stat(filepath.Join(dir, f))
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), f)
+			if owners != nil {
+				assert.Equal(t, gids[d], gidOf(t, filepath.Join(dir, f)), "%s's group", f)
+			}
 		}
+		assert.Equal(t, want, holders, "files holding the %s password", l.Name)
 	}
 	for f, d := range map[string]string{
 		filepath.Join(MigrateDir, SettingsFile): MigrateDir, filepath.Join(StoreDir, "users"): StoreDir,
@@ -212,6 +219,14 @@ func TestEachPasswordOnlyInItsReadersFolder(t *testing.T) {
 		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), f)
 		if owners != nil {
 			assert.Equal(t, gids[d], gidOf(t, filepath.Join(dir, f)), "%s's group", f)
+		}
+	}
+	for d, reader := range map[string]string{CredentialDir: QueryDir, SetupDir: QueryDir, QueueDir: CollectorDir} {
+		info, err := os.Stat(filepath.Join(dir, d))
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), "folder %s", d)
+		if owners != nil {
+			assert.Equal(t, gids[reader], gidOf(t, filepath.Join(dir, d)), "folder %s's group", d)
 		}
 	}
 	for _, d := range privateDirs {
@@ -225,8 +240,8 @@ func TestEachPasswordOnlyInItsReadersFolder(t *testing.T) {
 }
 
 // TestWriteGivesTheKeysFolderToObservabilityQuery: the keys folder is
-// created empty, mode 0755, with observability-query's owner, and a rerun
-// leaves the file observability-query wrote.
+// created empty, mode 0755, with amp-observer's owner, and a rerun
+// leaves the file amp-observer wrote.
 func TestWriteGivesTheKeysFolderToObservabilityQuery(t *testing.T) {
 	owners, gids := distinctOwners(t)
 	if owners == nil {
@@ -249,11 +264,11 @@ func TestWriteGivesTheKeysFolderToObservabilityQuery(t *testing.T) {
 	file := filepath.Join(KeysDir, filepath.Base(KeysFile))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(fetched), 0o644))
 	require.NoError(t, Write(testConfig(owners), dir))
-	assert.Equal(t, fetched, readFile(t, dir, file), "a rerun changed observability-query's keys file")
+	assert.Equal(t, fetched, readFile(t, dir, file), "a rerun changed amp-observer's keys file")
 }
 
 // TestWriteTakesTheKeysFolderFromTheCollector: a keys folder and file another
-// user held, as the collector's user did, are given to observability-query's
+// user held, as the collector's user did, are given to amp-observer's
 // owner, the folder 0755 and the file 0644 and unchanged; anything but a
 // regular file there is refused.
 func TestWriteTakesTheKeysFolderFromTheCollector(t *testing.T) {
@@ -300,7 +315,7 @@ func TestWriteRefusesAPasswordTheStoreWouldRead(t *testing.T) {
 func TestWriteRefusesSettingsOutsideTheCommandsFolders(t *testing.T) {
 	for _, d := range []string{StoreDir, CollectorDir, "elsewhere"} {
 		err := Write(Config{Store: Store{Settings: map[string]map[string]string{d: {"a": "b"}}}}, t.TempDir())
-		require.ErrorContains(t, err, "is not observability-query's or the schema step's folder", d)
+		require.ErrorContains(t, err, "is not amp-observer's or the schema step's folder", d)
 	}
 }
 
@@ -412,14 +427,27 @@ func TestCollectorConfig(t *testing.T) {
 	}
 	assert.NotContains(t, conditions, "environment-uid", "the environment is optional")
 
-	assert.Equal(t, map[string]any{"store": map[string]any{"endpoint": "http://store:8123", "password": "${file:/etc/otelcol-contrib/writer-password}"}},
-		dig(t, c, "exporters"), "the store's exporter, and no other")
+	exporter := dig(t, c, "exporters", "store").(map[string]any)
+	assert.Len(t, dig(t, c, "exporters"), 1, "the store's exporter, and no other")
+	assert.Equal(t, "http://store:8123", exporter["endpoint"])
+	assert.Equal(t, "${file:/etc/otelcol-contrib/writer-password}", exporter["password"])
+	// Spans wait on disk. A batch processor would answer the agent before they
+	// are there.
+	queue := exporter["sending_queue"].(map[string]any)
+	assert.Equal(t, "file_storage/queue", queue["storage"])
+	assert.Equal(t, QueueMount, dig(t, c, "extensions", "file_storage/queue", "directory"))
+	// A batch the store never takes doesn't wait for ever, nor does one with
+	// spans of too many days reach it.
+	assert.Equal(t, map[string]any{"max_elapsed_time": "24h"}, exporter["retry_on_failure"])
+	assert.Equal(t, "30s", exporter["timeout"])
+	assert.Equal(t, []any{`start_time < Now() - Duration("48h0m0s") or start_time > Now() + Duration("24h")`},
+		dig(t, c, "processors", "filter/dates", "traces", "span"))
 	assert.Equal(t, map[string]any{
 		"receivers":  []any{"otlp"},
-		"processors": []any{"resource/drop-identity", "attributes/drop-identity", "resource/agent-key-identity", "filter/no-identity", "batch"},
+		"processors": []any{"memory_limiter", "resource/drop-identity", "attributes/drop-identity", "resource/agent-key-identity", "filter/no-identity", "filter/dates"},
 		"exporters":  []any{"store"},
 	}, dig(t, c, "service", "pipelines", "traces"))
-	assert.Equal(t, []any{"health_check", "oidc", "oidc/gateway"}, dig(t, c, "service", "extensions"))
+	assert.Equal(t, []any{"health_check", "file_storage/queue", "oidc", "oidc/gateway"}, dig(t, c, "service", "extensions"))
 }
 
 // collectorConfig is the collector config Write renders for testConfig, parsed.
@@ -454,9 +482,9 @@ func TestCollectorGatewayIntake(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"receivers": []any{"otlp/gateway"},
 		"processors": []any{
-			"resource/drop-identity", "attributes/gateway-drop-identity", "resource/gateway-token", "filter/gateway-token",
+			"memory_limiter", "resource/drop-identity", "attributes/gateway-drop-identity", "resource/gateway-token", "filter/gateway-token",
 			"resource/gateway-org", "filter/gateway-span-name", "groupbyattrs/gateway", "filter/no-identity",
-			"transform/gateway-allow-list", "batch",
+			"transform/gateway-allow-list", "filter/dates",
 		},
 		"exporters": []any{"store"},
 	}, dig(t, c, "service", "pipelines", "traces/gateway"))
@@ -513,7 +541,7 @@ func TestCollectorGatewayIntake(t *testing.T) {
 }
 
 // TestNoCollectorConfigWithoutAnExporter: with no exporter there is no
-// collector config, but observability-query still gets its keys folder.
+// collector config, but amp-observer still gets its keys folder.
 func TestNoCollectorConfigWithoutAnExporter(t *testing.T) {
 	dir := t.TempDir()
 	cfg := testConfig(nil)
@@ -534,7 +562,7 @@ func TestWriteWritesNoKeyRefresher(t *testing.T) {
 	for _, e := range entries {
 		folders = append(folders, e.Name())
 	}
-	assert.ElementsMatch(t, []string{QueryDir, MigrateDir, StoreDir, CollectorDir, KeysDir}, folders)
+	assert.ElementsMatch(t, []string{QueryDir, MigrateDir, StoreDir, CollectorDir, KeysDir, CredentialDir, SetupDir, QueueDir}, folders)
 }
 
 func TestWriteRefusesACollectorConfigHoldingAPassword(t *testing.T) {

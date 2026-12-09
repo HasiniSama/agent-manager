@@ -44,13 +44,10 @@ func reportAs(h reports, wl, instance string, rep any) int {
 
 func TestReportKeepsEachInstancesLatest(t *testing.T) {
 	db := queueDB(t)
-	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler)}
+	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler), off: connection{db: func() *gorm.DB { return db }}.off}
 	yes := true
 	newest := time.Now().UTC().Add(-time.Minute)
 
-	for name, wl := range map[string]string{"a token from IssueToken": "", "another workload": "other-workload", "no workload": "-"} {
-		assert.Equal(t, http.StatusForbidden, reportAs(h, wl, "q-0", obsproto.Report{Store: "clickhouse"}), name)
-	}
 	for name, rep := range map[string]any{
 		"no store":        obsproto.Report{},
 		"a store's text":  obsproto.Report{Store: "Code: 516. DB::Exception"},
@@ -60,10 +57,10 @@ func TestReportKeepsEachInstancesLatest(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, reportAs(h, QueryWorkload, "q-0", rep), name)
 	}
 
-	assert.Equal(t, http.StatusNoContent, reportAs(h, QueryWorkload, "q-0", obsproto.Report{Store: "clickhouse", StoreReachable: &yes, NewestSpan: &newest, KeysFileAgeSeconds: 30}))
+	assert.Equal(t, http.StatusOK, reportAs(h, QueryWorkload, "q-0", obsproto.Report{Store: "clickhouse", StoreReachable: &yes, NewestSpan: &newest, KeysFileAgeSeconds: 30}))
 	no := false
-	assert.Equal(t, http.StatusNoContent, reportAs(h, QueryWorkload, "q-0", obsproto.Report{Store: "clickhouse", StoreReachable: &no, Error: obsproto.ErrorTimeout, KeysFileAgeSeconds: 40}))
-	assert.Equal(t, http.StatusNoContent, reportAs(h, QueryWorkload, "q-1", obsproto.Report{Store: "clickhouse", StoreReachable: &yes, NewestSpan: &newest, KeysFileAgeSeconds: 10}))
+	assert.Equal(t, http.StatusOK, reportAs(h, QueryWorkload, "q-0", obsproto.Report{Store: "clickhouse", StoreReachable: &no, Error: obsproto.ErrorTimeout, KeysFileAgeSeconds: 40}))
+	assert.Equal(t, http.StatusOK, reportAs(h, QueryWorkload, "q-1", obsproto.Report{Store: "clickhouse", StoreReachable: &yes, NewestSpan: &newest, KeysFileAgeSeconds: 10}))
 	var rows []healthReport
 	require.NoError(t, db.Order("instance").Find(&rows).Error)
 	require.Len(t, rows, 2, "one row per instance")
@@ -74,7 +71,7 @@ func TestReportKeepsEachInstancesLatest(t *testing.T) {
 	// A keys file stamped ahead by the writer's clock is 0 seconds old, and a
 	// report forgets an instance silent for over a day.
 	require.NoError(t, db.Save(&healthReport{Instance: "gone", Store: "clickhouse", ReportedAt: time.Now().UTC().Add(-keepReports - time.Minute)}).Error)
-	assert.Equal(t, http.StatusNoContent, reportAs(h, QueryWorkload, "q-1", obsproto.Report{Store: "clickhouse", KeysFileAgeSeconds: -2}))
+	assert.Equal(t, http.StatusOK, reportAs(h, QueryWorkload, "q-1", obsproto.Report{Store: "clickhouse", KeysFileAgeSeconds: -2}))
 	rows = nil
 	require.NoError(t, db.Order("instance").Find(&rows).Error)
 	require.Len(t, rows, 2)
@@ -84,13 +81,13 @@ func TestReportKeepsEachInstancesLatest(t *testing.T) {
 
 func TestHealthShowsTheNewestReport(t *testing.T) {
 	db := queueDB(t)
-	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler)}
+	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler), off: connection{db: func() *gorm.DB { return db }}.off}
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	assert.Equal(t, map[string]any{
 		"report":         noReport,
-		"otel-collector": "unknown: observability-query has not reported yet",
-		"keys":           "unknown: observability-query has not reported yet",
+		"otel-collector": "unknown: amp-observer has not reported yet",
+		"keys":           "unknown: amp-observer has not reported yet",
 	}, h.health(ctx, now))
 
 	yes, no := true, false
@@ -130,8 +127,8 @@ func TestHealthShowsTheNewestReport(t *testing.T) {
 	assert.Equal(t, "unknown: the store reports no newest span", got["otel-collector"])
 	assert.Equal(t, "fetched 12 s ago", got["keys"])
 
-	// The last good fetch has aged since a recent report: under a minute it
-	// is fine, past one it is stale.
+	// The last good fetch has aged since a recent report; only its age in the
+	// report makes it stale, so a missed report doesn't.
 	put(healthReport{Instance: "q-0", Store: "clickhouse", KeysFileAgeSeconds: 20, ReportedAt: now.Add(-30 * time.Second)})
 	got = h.health(ctx, now)
 	assert.Equal(t, "fetched 50 s ago", got["keys"])
@@ -139,6 +136,10 @@ func TestHealthShowsTheNewestReport(t *testing.T) {
 	put(healthReport{Instance: "q-0", Store: "clickhouse", KeysFileAgeSeconds: 30, ReportedAt: now.Add(-60 * time.Second)})
 	got = h.health(ctx, now)
 	assert.Equal(t, "fetched 1 min ago", got["keys"])
+	assert.Nil(t, got["notes"])
+	put(healthReport{Instance: "q-0", Store: "clickhouse", KeysFileAgeSeconds: 61, ReportedAt: now.Add(-60 * time.Second)})
+	got = h.health(ctx, now)
+	assert.Equal(t, "fetched 2 min ago", got["keys"])
 	assert.ElementsMatch(t, []string{keysAreStale}, got["notes"])
 
 	// Past a stale report the keys may have been fetched since, so their age

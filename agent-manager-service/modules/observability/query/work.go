@@ -31,8 +31,9 @@ const (
 	leaseInterval = 5 * time.Second
 	// deleteTimeout bounds one agent's span delete.
 	deleteTimeout = time.Minute
-	// reportInterval is how often the reporter reports the store's health.
-	reportInterval = 30 * time.Second
+	// reportInterval is how often the reporter reports the store's health, and
+	// hears whether observability is off.
+	reportInterval = 10 * time.Second
 	// standByPoll is how often the reporter looks for a token while the
 	// session has none.
 	standByPoll = time.Second
@@ -84,7 +85,7 @@ func (d *Deleter) once(ctx context.Context) bool {
 	err := d.session.Call(ctx, obsproto.EndpointLease, obsproto.LeaseRequest{Max: obsproto.MaxLease}, &lease)
 	if err != nil {
 		if !errors.Is(err, errStandBy) && ctx.Err() == nil {
-			d.log.Warn("observability-query: leasing span deletes failed", "error", err)
+			d.log.Warn("amp-observer: leasing span deletes failed", "error", err)
 		}
 		return false
 	}
@@ -107,7 +108,7 @@ func (d *Deleter) once(ctx context.Context) bool {
 func (d *Deleter) run(ctx context.Context, task obsproto.DeleteTask) bool {
 	left := task.LeaseExpires.Sub(d.now())
 	if left <= 0 {
-		d.log.Warn("observability-query: skipped a span delete whose lease had passed; it is leased again",
+		d.log.Warn("amp-observer: skipped a span delete whose lease had passed; it is leased again",
 			"task", task.ID, "org", task.OrgID, "agent", task.AgentID)
 		return false
 	}
@@ -115,16 +116,16 @@ func (d *Deleter) run(ctx context.Context, task obsproto.DeleteTask) bool {
 	err := d.cleaner.DeleteAgent(dctx, task.OrgID, task.AgentID)
 	cancel()
 	if err != nil {
-		d.log.Warn("observability-query: deleting an agent's spans failed; it is retried when its lease expires",
+		d.log.Warn("amp-observer: deleting an agent's spans failed; it is retried when its lease expires",
 			"task", task.ID, "org", task.OrgID, "agent", task.AgentID, "attempt", task.Attempt, "error", err)
 		return false
 	}
 	if err := d.session.Call(ctx, obsproto.EndpointDone, obsproto.DoneRequest{ID: task.ID, LeaseID: task.LeaseID}, nil); err != nil {
-		d.log.Warn("observability-query: marking a span delete done failed; it is repeated when its lease expires",
+		d.log.Warn("amp-observer: marking a span delete done failed; it is repeated when its lease expires",
 			"task", task.ID, "error", err)
 		return true
 	}
-	d.log.Info("observability-query: deleted an agent's spans", "task", task.ID, "org", task.OrgID, "agent", task.AgentID)
+	d.log.Info("amp-observer: deleted an agent's spans", "task", task.ID, "org", task.OrgID, "agent", task.AgentID)
 	return true
 }
 
@@ -136,13 +137,15 @@ type Reporter struct {
 	name    string
 	traces  store.TraceStore
 	keys    *Keys
+	sw      *Switch
 	log     *slog.Logger
 	now     func() time.Time
 }
 
-// NewReporter reports the health of the store named name.
-func NewReporter(session *Session, name string, traces store.TraceStore, keys *Keys, log *slog.Logger) *Reporter {
-	return &Reporter{session: session, name: name, traces: traces, keys: keys, log: log, now: time.Now}
+// NewReporter reports the health of the store named name, and turns sw as the
+// core answers.
+func NewReporter(session *Session, name string, traces store.TraceStore, keys *Keys, sw *Switch, log *slog.Logger) *Reporter {
+	return &Reporter{session: session, name: name, traces: traces, keys: keys, sw: sw, log: log, now: time.Now}
 }
 
 // Run reports every reportInterval until ctx ends. While the session has
@@ -150,12 +153,15 @@ func NewReporter(session *Session, name string, traces store.TraceStore, keys *K
 func (r *Reporter) Run(ctx context.Context) {
 	for {
 		wait := reportInterval
+		var resp obsproto.ReportResponse
 		if !r.session.ready() {
 			wait = standByPoll
-		} else if err := r.session.Call(ctx, obsproto.EndpointReport, r.report(ctx), nil); errors.Is(err, errStandBy) {
+		} else if err := r.session.Call(ctx, obsproto.EndpointReport, r.report(ctx), &resp); err == nil {
+			r.sw.told(resp.Off)
+		} else if errors.Is(err, errStandBy) {
 			wait = standByPoll
-		} else if err != nil && ctx.Err() == nil {
-			r.log.Warn("observability-query: reporting the store's health failed", "error", err)
+		} else if ctx.Err() == nil {
+			r.log.Warn("amp-observer: reporting the store's health failed", "error", err)
 		}
 		select {
 		case <-ctx.Done():

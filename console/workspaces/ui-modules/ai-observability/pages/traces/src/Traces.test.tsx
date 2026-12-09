@@ -1472,6 +1472,29 @@ describe("TracesComponent export warning", () => {
   });
 });
 
+describe("TracesComponent load error", () => {
+  const refused = Object.assign(new Error("the token is not valid"), { status: 401 });
+
+  it("shows the error, and no empty list, when the first load fails", () => {
+    hookOverrides = { data: undefined, error: refused };
+    renderPage();
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't load traces: the token is not valid",
+    );
+    expect(screen.queryByText("No traces found!")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  });
+
+  it("keeps the list when a refresh fails", () => {
+    hookOverrides = { error: refused };
+    renderPage();
+
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText("t-err")).toBeInTheDocument();
+  });
+});
+
 describe("TracesComponent infinite scroll", () => {
   const loadMoreButton = () => screen.queryByRole("button", { name: "Load more traces" });
   // Lets a resolved loadMore result reach the table.

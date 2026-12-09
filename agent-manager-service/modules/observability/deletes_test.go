@@ -124,8 +124,7 @@ func leased(t *testing.T, w *httptest.ResponseRecorder) []obsproto.DeleteTask {
 	return resp.Tasks
 }
 
-// TestLeaseAndDone: only observability-query leases; a lease holds a task
-// until it runs out, after which the task is leased again with its attempt
+// TestLeaseAndDone: a lease holds a task until it runs out, after which the task is leased again with its attempt
 // counted; done removes a task only under its current lease.
 func TestLeaseAndDone(t *testing.T) {
 	db := queueDB(t)
@@ -135,10 +134,6 @@ func TestLeaseAndDone(t *testing.T) {
 		require.NoError(t, d.agentDeleted(ctx, agentDeletedEvent(orgA, `{"id":"`+agent+`"}`)))
 	}
 
-	for name, wl := range map[string]string{"a token from IssueToken": "", "another workload": "other-workload", "no workload": "-"} {
-		assert.Equal(t, http.StatusForbidden, call(d.lease, wl, obsproto.LeaseRequest{Max: 1}).Code, name)
-		assert.Equal(t, http.StatusForbidden, call(d.done, wl, obsproto.DoneRequest{ID: "x", LeaseID: "y"}).Code, name)
-	}
 	assert.Equal(t, http.StatusBadRequest, call(d.lease, QueryWorkload, "max").Code)
 	assert.Equal(t, http.StatusBadRequest, call(d.done, QueryWorkload, obsproto.DoneRequest{ID: "x"}).Code)
 	assert.Equal(t, http.StatusBadRequest, call(d.done, QueryWorkload, obsproto.DoneRequest{ID: "x", LeaseID: "y"}).Code, "an id that is no UUID")

@@ -22,6 +22,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -139,9 +140,59 @@ func TestFlagsGoEitherSideOfTheDir(t *testing.T) {
 
 func TestRunUsage(t *testing.T) {
 	clearSettings(t)
-	for _, args := range [][]string{nil, {"nosuch"}, {"migrate", "extra"}, {"migrate", "--nosuch"}, {"sql", "a", "b"}, {"sql", ""}} {
+	for _, args := range [][]string{nil, {"nosuch"}, {"migrate", "extra"}, {"migrate", "--nosuch"}, {"sql", "a", "b"}, {"sql", ""}, {"compose", "extra"}} {
 		if err := run(context.Background(), args, &bytes.Buffer{}); !errors.Is(err, errUsage) {
 			t.Errorf("run(%q) = %v, want usage", args, err)
+		}
+	}
+}
+
+// TestComposePrintsAFileThatRunsAlone checks that the Compose file needs
+// nothing outside itself.
+func TestComposePrintsAFileThatRunsAlone(t *testing.T) {
+	clearSettings(t)
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"compose"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Services map[string]struct {
+			Build     any            `yaml:"build"`
+			Volumes   []string       `yaml:"volumes"`
+			Networks  []string       `yaml:"networks"`
+			DependsOn map[string]any `yaml:"depends_on"`
+		} `yaml:"services"`
+		Volumes  map[string]any `yaml:"volumes"`
+		Networks map[string]any `yaml:"networks"`
+	}
+	if err := yaml.Unmarshal(out.Bytes(), &file); err != nil {
+		t.Fatal(err)
+	}
+	declares := func(name string, in map[string]any, what string) {
+		if _, ok := in[name]; !ok {
+			t.Errorf("%s isn't declared in the file", what+" "+name)
+		}
+	}
+	for name, svc := range file.Services {
+		if svc.Build != nil {
+			t.Errorf("%s is built from source", name)
+		}
+		for _, v := range svc.Volumes {
+			source, _, _ := strings.Cut(v, ":")
+			declares(source, file.Volumes, "volume")
+		}
+		for _, n := range svc.Networks {
+			declares(n, file.Networks, "network")
+		}
+		for d := range svc.DependsOn {
+			if _, ok := file.Services[d]; !ok {
+				t.Errorf("%s depends on %s, which isn't in the file", name, d)
+			}
+		}
+	}
+	for name, v := range file.Volumes {
+		if v != nil {
+			t.Errorf("volume %s has settings, such as external", name)
 		}
 	}
 }
@@ -197,7 +248,7 @@ func TestInitWarnsOnceOfAnHTTPStore(t *testing.T) {
 // TestTheKeyRefreshersURLIsIgnored: the key refresher's URL, left in the
 // environment or a settings file, is ignored with one warning, not refused.
 func TestTheKeyRefreshersURLIsIgnored(t *testing.T) {
-	const ignored = " is ignored: observability-query fetches amp-api's public keys itself; remove it\n"
+	const ignored = " is ignored: amp-observer downloads amp-api's public keys itself, from MODULE_OBSERVABILITY_QUERY_KEYS_URL\n"
 	for name, set := range map[string]func(t *testing.T) []string{
 		"in the environment": func(t *testing.T) []string {
 			t.Setenv("MODULE_OBSERVABILITY_REFRESHER_JWKS_URL", "http://amp-api:8080/auth/external/jwks.json")
@@ -458,6 +509,23 @@ func oidcProvider(t *testing.T, c map[string]any) map[string]any {
 	return providers[0].(map[string]any)
 }
 
+// TestInitDropsSpansClickHouseWouldNotKeep: the collector drops spans older
+// than ClickHouse keeps, or than it takes in one batch.
+func TestInitDropsSpansClickHouseWouldNotKeep(t *testing.T) {
+	for days, want := range map[string]string{"": "720h0m0s", "7": "168h0m0s", "365": "2160h0m0s"} {
+		clearSettings(t)
+		setClickHouse(t)
+		t.Setenv("MODULE_OBSERVABILITY_CLICKHOUSE_TTL_DAYS", days)
+		dir := t.TempDir()
+		if err := run(context.Background(), []string{"init", dir}, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(collectorConfig(t, dir)["processors"]); !strings.Contains(got, `Duration("`+want+`")`) {
+			t.Errorf("%s days: %s, want %s", days, got, want)
+		}
+	}
+}
+
 // TestInitRendersTheCollectorConfigFromSettings: the exporter writes to the
 // configured ClickHouse and database as the writer login, reading the password
 // init wrote for it, and the collector accepts the configured issuer's keys
@@ -476,7 +544,11 @@ func TestInitRendersTheCollectorConfigFromSettings(t *testing.T) {
 		"endpoint": "http://clickhouse:8123", "database": "traces", "username": "amp_writer",
 		"password": "${file:/etc/otelcol-contrib/writer-password}", "create_schema": false, "traces_table_name": "otel_traces",
 	}
-	if got := c["exporters"].(map[string]any)["clickhouse"]; !reflect.DeepEqual(got, want) {
+	got := c["exporters"].(map[string]any)["clickhouse"].(map[string]any)
+	delete(got, "timeout")
+	delete(got, "retry_on_failure")
+	delete(got, "sending_queue")
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("exporter = %v, want %v", got, want)
 	}
 	p := oidcProvider(t, c)
@@ -504,9 +576,9 @@ func TestInitRendersTheCollectorConfigFromSettings(t *testing.T) {
 	}
 }
 
-// TestInitGivesEachReaderOnlyItsPasswords: observability-query's folder holds
-// the reader and cleaner passwords, the schema step's only the migrator's,
-// the collector's only the writer's, and the store's and the keys folder
+// TestInitGivesEachReaderOnlyItsPasswords: amp-observer's folder holds
+// the reader and cleaner passwords, the schema step's all four, the
+// collector's only the writer's, and the store's and the keys folder
 // none.
 func TestInitGivesEachReaderOnlyItsPasswords(t *testing.T) {
 	clearSettings(t)
@@ -517,7 +589,7 @@ func TestInitGivesEachReaderOnlyItsPasswords(t *testing.T) {
 	}
 	for folder, want := range map[string][]string{
 		"query":     {"cleaner-password", "reader-password"},
-		"migrate":   {"migrator-password"},
+		"migrate":   {"cleaner-password", "migrator-password", "reader-password", "writer-password"},
 		"collector": {"writer-password"},
 		"store":     nil,
 		"keys":      nil,

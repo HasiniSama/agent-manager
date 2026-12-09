@@ -19,12 +19,9 @@
 // imports only the standard library, so the data plane never links amp.
 package obsproto
 
-import (
-	"strings"
-	"time"
-)
+import "time"
 
-// Protocol is the version observability-query speaks in its heartbeats.
+// Protocol is the version amp-observer speaks in its heartbeats.
 const Protocol = "amp-observability/v1"
 
 // Module is the module's name, as tokens name it.
@@ -34,34 +31,26 @@ const Module = "observability"
 // doesn't hold: unknown, revoked, or for a workload no longer declared.
 const CredentialRefused = "invalid_credential"
 
+// UserTracesScope is the scope a user token needs to read traces.
+const UserTracesScope = "amp:" + Module + ":trace:read"
+
 // ModuleInactive is the core's heartbeat and internal-route error while the
 // module is disabled, uninstalled or failed to activate.
 const ModuleInactive = "module_inactive"
 
 // Scopes of the tokens the core issues for the module.
 const (
-	// ScopeTracesRead is a read token's: it reads one agent's traces from
-	// observability-query. No internal route accepts it.
-	ScopeTracesRead = "traces.read"
-	// ScopeTracesDelete is observability-query's: it leases span deletes.
+	// ScopeTracesDelete is amp-observer's: it leases span deletes.
 	ScopeTracesDelete = "traces.delete"
-	// ScopeHealthReport is observability-query's: it reports the store's health.
+	// ScopeHealthReport is amp-observer's: it reports the store's health.
 	ScopeHealthReport = "health.report"
-	// ScopeKeysRead is observability-query's: it reads the core's public keys
-	// for the keys file.
-	ScopeKeysRead = "keys.read"
+	// ScopeCredentialIssue is the setup token's: it gets amp-observer a
+	// credential, and nothing else.
+	ScopeCredentialIssue = "credential.issue"
 )
 
-// The core's workload tokens, which read tokens are: observability-query
-// checks each against the keys file.
-const (
-	// TokenIssuer is every workload token's iss.
-	TokenIssuer = "agent-manager-service/workload"
-	// TokenType is every workload token's typ header.
-	TokenType = "amp-workload+jwt"
-	// TokenAudience is the module's audience; a token for the module includes it.
-	TokenAudience = "amp-module:" + Module
-)
+// TokenIssuer is the iss of every workload token.
+const TokenIssuer = "agent-manager-service/workload"
 
 // The AI Gateway controller's workload token, which the collector's gateway
 // intake accepts when it also carries ScopeSpansWrite.
@@ -76,31 +65,9 @@ const (
 	ScopeSpansWrite = "spans.write"
 )
 
-// UserSubject is a read token's subject: the signed-in principal it was
-// minted for, as user:<principal>.
-func UserSubject(principal string) string { return "user:" + principal }
-
-// IsUserSubject reports whether subject is a read token's, not a workload's.
-func IsUserSubject(subject string) bool {
-	p, ok := strings.CutPrefix(subject, "user:")
-	return ok && p != ""
-}
-
-// Claims a read token carries besides the organization (the token's org_id):
-// the IDs it reads and the names they resolved to.
-const (
-	ClaimProjectID     = "project_id"
-	ClaimAgentID       = "agent_id"
-	ClaimEnvironmentID = "environment_id"
-	ClaimOrg           = "org"
-	ClaimProject       = "project"
-	ClaimAgent         = "agent"
-	ClaimEnvironment   = "environment"
-)
-
-// The module's internal routes for observability-query, under the module's
+// The module's internal routes for amp-observer, under the module's
 // internal root. The heartbeat response gives each as an absolute URL by its
-// endpoint name. A core that predates an endpoint leaves it out.
+// endpoint name.
 const (
 	EndpointLease  = "deletes-lease"
 	PathLease      = "/deletes/lease"
@@ -108,11 +75,19 @@ const (
 	PathDone       = "/deletes/done"
 	EndpointReport = "report"
 	PathReport     = "/report"
-	// EndpointKeys answers the core's public keys, a JWK Set, as the keys
-	// file holds them.
-	EndpointKeys = "keys"
-	PathKeys     = "/keys"
 )
+
+// PathCredential is the internal route amp-observer gets its credential from
+// with the setup token; InternalRoot is the module's internal root.
+const (
+	PathCredential = "/credential"
+	InternalRoot   = "/m/" + Module + "/internal"
+)
+
+// CredentialResponse is amp-observer's new credential.
+type CredentialResponse struct {
+	Credential string `json:"credential"`
+}
 
 // MaxLease is the most delete tasks one lease returns.
 const MaxLease = 10
@@ -144,7 +119,7 @@ type DoneRequest struct {
 	LeaseID string `json:"leaseId"`
 }
 
-// Report is observability-query's view of the trace store: aggregates only.
+// Report is amp-observer's view of the trace store: aggregates only.
 type Report struct {
 	// Store names the store, as its backend names itself.
 	Store string `json:"store"`
@@ -160,6 +135,12 @@ type Report struct {
 	// Error is a code when the store didn't answer: ErrorUnreachable or
 	// ErrorTimeout. Never the store's own text.
 	Error string `json:"error,omitempty"`
+}
+
+// ReportResponse is the core's answer to a Report.
+type ReportResponse struct {
+	// Off is whether an admin turned observability off.
+	Off bool `json:"off"`
 }
 
 // Report error codes.

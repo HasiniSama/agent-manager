@@ -1,6 +1,6 @@
 # AMP Lite design
 
-AMP Lite is WSO2 Agent Manager without OpenChoreo: external agents only, one hidden `default` environment per organization, and one database as the source of truth. It is a development preview and not production-ready.
+AMP Lite is Choreo Agent Manager without OpenChoreo: external agents only, one hidden `default` environment per organization, and one database as the source of truth. It is a development preview and not production-ready.
 
 It ships as one image with two distributions: `amp` (the core plus every first-party module; it installs the AI Gateway at first boot) and `amp-core` (the core alone). The console is embedded in the binary and served from the API port. Releases also carry `amp` as archives for Linux, macOS and Windows; [deployments/standalone/image](../../deployments/standalone/image) builds the image from them on another base image.
 
@@ -10,7 +10,7 @@ It ships as one image with two distributions: `amp` (the core plus every first-p
 | [modules.md](modules.md) | Core and modules: what goes where, writing a module, operating modules |
 | [ai-gateway.md](ai-gateway.md) | The AI Gateway module: how it runs on the module contract, its settings, and how the default gateway registers itself |
 | [observability-setup.md](observability-setup.md) | Set up observability with your own ClickHouse, step by step |
-| [observability.md](observability.md) | Traces: the observability module's control part and data plane, the bundled ClickHouse for development and your own for real installs, sending and reading traces, read tokens, how agent keys are checked, turning it off |
+| [observability.md](observability.md) | Traces: the observability module's control part and data plane, the bundled ClickHouse for development and your own for real installs, sending and reading traces, how agent keys are checked, turning it off |
 | [architecture.png](architecture.png) | Architecture diagram |
 | [architecture.drawio](architecture.drawio) | Same diagram, editable in draw.io / diagrams.net |
 | [architecture.html](architecture.html) | HTML render of the architecture diagram |

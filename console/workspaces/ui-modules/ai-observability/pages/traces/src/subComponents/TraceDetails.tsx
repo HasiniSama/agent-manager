@@ -131,7 +131,7 @@ export function TraceDetails({
     isPending: isSpanDetailPending,
     isError: isSpanDetailError,
   } = useSpanDetail(
-    { organization, project, agent: component, environment },
+    { organization, project, agent: component },
     traceId,
     selectedSpanId,
     !!traceDetails?.spans?.length && !!selectedSpanId,

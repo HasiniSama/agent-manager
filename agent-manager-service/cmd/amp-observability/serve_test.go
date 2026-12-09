@@ -19,6 +19,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,18 +28,23 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/query/querytest"
 )
 
-// TestInitWritesTheQueryServicesSettings: observability-query's folder gets
+// TestInitWritesTheQueryServicesSettings: amp-observer's folder gets
 // the reader login, the store, and its own settings, which load as they are.
 func TestInitWritesTheQueryServicesSettings(t *testing.T) {
 	clearSettings(t)
 	setClickHouse(t)
 	t.Setenv("MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS", "http://localhost:9000,http://localhost:3000")
 	t.Setenv("MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL", "https://amp-api:9243/api/internal/v1/workloads/heartbeat")
+	t.Setenv("MODULE_OBSERVABILITY_QUERY_KEYS_URL", "http://amp-api:8080/auth/external/jwks.json")
 	t.Setenv("MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE", "/amp/credential/credential")
 	t.Setenv("MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY", "true")
+	t.Setenv("MODULE_OBSERVABILITY_CREDENTIAL", "cred-id.s3cret")
 	dir := t.TempDir()
 	if err := run(context.Background(), []string{"init", dir}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "query", "settings.yaml")); err != nil || bytes.Contains(b, []byte("s3cret")) {
+		t.Errorf("the settings file holds the credential, or %v", err)
 	}
 	config, err := loadSettings(filepath.Join(dir, "query", "settings.yaml"), settings())
 	if err != nil {
@@ -52,6 +58,7 @@ func TestInitWritesTheQueryServicesSettings(t *testing.T) {
 		"query.keys-file":                 "/amp/keys/jwks.json",
 		"query.allowed-origins":           "http://localhost:9000,http://localhost:3000",
 		"query.heartbeat-url":             "https://amp-api:9243/api/internal/v1/workloads/heartbeat",
+		"query.keys-url":                  "http://amp-api:8080/auth/external/jwks.json",
 		"query.credential-file":           "/amp/credential/credential",
 		"query.core-insecure-skip-verify": "true",
 		"clickhouse.cleaner-user":         "amp_cleaner",
@@ -62,15 +69,33 @@ func TestInitWritesTheQueryServicesSettings(t *testing.T) {
 	}
 }
 
+// TestUserTokens: file login needs no setting; an identity provider's keys,
+// issuers and audiences replace file login's.
+func TestUserTokens(t *testing.T) {
+	config := func(values map[string]string) func(string) string { return func(k string) string { return values[k] } }
+	users, keysURL, err := userTokens(config(nil))
+	if err != nil || keysURL != "" || !slices.Equal(users.Issuers, []string{"amp-file-auth"}) || !slices.Equal(users.Audiences, []string{"urn:wso2:amp"}) {
+		t.Errorf("no settings: %+v, %q, %v; want file login's", users, keysURL, err)
+	}
+	users, keysURL, err = userTokens(config(map[string]string{
+		"query.key-manager-jwks-url": "http://thunder:8080/oauth2/jwks", "query.key-manager-issuer": "http://thunder.amp.localhost:8080",
+		"query.key-manager-audience": "urn:wso2:amp, amctl",
+	}))
+	if err != nil || keysURL != "http://thunder:8080/oauth2/jwks" || !slices.Equal(users.Issuers, []string{"http://thunder.amp.localhost:8080"}) ||
+		!slices.Equal(users.Audiences, []string{"urn:wso2:amp", "amctl"}) {
+		t.Errorf("an identity provider: %+v, %q, %v", users, keysURL, err)
+	}
+}
+
 func TestServeRefusals(t *testing.T) {
 	dir := t.TempDir()
 	keys := filepath.Join(dir, "jwks.json")
 	querytest.WriteKeySet(t, keys, querytest.NewSigner(t, "k1"))
 	credential := writeFile(t, "credential", "cred-id.secret\n")
-	empty := writeFile(t, "empty", "\n")
 	base := map[string]string{
 		"MODULE_OBSERVABILITY_CLICKHOUSE_URL": "http://127.0.0.1:1", "MODULE_OBSERVABILITY_CLICKHOUSE_USER": "amp_reader",
 		"MODULE_OBSERVABILITY_QUERY_KEYS_FILE":       keys,
+		"MODULE_OBSERVABILITY_QUERY_KEYS_URL":        "http://127.0.0.1:1/jwks.json",
 		"MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL":   "https://127.0.0.1:1/api/internal/v1/workloads/heartbeat",
 		"MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE": credential,
 	}
@@ -86,8 +111,21 @@ func TestServeRefusals(t *testing.T) {
 		"an http heartbeat URL": {
 			env: map[string]string{"MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL": "http://amp-api:9243/api/internal/v1/workloads/heartbeat"}, want: "https",
 		},
-		"no credential file":  {env: map[string]string{"MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE": filepath.Join(dir, "missing")}, want: "MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE"},
-		"an empty credential": {env: map[string]string{"MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE": empty}, want: "is empty"},
+		"no keys URL": {env: map[string]string{"MODULE_OBSERVABILITY_QUERY_KEYS_URL": ""}, want: "MODULE_OBSERVABILITY_QUERY_KEYS_URL is not set"},
+		"a keys URL with a login": {
+			env: map[string]string{"MODULE_OBSERVABILITY_QUERY_KEYS_URL": "https://u:p@amp.example.com/jwks.json"}, want: "MODULE_OBSERVABILITY_QUERY_KEYS_URL must be an http or https URL with no login",
+		},
+		"a keys file for a URL": {env: map[string]string{"MODULE_OBSERVABILITY_QUERY_KEYS_URL": "file:///jwks.json"}, want: "MODULE_OBSERVABILITY_QUERY_KEYS_URL must be"},
+		"an identity provider's keys with file login's issuer": {
+			env: map[string]string{"MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL": "https://idp.example.com/jwks"}, want: "set MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER",
+		},
+		"an identity provider's keys in a file": {
+			env: map[string]string{
+				"MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL": "/etc/jwks.json",
+				"MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_ISSUER":   "https://idp.example.com",
+			}, want: "MODULE_OBSERVABILITY_QUERY_KEY_MANAGER_JWKS_URL must be an http or https URL",
+		},
+		"no credential": {env: map[string]string{"MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE": ""}, want: "set MODULE_OBSERVABILITY_CREDENTIAL or"},
 		"a heartbeat URL with a login": {
 			env: map[string]string{"MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL": "https://u:p@amp-api:9243/api/internal/v1/workloads/heartbeat"}, want: "no login",
 		},
@@ -127,6 +165,7 @@ func TestServeWarnsOnceWhenSkippingTheCoresCertificate(t *testing.T) {
 		t.Setenv("MODULE_OBSERVABILITY_CLICKHOUSE_URL", "http://127.0.0.1:1")
 		t.Setenv("MODULE_OBSERVABILITY_CLICKHOUSE_USER", "amp_reader")
 		t.Setenv("MODULE_OBSERVABILITY_QUERY_KEYS_FILE", keys)
+		t.Setenv("MODULE_OBSERVABILITY_QUERY_KEYS_URL", "http://127.0.0.1:1/jwks.json")
 		t.Setenv("MODULE_OBSERVABILITY_QUERY_HEARTBEAT_URL", "https://127.0.0.1:1/api/internal/v1/workloads/heartbeat")
 		t.Setenv("MODULE_OBSERVABILITY_QUERY_CREDENTIAL_FILE", writeFile(t, "credential", "cred-id.secret\n"))
 		t.Setenv("MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY", value)
@@ -150,7 +189,7 @@ func TestSplitList(t *testing.T) {
 // TestServeWarnsOnceOfAnHTTPStore: an http store URL logs one warning at
 // start; an https one, none.
 func TestServeWarnsOnceOfAnHTTPStore(t *testing.T) {
-	const warning = "observability-query: the store's passwords are sent unencrypted; use https beyond the bundled ClickHouse"
+	const warning = "amp-observer: the store's passwords are sent unencrypted; use https beyond the bundled ClickHouse"
 	for url, want := range map[string]int{"http://127.0.0.1:1": 1, "https://127.0.0.1:1": 0} {
 		clearSettings(t)
 		t.Setenv("MODULE_OBSERVABILITY_CLICKHOUSE_URL", url)

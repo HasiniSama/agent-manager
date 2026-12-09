@@ -1,22 +1,21 @@
 # The bundled ClickHouse, for development only: `make up-observability` and
-# `make dev-up-observability` add it to docker-compose.yml
-# unless .env names your own ClickHouse or they run with STORE=own. The
-# release bundle leaves it out; real installs use their own ClickHouse.
+# `make dev-up-observability` add it to docker-compose.yml, with
+# MODULE_OBSERVABILITY_CLICKHOUSE_URL=http://clickhouse:8123, unless .env names
+# your own ClickHouse or they run with STORE=own. The release bundle leaves it
+# out; real installs use their own ClickHouse.
 #
 # ClickHouse starts with the users file observability-init writes, with
 # password hashes, and is reachable only on internal networks: from the
-# schema step and observability-query on one, and from the collector on
+# schema step and amp-observer on one, and from the collector on
 # another. amp-api reaches neither.
 
 services:
   observability-init:
     environment:
-      MODULE_OBSERVABILITY_CLICKHOUSE_URL: http://clickhouse:8123
       MODULE_OBSERVABILITY_STORE_FILE_OWNER: "101:101"
 
   clickhouse:
     image: clickhouse/clickhouse-server:25.8.33.6
-    profiles: [observability]
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       # The users file observability-init writes, with password hashes, as
@@ -44,7 +43,7 @@ services:
         condition: service_healthy
     networks: [observability-store]
 
-  observability-query:
+  amp-observer:
     depends_on:
       clickhouse:
         condition: service_healthy
@@ -60,7 +59,7 @@ volumes:
   clickhouse-data:
 
 networks:
-  # ClickHouse, the schema step and observability-query. Internal: no route
+  # ClickHouse, the schema step and amp-observer. Internal: no route
   # out.
   observability-store:
     internal: true

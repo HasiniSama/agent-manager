@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -35,10 +36,17 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/store/backends"
 )
 
-// defaultListen is observability-query's address unless configured.
+// defaultListen is amp-observer's address unless configured.
 const defaultListen = ":8080"
 
-// listen opens observability-query's listener; tests hand in one already open.
+// fileLoginIssuer and fileLoginAudience are in the tokens amp-api gives users
+// who sign in with file login.
+const (
+	fileLoginIssuer   = "amp-file-auth"
+	fileLoginAudience = "urn:wso2:amp"
+)
+
+// listen opens amp-observer's listener; tests hand in one already open.
 var listen = net.Listen
 
 const (
@@ -46,14 +54,13 @@ const (
 	schemaCheckTimeout = 10 * time.Second
 	// shutdownTimeout is how long requests in flight get on shutdown.
 	shutdownTimeout = 10 * time.Second
-	// maxHeaderBytes caps a request's headers; a token is at most 8 KiB.
-	maxHeaderBytes = 16 << 10
+	// maxHeaderBytes caps a request's headers; a token is at most 16 KiB.
+	maxHeaderBytes = 32 << 10
 )
 
-// serve runs observability-query until ctx ends. It refuses to start while
+// serve runs amp-observer until ctx ends. It refuses to start while
 // the store's schema is behind this build. It serves at once from a good keys
-// file; without one it listens only once the core's keys are fetched into it,
-// or the disabled key set is written there.
+// file; without one it listens only once the core's keys are downloaded.
 func serve(ctx context.Context, config func(string) string, log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -62,7 +69,7 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 		return fmt.Errorf("observability: no trace store configured: set %s", backends.Keys())
 	}
 	if w := unencrypted(b, config); w != "" {
-		log.Warn("observability-query: " + w)
+		log.Warn("amp-observer: " + w)
 	}
 	if b.Open == nil {
 		return fmt.Errorf("observability: the %s store can't be read", b.Name)
@@ -85,21 +92,31 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 	if err != nil {
 		return err
 	}
+	keysURL, err := urlSetting(config, "query.keys-url")
+	if err != nil {
+		return err
+	}
+	users, idpKeysURL, err := userTokens(config)
+	if err != nil {
+		return err
+	}
 	if b.SchemaReader != nil {
 		if err := checkSchema(ctx, b, config); err != nil {
 			return err
 		}
 	}
-	keys, err := session.Start(ctx, cmp.Or(config("query.keys-file"), obsinit.KeysFile))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return fmt.Errorf("observability: %w", err)
+	sw := query.NewSwitch(log)
+	keys, ok := query.StartKeys(ctx, keysURL, cmp.Or(config("query.keys-file"), obsinit.KeysFile), sw, log)
+	if !ok {
+		return nil
+	}
+	users.Keys = keys
+	if idpKeysURL != "" {
+		users.Keys = query.StartUserKeys(ctx, idpKeysURL, log)
 	}
 	srv := &http.Server{
 		Addr:              cmp.Or(config("query.listen"), defaultListen),
-		Handler:           query.NewServer(traces, keys, origins, log).Handler(),
+		Handler:           query.NewServer(traces, users, origins, sw, log).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      90 * time.Second,
@@ -110,22 +127,23 @@ func serve(ctx context.Context, config func(string) string, log *slog.Logger) er
 	if err != nil {
 		return fmt.Errorf("observability: %w", err)
 	}
-	go query.NewReporter(session, b.Name, traces, keys, log).Run(ctx)
+	// The core shows a session as connected, so it starts once reads get in.
+	go session.Run(ctx, sw)
+	go query.NewReporter(session, b.Name, traces, keys, sw, log).Run(ctx)
 	if cleaner != nil {
 		go query.NewDeleter(session, cleaner, log).Run(ctx)
 	} else {
-		log.Warn("observability-query: no cleaner login; a deleted agent's spans stay until they expire")
+		log.Warn("amp-observer: no cleaner login; a deleted agent's spans stay until they expire")
 	}
-	log.Info("observability-query: serving", "addr", ln.Addr().String(), "store", b.Name)
+	log.Info("amp-observer: serving", "addr", ln.Addr().String(), "store", b.Name)
 	return listenAndServe(ctx, srv, ln)
 }
 
 // version is reported in heartbeats; the image sets it at build time.
 var version = "dev"
 
-// newSession is observability-query's session with the core, from the
-// heartbeat URL, the credential file and whether to check the core's
-// certificate.
+// newSession is amp-observer's session with the core, from the heartbeat URL,
+// its credential and whether to check the core's certificate.
 func newSession(config func(string) string, log *slog.Logger) (*query.Session, error) {
 	heartbeat := config("query.heartbeat-url")
 	if heartbeat == "" {
@@ -140,17 +158,49 @@ func newSession(config func(string) string, log *slog.Logger) (*query.Session, e
 		return nil, fmt.Errorf("observability: %s: %w", backends.EnvName("query.heartbeat-url"), err)
 	}
 	if skipVerify {
-		log.Warn("observability-query: not checking amp-api's certificate (" + backends.EnvName("query.core-insecure-skip-verify") + "); give amp-api a real certificate in production")
+		log.Warn("amp-observer: not checking amp-api's certificate (" + backends.EnvName("query.core-insecure-skip-verify") + "); give amp-api a real certificate in production")
 	}
-	credential, err := readCredential(config("query.credential-file"))
-	if err != nil {
-		return nil, err
+	credential := query.Credential{
+		Given: strings.TrimSpace(config("credential")), File: config("query.credential-file"), SetupTokenFile: config("query.setup-token-file"),
+	}
+	if credential.Given == "" && credential.File == "" {
+		return nil, fmt.Errorf("observability: set %s or %s", backends.EnvName("credential"), backends.EnvName("query.credential-file"))
 	}
 	instance, err := os.Hostname()
 	if err != nil || instance == "" || strings.ContainsFunc(instance, unicode.IsSpace) {
 		instance = "default"
 	}
 	return query.NewSession(heartbeat, credential, instance, version, client, log), nil
+}
+
+// userTokens are the user tokens serve accepts, without their keys: file
+// login's, signed with the core's keys, or an identity provider's, signed with
+// those at idpKeysURL.
+func userTokens(config func(string) string) (users query.UserTokens, idpKeysURL string, err error) {
+	const keysKey, issuerKey = "query.key-manager-jwks-url", "query.key-manager-issuer"
+	users.Issuers = splitList(cmp.Or(config(issuerKey), fileLoginIssuer))
+	users.Audiences = splitList(cmp.Or(config("query.key-manager-audience"), fileLoginAudience))
+	if config(keysKey) == "" {
+		return users, "", nil
+	}
+	if slices.Contains(users.Issuers, fileLoginIssuer) {
+		return users, "", fmt.Errorf("observability: %s is set, so set %s to the identity provider's issuer too", backends.EnvName(keysKey), backends.EnvName(issuerKey))
+	}
+	idpKeysURL, err = urlSetting(config, keysKey)
+	return users, idpKeysURL, err
+}
+
+// urlSetting is the URL in key, which must be set to one keys can be
+// downloaded from.
+func urlSetting(config func(string) string, key string) (string, error) {
+	v := config(key)
+	if v == "" {
+		return "", fmt.Errorf("observability: %s is not set", backends.EnvName(key))
+	}
+	if err := query.CheckKeysURL(v); err != nil {
+		return "", fmt.Errorf("observability: %s %w", backends.EnvName(key), err)
+	}
+	return v, nil
 }
 
 // coreSkipVerify is query.core-insecure-skip-verify: true or false,
@@ -163,23 +213,6 @@ func coreSkipVerify(config func(string) string) (bool, error) {
 		return true, nil
 	}
 	return false, fmt.Errorf("observability: %s must be true or false", backends.EnvName("query.core-insecure-skip-verify"))
-}
-
-// readCredential reads the workload credential from its file; the error
-// never holds it.
-func readCredential(path string) (string, error) {
-	if path == "" {
-		return "", fmt.Errorf("observability: %s is not set", backends.EnvName("query.credential-file"))
-	}
-	b, err := os.ReadFile(path) //nolint:gosec // the operator names the file
-	if err != nil {
-		return "", fmt.Errorf("observability: %s: %w", backends.EnvName("query.credential-file"), err)
-	}
-	c := strings.TrimSpace(string(b))
-	if c == "" {
-		return "", fmt.Errorf("observability: the credential file %s is empty", path)
-	}
-	return c, nil
 }
 
 // listenAndServe serves on ln until ctx ends, then shuts down.

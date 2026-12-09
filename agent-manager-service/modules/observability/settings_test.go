@@ -25,8 +25,8 @@ import (
 // the module reads, so the configuration reference stays complete. The
 // module reads only its control settings; the data plane's are its own.
 func TestEverySettingIsDocumented(t *testing.T) {
-	var read []string
-	_, err := agentSetup(func(key string) string {
+	read := []string{"image", "setup-token-file"}
+	_, err := configuredAddresses(func(key string) string {
 		read = append(read, key)
 		return ""
 	})

@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,15 +93,15 @@ var unguardedRouteAllowlist = map[routeKey]string{
 		"as a HandleInternal workload route the core requires a gateway-controller workload token and the handler resolves the gateway it names.",
 	{"handle", "Handle", "method"}: "the AI Gateway's adapter onto modkit.Runtime.Handle: the module host registers each route through " +
 		"RouteRegistrar.HandleModuleRoute, which applies the permission the route names.",
-	{"observabilityControlRoutes", "Handle", "http.MethodPost"}: "the observability module's read-token route, mounted with modkit.Runtime.Handle with " +
-		"PermTracesRead: the module host registers it through RouteRegistrar.HandleModuleRoute, which applies that permission.",
 	{"observabilityControlRoutes", "Handle", "http.MethodGet"}: "the observability module's control routes, mounted with modkit.Runtime.Handle: the module host " +
 		"registers each route through RouteRegistrar.HandleModuleRoute, which applies the permission the route names.",
-	{"observabilityQueryRoutes", "HandleFunc", "GET pattern"}: "observability-query's trace routes, in the amp-observability binary, never linked into amp: " +
-		"each is wrapped in Server.authorized, which verifies a read token against the keys file and reads only the token's scope.",
-	{"observabilityQueryRoutes", "HandleFunc", "OPTIONS pattern"}: "observability-query's CORS preflights, outside amp: they answer only the configured console origins " +
+	{"observabilityControlRoutes", "Handle", "http.MethodPatch"}: "as above; TestObservabilityRoutesAreAuthorized checks each route's permission.",
+	{"observabilityControlRoutes", "Handle", "http.MethodPost"}:  "as above; TestObservabilityRoutesAreAuthorized checks each route's permission.",
+	{"observabilityQueryRoutes", "HandleFunc", "GET pattern"}: "amp-observer's trace routes, in the amp-observability binary, never linked into amp: " +
+		"each is wrapped in Server.authorized, which verifies the user token and its permission to read traces, and reads only the token's organization.",
+	{"observabilityQueryRoutes", "HandleFunc", "OPTIONS pattern"}: "amp-observer's CORS preflights, outside amp: they answer only the configured console origins " +
 		"and read nothing.",
-	{"observabilityQueryRoutes", "HandleFunc", "GET /healthz"}:          "observability-query's liveness check, outside amp: it says only that the server answers.",
+	{"observabilityQueryRoutes", "HandleFunc", "GET /healthz"}:          "amp-observer's liveness check, outside amp: it says only that the server answers.",
 	{"registerJWKSRoute", "HandleFunc", "GET /auth/external/jwks.json"}: "publishes public signing keys and must be unauthenticated.",
 	{"registerFileAuthRoutes", "Handle", "POST /auth/login"}: "file-mode sign-in: this is where a caller goes to obtain a token, so it cannot " +
 		"require one. It verifies a bcrypt password against the configured user file and answers 404 when file mode is off; both outcomes are " +
@@ -217,11 +218,13 @@ var declaredButUnenforcedPermissions = map[string]string{
 	"gwperm.MCPServerConfigureGuardrail":   "NOT ENFORCED: no route consults it",
 	"gwperm.MCPServerAPIKeyManage":         "NOT ENFORCED: no route consults it",
 
+	// --- ENFORCED OUTSIDE AMP ----------------------------------------------
+	"observability.TracesRead": "ENFORCED BY AMP-OBSERVER: it refuses a user token without the scope, and " +
+		"TestUserTracesScope checks the scope is this permission's.",
+
 	// --- ENFORCED BY THE MODULE HOST ---------------------------------------
-	// Routes mounted with modkit.Runtime.Handle name their permission there;
-	// the walk above cannot see it.
-	"observability.TracesRead": "ENFORCED BY THE MODULE HOST: POST /m/observability/read-token passes PermTracesRead to " +
-		"modkit.Runtime.Handle, and TestObservabilityRoutesAreAuthorized checks the mounted route requires it.",
+	"observability.SetupUpdate": "ENFORCED BY THE MODULE HOST: the module's /connection routes name it, as " +
+		"TestObservabilityRoutesAreAuthorized checks.",
 
 	// --- NOT SERVED --------------------------------------------------------
 	// Lite does not serve these features; their placeholder routes are gone.
@@ -700,7 +703,10 @@ func isPermissionType(e ast.Expr) bool {
 }
 
 // isPermissionValue is true when every value of spec is a string literal
-// naming a permission.
+// naming a permission by its full name: a module's
+// "<namespace>:<resource>:<action>", or a core "<resource>:<action>". A
+// module's short name ("trace:read") is not one; it differs from a core name
+// in naming a resource the core does not.
 func isPermissionValue(spec *ast.ValueSpec) bool {
 	if len(spec.Values) == 0 {
 		return false
@@ -712,6 +718,9 @@ func isPermissionValue(spec *ast.ValueSpec) bool {
 		}
 		value, err := strconv.Unquote(lit.Value)
 		if err != nil || !strings.Contains(value, ":") || strings.Contains(value, " ") {
+			return false
+		}
+		if resource, _, _ := strings.Cut(value, ":"); strings.Count(value, ":") == 1 && !slices.Contains(rbac.ReservedResources(), resource) {
 			return false
 		}
 	}

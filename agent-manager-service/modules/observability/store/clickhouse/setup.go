@@ -46,6 +46,28 @@ var sqlName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // sqlNumber is a setting value written unquoted.
 var sqlNumber = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
+// usersSetup is a users file's profiles and logins, as SQL.
+type usersSetup struct {
+	profiles []profileSetup
+	logins   []loginSetup
+}
+
+// profileSetup is a profile's name and its settings as SQL.
+type profileSetup struct{ name, settings string }
+
+// loginSetup is one login: its password's hash, its hosts as SQL, its profile
+// and its grants without their TO.
+type loginSetup struct {
+	name, hash, profile string
+	hosts, grants       []string
+}
+
+// createUser is the login's CREATE USER, which create starts.
+func (l loginSetup) createUser(create string) string {
+	return fmt.Sprintf("%s %s IDENTIFIED WITH sha256_hash BY '%s' HOST %s SETTINGS PROFILE '%s'",
+		create, l.name, l.hash, strings.Join(l.hosts, ", "), l.profile)
+}
+
 // SetupSQL is SQL that creates UsersFile's profiles and logins on a ClickHouse
 // the operator runs, with the same password hashes, hosts, profiles and grants.
 func SetupSQL(database string, passwords map[string]string) ([]byte, error) {
@@ -58,35 +80,59 @@ func SetupSQL(database string, passwords map[string]string) ([]byte, error) {
 
 // setupSQL is the SQL for the users file file.
 func setupSQL(file []byte) ([]byte, error) {
-	var root xmlElement
-	if err := xml.Unmarshal(file, &root); err != nil {
-		return nil, fmt.Errorf("clickhouse: users file: %w", err)
+	setup, err := readUsers(file)
+	if err != nil {
+		return nil, err
 	}
 	var out bytes.Buffer
 	out.WriteString(setupSQLHeader)
-	for _, section := range root.Elements {
-		for _, el := range section.Elements {
-			var err error
-			switch section.XMLName.Local {
-			case "profiles":
-				err = profileSQL(&out, el)
-			case "users":
-				err = userSQL(&out, el)
-			default:
-				err = fmt.Errorf("users.xml's <%s> has no SQL form", section.XMLName.Local)
-			}
-			if err != nil {
-				return nil, fmt.Errorf("clickhouse: %w", err)
-			}
+	for _, p := range setup.profiles {
+		fmt.Fprintf(&out, "CREATE SETTINGS PROFILE OR REPLACE %s SETTINGS %s;\n", p.name, p.settings)
+	}
+	for _, l := range setup.logins {
+		fmt.Fprintf(&out, "%s;\n", l.createUser("CREATE USER OR REPLACE"))
+		for _, g := range l.grants {
+			fmt.Fprintf(&out, "%s TO %s;\n", g, l.name)
 		}
 	}
 	return out.Bytes(), nil
 }
 
-// profileSQL writes a CREATE SETTINGS PROFILE for profile p.
-func profileSQL(out *bytes.Buffer, p xmlElement) error {
+// readUsers reads the users file file.
+func readUsers(file []byte) (usersSetup, error) {
+	var setup usersSetup
+	var root xmlElement
+	if err := xml.Unmarshal(file, &root); err != nil {
+		return setup, fmt.Errorf("clickhouse: users file: %w", err)
+	}
+	for _, section := range root.Elements {
+		for _, el := range section.Elements {
+			switch section.XMLName.Local {
+			case "profiles":
+				p, err := parseProfile(el)
+				if err != nil {
+					return setup, fmt.Errorf("clickhouse: %w", err)
+				}
+				setup.profiles = append(setup.profiles, p)
+			case "users":
+				l, err := parseLogin(el)
+				if err != nil {
+					return setup, fmt.Errorf("clickhouse: %w", err)
+				}
+				setup.logins = append(setup.logins, l)
+			default:
+				return setup, fmt.Errorf("clickhouse: users.xml's <%s> has no SQL form", section.XMLName.Local)
+			}
+		}
+	}
+	return setup, nil
+}
+
+// parseProfile reads profile p.
+func parseProfile(p xmlElement) (profileSetup, error) {
+	var none profileSetup
 	if !sqlName.MatchString(p.XMLName.Local) {
-		return fmt.Errorf("profile name %q has no SQL form", p.XMLName.Local)
+		return none, fmt.Errorf("profile name %q has no SQL form", p.XMLName.Local)
 	}
 	limits := map[string]string{}
 	var limited, settings []string
@@ -96,16 +142,16 @@ func profileSQL(out *bytes.Buffer, p xmlElement) error {
 		}
 		for _, c := range s.Elements {
 			if !sqlName.MatchString(c.XMLName.Local) {
-				return fmt.Errorf("profile %s: constraint %q has no SQL form", p.XMLName.Local, c.XMLName.Local)
+				return none, fmt.Errorf("profile %s: constraint %q has no SQL form", p.XMLName.Local, c.XMLName.Local)
 			}
 			var limit []string
 			for _, b := range c.Elements {
 				if b.XMLName.Local != "min" && b.XMLName.Local != "max" {
-					return fmt.Errorf("profile %s: constraint <%s> has no SQL form", p.XMLName.Local, b.XMLName.Local)
+					return none, fmt.Errorf("profile %s: constraint <%s> has no SQL form", p.XMLName.Local, b.XMLName.Local)
 				}
 				v, err := settingValue(b.Text)
 				if err != nil {
-					return err
+					return none, err
 				}
 				limit = append(limit, strings.ToUpper(b.XMLName.Local)+" "+v)
 			}
@@ -119,11 +165,11 @@ func profileSQL(out *bytes.Buffer, p xmlElement) error {
 			continue
 		}
 		if !sqlName.MatchString(name) {
-			return fmt.Errorf("profile %s: setting %q has no SQL form", p.XMLName.Local, name)
+			return none, fmt.Errorf("profile %s: setting %q has no SQL form", p.XMLName.Local, name)
 		}
 		v, err := settingValue(s.Text)
 		if err != nil {
-			return err
+			return none, err
 		}
 		setting := name + " = " + v
 		if l, ok := limits[name]; ok {
@@ -137,58 +183,54 @@ func profileSQL(out *bytes.Buffer, p xmlElement) error {
 			settings = append(settings, name+" "+l)
 		}
 	}
-	fmt.Fprintf(out, "CREATE SETTINGS PROFILE OR REPLACE %s SETTINGS %s;\n", p.XMLName.Local, strings.Join(settings, ", "))
-	return nil
+	return profileSetup{name: p.XMLName.Local, settings: strings.Join(settings, ", ")}, nil
 }
 
-// userSQL writes a CREATE USER and its GRANTs for login u.
-func userSQL(out *bytes.Buffer, u xmlElement) error {
-	if !sqlName.MatchString(u.XMLName.Local) {
-		return fmt.Errorf("user name %q has no SQL form", u.XMLName.Local)
+// parseLogin reads login u.
+func parseLogin(u xmlElement) (loginSetup, error) {
+	l := loginSetup{name: u.XMLName.Local}
+	if !sqlName.MatchString(l.name) {
+		return l, fmt.Errorf("user name %q has no SQL form", l.name)
 	}
-	var hash, profile string
-	var hosts, grants []string
 	for _, el := range u.Elements {
 		text := strings.TrimSpace(el.Text)
 		switch el.XMLName.Local {
 		case "password_sha256_hex":
-			hash = text
+			l.hash = text
 		case "profile":
-			profile = text
+			l.profile = text
 		case "quota":
 			if text != "default" {
-				return fmt.Errorf("user %s: quota %q has no SQL form", u.XMLName.Local, text)
+				return l, fmt.Errorf("user %s: quota %q has no SQL form", l.name, text)
 			}
 		case "networks":
 			for _, n := range el.Elements {
 				ip := strings.TrimSpace(n.Text)
 				if n.XMLName.Local != "ip" || !sqlWord.MatchString(ip) {
-					return fmt.Errorf("user %s: network <%s>%s has no SQL form", u.XMLName.Local, n.XMLName.Local, ip)
+					return l, fmt.Errorf("user %s: network <%s>%s has no SQL form", l.name, n.XMLName.Local, ip)
 				}
-				hosts = append(hosts, "IP '"+ip+"'")
+				l.hosts = append(l.hosts, ipHost(ip))
 			}
 		case "grants":
 			for _, q := range el.Elements {
 				g := strings.TrimSpace(q.Text)
 				if q.XMLName.Local != "query" || !strings.HasPrefix(g, "GRANT ") || strings.ContainsAny(g, ";'\"`") || strings.Contains(g, " TO ") {
-					return fmt.Errorf("user %s: grant %q has no SQL form", u.XMLName.Local, g)
+					return l, fmt.Errorf("user %s: grant %q has no SQL form", l.name, g)
 				}
-				grants = append(grants, g)
+				l.grants = append(l.grants, g)
 			}
 		default:
-			return fmt.Errorf("user %s: <%s> has no SQL form", u.XMLName.Local, el.XMLName.Local)
+			return l, fmt.Errorf("user %s: <%s> has no SQL form", l.name, el.XMLName.Local)
 		}
 	}
-	if !sqlWord.MatchString(hash) || !sqlName.MatchString(profile) || len(hosts) == 0 {
-		return fmt.Errorf("user %s needs a password hash, a profile and networks", u.XMLName.Local)
+	if !sqlWord.MatchString(l.hash) || !sqlName.MatchString(l.profile) || len(l.hosts) == 0 {
+		return l, fmt.Errorf("user %s needs a password hash, a profile and networks", l.name)
 	}
-	fmt.Fprintf(out, "CREATE USER OR REPLACE %s IDENTIFIED WITH sha256_hash BY '%s' HOST %s SETTINGS PROFILE '%s';\n",
-		u.XMLName.Local, hash, strings.Join(hosts, ", "), profile)
-	for _, g := range grants {
-		fmt.Fprintf(out, "%s TO %s;\n", g, u.XMLName.Local)
-	}
-	return nil
+	return l, nil
 }
+
+// ipHost is an address or network a login is allowed from, as SQL.
+func ipHost(ip string) string { return "IP '" + ip + "'" }
 
 // settingValue is a profile setting's value as SQL.
 func settingValue(raw string) (string, error) {

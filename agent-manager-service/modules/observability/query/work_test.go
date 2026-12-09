@@ -24,12 +24,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,15 +52,12 @@ type fakeCore struct {
 	beatStatus int
 	beatError  string
 	callStatus int
-	// callError is the error code an internal route's refusal carries.
-	callError  string
 	heartbeats []map[string]string
 	auth       []string
 	leases     []obsproto.LeaseResponse
 	done       []obsproto.DoneRequest
 	reports    []obsproto.Report
-	// keys is what the keys endpoint answers.
-	keys []byte
+	off        bool
 	// endpoints, when set, replace the URLs the heartbeat gives.
 	endpoints map[string]string
 }
@@ -76,13 +75,12 @@ func newFakeCore(t *testing.T) (*fakeCore, *Session, *bytes.Buffer) {
 		f.heartbeats = append(f.heartbeats, body)
 		if f.beatStatus != http.StatusOK {
 			w.WriteHeader(f.beatStatus)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": f.beatError})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": f.beatError, "message": "what to do"})
 			return
 		}
 		endpoints := map[string]string{
 			"rest": f.srv.URL + "/m/observability/internal", obsproto.EndpointLease: f.srv.URL + "/lease",
 			obsproto.EndpointDone: f.srv.URL + "/done", obsproto.EndpointReport: f.srv.URL + "/report",
-			obsproto.EndpointKeys: f.srv.URL + "/keys",
 		}
 		if f.endpoints != nil {
 			endpoints = f.endpoints
@@ -93,13 +91,10 @@ func newFakeCore(t *testing.T) (*fakeCore, *Session, *bytes.Buffer) {
 		return func(w http.ResponseWriter, r *http.Request) {
 			f.mu.Lock()
 			f.auth = append(f.auth, r.Header.Get("Authorization"))
-			status, code := f.callStatus, f.callError
+			status := f.callStatus
 			f.mu.Unlock()
 			if status != http.StatusOK {
 				w.WriteHeader(status)
-				if code != "" {
-					_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
-				}
 				return
 			}
 			handle(w, r)
@@ -127,14 +122,9 @@ func newFakeCore(t *testing.T) (*fakeCore, *Session, *bytes.Buffer) {
 		_ = json.NewDecoder(r.Body).Decode(&rep)
 		f.mu.Lock()
 		f.reports = append(f.reports, rep)
+		off := f.off
 		f.mu.Unlock()
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	mux.HandleFunc("POST /keys", internal(func(w http.ResponseWriter, _ *http.Request) {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(f.keys)
+		_ = json.NewEncoder(w).Encode(obsproto.ReportResponse{Off: off})
 	}))
 	f.srv = httptest.NewTLSServer(mux)
 	t.Cleanup(f.srv.Close)
@@ -146,7 +136,7 @@ func newFakeCore(t *testing.T) (*fakeCore, *Session, *bytes.Buffer) {
 	roots.AddCert(f.srv.Certificate())
 	client.Transport.(*http.Transport).TLSClientConfig.RootCAs = roots
 	var logs bytes.Buffer
-	return f, NewSession(f.srv.URL+"/hb", testCredential, "q-1", "test", client, slog.New(slog.NewJSONHandler(&logs, nil))), &logs
+	return f, NewSession(f.srv.URL+"/hb", Credential{Given: testCredential}, "q-1", "test", client, slog.New(slog.NewJSONHandler(&logs, nil))), &logs
 }
 
 func (f *fakeCore) set(beat, call int) {
@@ -181,7 +171,7 @@ func TestSessionHeartbeatsThenCallsWithItsToken(t *testing.T) {
 // doesn't hold is logged once each time it starts being refused, and a
 // module the core has disabled is not taken for one.
 func TestSessionSaysOnceWhenItsCredentialIsRefused(t *testing.T) {
-	const refused = "amp-api doesn't accept observability-query's credential; rerun observability-credential"
+	const refused = "amp-api doesn't accept amp-observer's credential; in the console, open Observability and select Reconfigure"
 	f, s, logs := newFakeCore(t)
 	ctx := context.Background()
 	f.mu.Lock()
@@ -213,6 +203,56 @@ func TestSessionSaysOnceWhenItsCredentialIsRefused(t *testing.T) {
 	_ = s.beat(ctx)
 	if strings.Contains(logs.String(), refused) {
 		t.Errorf("a disabled module was logged as a refused credential:\n%s", logs.String())
+	}
+}
+
+// resets drops every connection, each from another port.
+type resets struct{ port int }
+
+func (r *resets) RoundTrip(*http.Request) (*http.Response, error) {
+	r.port++
+	return nil, &net.OpError{Op: "read", Net: "tcp", Source: &net.TCPAddr{Port: r.port}, Err: syscall.ECONNRESET}
+}
+
+// TestSessionSaysOnceWhyItCantConnect: any failed heartbeat is logged with its
+// reason, once until the reason changes or it connects.
+func TestSessionSaysOnceWhyItCantConnect(t *testing.T) {
+	const line = "can't connect to amp-api"
+	for name, tc := range map[string]struct {
+		fail func(f *fakeCore, s *Session)
+		want string
+	}{
+		"amp-api is down":       {func(f *fakeCore, _ *Session) { f.srv.Close() }, "connection refused"},
+		"it drops connections":  {func(_ *fakeCore, s *Session) { s.client = &http.Client{Transport: &resets{}} }, "connection reset"},
+		"an untrusted one":      {func(_ *fakeCore, s *Session) { s.client, _ = CoreClient(s.heartbeatURL, false) }, "certificate"},
+		"an error":              {func(f *fakeCore, _ *Session) { f.set(http.StatusBadGateway, 0) }, "502"},
+		"another protocol":      {func(f *fakeCore, _ *Session) { f.set(http.StatusConflict, 0) }, "409: what to do"},
+		"the module turned off": {func(f *fakeCore, _ *Session) { f.set(http.StatusUnauthorized, 0) }, obsproto.ModuleInactive},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, s, logs := newFakeCore(t)
+			tc.fail(f, s)
+			for range 3 {
+				if err := s.beat(context.Background()); err == nil {
+					t.Fatal("the heartbeat succeeded")
+				}
+			}
+			if strings.Count(logs.String(), line) != 1 || !strings.Contains(logs.String(), tc.want) {
+				t.Errorf("want one line that says %q:\n%s", tc.want, logs.String())
+			}
+			if strings.Contains(logs.String(), testCredential) {
+				t.Error("logged the credential")
+			}
+		})
+	}
+
+	f, s, logs := newFakeCore(t)
+	for _, status := range []int{http.StatusBadGateway, http.StatusConflict, http.StatusOK, http.StatusConflict} {
+		f.set(status, 0)
+		_ = s.beat(context.Background())
+	}
+	if n := strings.Count(logs.String(), line); n != 3 {
+		t.Errorf("logged %d times, want 3:\n%s", n, logs.String())
 	}
 }
 
@@ -343,7 +383,7 @@ func TestDeleterMarksDoneOnlyWhatItDeleted(t *testing.T) {
 	}}}
 	cleaner := &failingCleaner{Store: memory.New(), fail: "y"}
 	traces := cleaner.Store
-	traces.Add(store.Scope{OrgID: "org-a", AgentID: "x", Names: store.Names{Org: "a"}}, store.Trace{TraceID: "tx"}, store.SpanDetails{SpanID: "s"})
+	traces.Add(store.Scope{OrgID: "org-a", AgentID: "x"}, store.Trace{TraceID: "tx"}, store.SpanDetails{SpanID: "s"})
 	ctx := context.Background()
 	if err := s.beat(ctx); err != nil {
 		t.Fatal(err)
@@ -358,7 +398,7 @@ func TestDeleterMarksDoneOnlyWhatItDeleted(t *testing.T) {
 	if !slices.Equal(f.done, []obsproto.DoneRequest{{ID: "t1", LeaseID: "l1"}}) {
 		t.Errorf("done = %v, want only t1 under its lease", f.done)
 	}
-	page, err := traces.QueryTraces(ctx, store.Scope{OrgID: "org-a", AgentID: "x", Names: store.Names{Org: "a"}}, store.TraceQuery{})
+	page, err := traces.QueryTraces(ctx, store.Scope{OrgID: "org-a", AgentID: "x"}, store.TraceQuery{})
 	if err != nil || len(page.Traces) != 0 {
 		t.Errorf("agent x's traces after its delete: %v, %v", page, err)
 	}
@@ -449,7 +489,7 @@ func (b brokenStore) NewestSpan(context.Context, time.Time, time.Time) (time.Tim
 func TestReporterReportsOnceConnected(t *testing.T) {
 	f, s, _ := newFakeCore(t)
 	keys, _ := loadKeys(t, querytest.NewSigner(t, "k1"))
-	r := NewReporter(s, "memory", memory.New(), keys, slog.New(slog.DiscardHandler))
+	r := NewReporter(s, "memory", memory.New(), keys, nil, slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go r.Run(ctx)
@@ -477,7 +517,7 @@ func TestReporterReportsAggregatesOnly(t *testing.T) {
 	now := time.Now()
 	traces := memory.New()
 	traces.Add(botScope, store.Trace{TraceID: "t"}, store.SpanDetails{SpanID: "s", StartTime: now.Add(-time.Hour), Attributes: map[string]any{"prompt": "secret-span-content"}})
-	r := NewReporter(s, "memory", traces, keys, slog.New(slog.DiscardHandler))
+	r := NewReporter(s, "memory", traces, keys, nil, slog.New(slog.DiscardHandler))
 	r.now = func() time.Time { return now }
 
 	rep := r.report(context.Background())

@@ -22,6 +22,7 @@ package main
 import (
 	"cmp"
 	"context"
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -30,6 +31,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -45,13 +47,20 @@ Commands:
   init DIR   write the data plane's files into DIR, one folder per reader
   sql [DIR]  do the same (DIR is /out unless given), then print the SQL that
              creates the logins on your own trace store
-  migrate    apply the trace store's schema
-  serve      run observability-query, which serves traces to read tokens
+  migrate    create the trace store's logins, the first time, and apply its
+             schema
+  serve      run amp-observer, which serves traces to signed-in users
+  compose    print the Compose file that runs all of it on a machine of its own
 
 Settings come from --config, a YAML file of keys and values, and from
 MODULE_OBSERVABILITY_<KEY> or MODULE_OBSERVABILITY_<KEY>_FILE, which win.
 Passwords never go in the settings file.
 `
+
+// composeFile is a copy of deployments/standalone/docker-compose.observability.yml.
+//
+//go:embed docker-compose.yml
+var composeFile []byte
 
 // migrateTimeout bounds one migration.
 const migrateTimeout = 5 * time.Minute
@@ -149,6 +158,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			return err
 		}
 		return serve(ctx, config, slog.New(slog.NewJSONHandler(stdout, nil)))
+	case "compose":
+		if len(rest) != 0 {
+			return errUsage
+		}
+		_, err := stdout.Write(composeFile)
+		return err
 	default:
 		return errUsage
 	}
@@ -197,7 +212,7 @@ func initDir(dir string, config func(string) string) (obsinit.Store, error) {
 		s.Settings[obsinit.QueryDir] = map[string]string{}
 	}
 	for _, q := range serveSettings {
-		if v := cmp.Or(config(q.Key), q.Default); v != "" {
+		if v := cmp.Or(config(q.Key), q.Default); v != "" && !q.Secret {
 			s.Settings[obsinit.QueryDir][q.Key] = v
 		}
 	}
@@ -243,7 +258,8 @@ func fileOwners(config func(string) string) (map[string]*initfiles.Owner, error)
 	return owners, errors.Join(errs...)
 }
 
-// migrate applies the configured store's schema and says what it did.
+// migrate creates the configured store's missing logins, applies its schema
+// and says what it did.
 func migrate(ctx context.Context, stdout io.Writer, config func(string) string) error {
 	b := backends.Pick(config)
 	if b == nil {
@@ -262,6 +278,17 @@ func migrate(ctx context.Context, stdout io.Writer, config func(string) string) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, migrateTimeout)
 	defer cancel()
+	if b.CreateLogins != nil {
+		created, err := b.CreateLogins(ctx, config)
+		if err != nil {
+			return err
+		}
+		if len(created) > 0 {
+			if _, err := fmt.Fprintf(stdout, "observability: created the %s logins %s\n", b.Name, strings.Join(created, ", ")); err != nil {
+				return err
+			}
+		}
+	}
 	res, err := store.Migrate(ctx, s)
 	if err != nil {
 		return fmt.Errorf("observability: %w", err)

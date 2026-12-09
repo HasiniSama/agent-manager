@@ -3,8 +3,8 @@ info:
   title: Observability module API
   description: |
     The observability module's control routes, under `/m/observability`. Trace content is never
-    served here: the console and amctl read traces from observability-query, at the query URL
-    `GET /setup` gives, with a read token from `POST /read-token`.
+    served here: the console and amctl read traces from amp-observer, at the query URL
+    `GET /setup` gives, with the Agent Manager sign-in token.
 
     The routes exist only while the module is active: they answer 404 before it is installed and
     after it is disabled.
@@ -27,13 +27,14 @@ paths:
       summary: Where agents send traces, and where traces are read
       description: |
         The OTLP/HTTP endpoint agents send their spans to, with their agent key as
-        `Authorization: Bearer` (the module's `otlp-endpoint` setting), and the URL of
-        observability-query, where traces are read with a read token (`query-url`). Any
-        signed-in user of the organization may read it.
+        `Authorization: Bearer`, the URL of amp-observer, where traces are read with a sign-in
+        token, and whether observability is set up and on. Each address is the module's setting
+        (`otlp-endpoint`, `query-url`) when it is set, else the public URL an admin saved, else the
+        default. Any signed-in user of the organization may read it.
       operationId: getAgentSetup
       responses:
         "200":
-          description: The trace endpoint and the query URL
+          description: The trace endpoint, the query URL and the status
           content:
             application/json:
               schema:
@@ -43,56 +44,83 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /read-token:
-    post:
-      tags: [read-tokens]
-      summary: Mint a read token for one agent's traces
+  /connection:
+    get:
+      tags: [connection]
+      summary: How observability is set up, and whether it works
       description: |
-        A short-lived token observability-query accepts for reading one agent's traces: the
-        core's workload token for the module, with the scope `traces.read`, the caller as its
-        subject (`user:<principal>`), and the organization, project, agent and, if named,
-        environment as claims, by ID and name. The names are resolved in the caller's
-        organization; an unknown one is a 404. The token lasts the core's default workload token
-        lifetime (15 minutes); renew it before `expiresAt`. Needs `traces-read`.
-      operationId: mintReadToken
+        One observability serves every organization, so only an admin of the platform organization
+        (`PLATFORM_ADMIN_OU_ID`) with the `observability:observability_setup:update` permission may
+        read or change how it is set up.
+      operationId: getConnection
+      responses:
+        "200":
+          description: The connection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Connection"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [connection]
+      summary: Change observability's address, or turn it on or off
+      description: |
+        Off, new spans are refused and traces can't be read; saved traces are kept. It takes effect
+        within about 20 seconds, with no restart.
+      operationId: updateConnection
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ReadTokenRequest"
+              $ref: "#/components/schemas/ConnectionUpdate"
       responses:
         "200":
-          description: The read token
-          headers:
-            Cache-Control:
-              schema:
-                type: string
-                enum: [no-store]
+          description: The connection, changed
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ReadToken"
+                $ref: "#/components/schemas/Connection"
         "400":
-          description: No project or agent name, or a body that is not the request
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: The caller lacks `observability:traces-read`
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
+          $ref: "#/components/responses/Forbidden"
         "404":
-          description: The module is not active, or the project, agent or environment is not in the caller's organization
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The configuration sets an address, so it can't be changed here
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+
+  /connection/credential:
+    post:
+      tags: [connection]
+      summary: Make a new credential for amp-observer
+      description: |
+        The credential is shown only here. Every credential the module made before stops working.
+      operationId: createObserverCredential
+      responses:
+        "201":
+          description: The credential
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObserverCredential"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
 components:
   securitySchemes:
@@ -109,6 +137,18 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
+    BadRequest:
+      description: Not a valid change
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: Not an admin of the platform organization
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
     NotFound:
       description: The module is not active
       content:
@@ -119,7 +159,7 @@ components:
   schemas:
     AgentSetup:
       type: object
-      required: [otlpEndpoint, queryUrl]
+      required: [otlpEndpoint, queryUrl, status]
       properties:
         otlpEndpoint:
           type: string
@@ -131,36 +171,75 @@ components:
         queryUrl:
           type: string
           format: uri
-          description: observability-query's URL, where traces are read with a read token.
+          description: amp-observer's URL, where traces are read with the sign-in token.
           example: http://localhost:9098
-    ReadTokenRequest:
+        status:
+          $ref: "#/components/schemas/ObservabilityStatus"
+    ObservabilityStatus:
+      type: string
+      enum: [not_set_up, "on", "off"]
+      description: Whether observability is set up, and on.
+    Address:
       type: object
-      required: [project, agent]
-      additionalProperties: false
+      required: [url]
       properties:
-        project:
-          type: string
-          description: The project's name
-        agent:
-          type: string
-          description: The agent's name, in that project
-        environment:
-          type: string
-          description: An environment's name, to read only that environment's traces
-    ReadToken:
-      type: object
-      required: [token, expiresAt, queryUrl]
-      properties:
-        token:
-          type: string
-          description: "Sent to observability-query as `Authorization: Bearer <token>`"
-        expiresAt:
-          type: string
-          format: date-time
-        queryUrl:
+        url:
           type: string
           format: uri
-          description: observability-query's URL
+        setting:
+          type: string
+          description: The variable that sets it, when the configuration does; it then can't be changed here.
+          example: MODULE_OBSERVABILITY_QUERY_URL
+    Connection:
+      type: object
+      required: [status, publicUrl, otlpEndpoint, queryUrl, image, connected]
+      properties:
+        status:
+          $ref: "#/components/schemas/ObservabilityStatus"
+        publicUrl:
+          type: string
+          description: The public URL an admin saved, or empty.
+          example: https://observability.example.com
+        otlpEndpoint:
+          $ref: "#/components/schemas/Address"
+        queryUrl:
+          $ref: "#/components/schemas/Address"
+        image:
+          type: string
+          description: The amp-observability image to run, or empty when it isn't known.
+          example: ghcr.io/wso2/amp-observability:v1.0.0
+        connected:
+          type: boolean
+          description: Whether amp-observer reported in the last 90 seconds.
+        lastReportAt:
+          type: string
+          format: date-time
+          description: When amp-observer last reported.
+        storeReachable:
+          type: boolean
+          description: Whether the trace store answered amp-observer's last check.
+        newestSpan:
+          type: string
+          format: date-time
+          description: The newest span of the last day, as last reported.
+    ConnectionUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        publicUrl:
+          type: string
+          description: |
+            Where agents and people reach observability, an http(s) URL with no login, query or
+            fragment; empty for the default addresses.
+          example: https://observability.example.com
+        enabled:
+          type: boolean
+    ObserverCredential:
+      type: object
+      required: [credential]
+      properties:
+        credential:
+          type: string
     ErrorResponse:
       type: object
       required: [error, message]

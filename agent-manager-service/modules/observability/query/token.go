@@ -32,26 +32,31 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/obsproto"
-	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/store"
 )
 
-// maxTokenBytes caps a bearer token.
-const maxTokenBytes = 8 << 10
+// maxTokenBytes caps a bearer token; a user token lists all its permissions.
+const maxTokenBytes = 16 << 10
 
 // minKeyBits is the smallest RSA key the keys file may hold.
 const minKeyBits = 2048
 
-// notBeforeSkew is how far ahead of this host's clock a token's nbf may be,
-// for a core whose clock runs ahead. Expiry has no allowance.
-const notBeforeSkew = time.Minute
+// issueSkew is how far ahead of this host's clock a token's iat and nbf may
+// be, for an issuer whose clock runs ahead. Expiry has no allowance.
+const issueSkew = time.Minute
 
-// errToken refuses a token; callers learn nothing more.
-var errToken = errors.New("invalid token")
+var (
+	// errToken refuses a token; callers learn nothing more.
+	errToken = errors.New("invalid token")
+	// errPermission is a good token that may not read traces.
+	errPermission = errors.New("no permission to read traces")
+	// errNoKeys is any token while there are no keys to check it with.
+	errNoKeys = errors.New("no public keys yet")
+)
 
-// Keys are the public keys in the keys file observability-query keeps from
-// the core's: loaded at start, then replaced by each good key set fetched, or
-// by the disabled key set. A token's key is looked up in memory only, so an
-// unknown kid never makes the service read or fetch.
+// Keys are the public keys that verify tokens: the core's, kept in the keys
+// file, or an identity provider's, in memory only. Each good key set fetched
+// replaces them, and so does the disabled key set while observability is off. A token's key is looked up in memory only, so an unknown kid
+// never makes the service read or fetch.
 type Keys struct {
 	path  string
 	ready chan struct{}
@@ -59,14 +64,14 @@ type Keys struct {
 
 	mu   sync.RWMutex
 	keys map[string]*rsa.PublicKey
-	// checked is when the keys were last loaded or fetched good, or made
-	// before either; the disabled key set doesn't change it.
+	// checked is when the keys were last loaded or fetched good.
 	checked time.Time
 }
 
-// NewKeys holds no key until a good key set is fetched into the file at path.
+// NewKeys holds no key until a good key set is fetched, into the file at path
+// if it names one.
 func NewKeys(path string) *Keys {
-	return &Keys{path: path, ready: make(chan struct{}), checked: time.Now()}
+	return &Keys{path: path, ready: make(chan struct{})}
 }
 
 // LoadKeys reads the keys file at path; it fails when the file is missing or
@@ -88,13 +93,10 @@ func LoadKeys(path string) (*Keys, error) {
 // Ready is closed once the keys hold a good set.
 func (k *Keys) Ready() <-chan struct{} { return k.ready }
 
-// set makes keys the keys in use, good as of at; a zero at keeps the last.
+// set makes keys the keys in use, good as of at.
 func (k *Keys) set(keys map[string]*rsa.PublicKey, at time.Time) {
 	k.mu.Lock()
-	k.keys = keys
-	if !at.IsZero() {
-		k.checked = at
-	}
+	k.keys, k.checked = keys, at
 	k.mu.Unlock()
 	k.once.Do(func() { close(k.ready) })
 }
@@ -150,72 +152,66 @@ func parseKeySet(b []byte) (map[string]*rsa.PublicKey, error) {
 	return out, nil
 }
 
-// tokenClaims are a workload token's claims, as the core signs them.
-type tokenClaims struct {
-	jwt.RegisteredClaims
-	Module   string            `json:"mod"`
-	Name     string            `json:"wl,omitempty"`
-	Instance string            `json:"inst,omitempty"`
-	OrgID    string            `json:"org_id,omitempty"`
-	Scope    string            `json:"scope"`
-	Extra    map[string]string `json:"ext,omitempty"`
+// UserTokens are the tokens that may read traces: signed with one of Keys, by
+// one of Issuers, for one of Audiences.
+type UserTokens struct {
+	Keys      *Keys
+	Issuers   []string
+	Audiences []string
 }
 
-// parser checks the header and signature; Keys.verify checks the claims.
-var parser = jwt.NewParser(jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}), jwt.WithoutClaimsValidation())
+// userClaims are the claims of a user token amp-observer reads.
+type userClaims struct {
+	jwt.RegisteredClaims
+	Scope string `json:"scope"`
+	OrgID string `json:"ouId"`
+}
 
-// verify checks a read token and returns the scope it reads: signed with a
-// key in the keys file, the core's workload token for this module, unexpired,
-// with traces.read, minted for a user rather than a workload, and naming an
-// organization, project and agent.
-func (k *Keys) verify(raw string, now time.Time) (store.Scope, error) {
+// parser checks the header and signature; userClaims.valid checks the claims.
+var parser = jwt.NewParser(jwt.WithValidMethods([]string{"RS256", "RS384", "RS512"}), jwt.WithoutClaimsValidation())
+
+// verify checks a user token and returns its organization's ID. It fails with
+// errPermission for a good token that may not read traces, with errNoKeys
+// before the first keys arrive, and with errToken for any other.
+func (u UserTokens) verify(raw string, now time.Time) (orgID string, err error) {
 	if raw == "" || len(raw) > maxTokenBytes {
-		return store.Scope{}, errToken
+		return "", errToken
 	}
-	var c tokenClaims
-	_, err := parser.ParseWithClaims(raw, &c, func(t *jwt.Token) (any, error) {
-		if typ, _ := t.Header["typ"].(string); typ != obsproto.TokenType {
-			return nil, errToken
-		}
+	select {
+	case <-u.Keys.Ready():
+	default:
+		return "", errNoKeys
+	}
+	var c userClaims
+	_, err = parser.ParseWithClaims(raw, &c, func(t *jwt.Token) (any, error) {
 		kid, _ := t.Header["kid"].(string)
-		pub, ok := k.key(kid)
+		pub, ok := u.Keys.key(kid)
 		if !ok {
 			return nil, errToken
 		}
 		return pub, nil
 	})
-	if err != nil || !c.valid(now) {
-		return store.Scope{}, errToken
+	if err != nil || !u.valid(c, now) {
+		return "", errToken
 	}
-	e := c.Extra
-	s := store.Scope{
-		OrgID: c.OrgID, ProjectID: e[obsproto.ClaimProjectID], AgentID: e[obsproto.ClaimAgentID],
-		EnvironmentID: e[obsproto.ClaimEnvironmentID],
-		Names: store.Names{
-			Org: e[obsproto.ClaimOrg], Project: e[obsproto.ClaimProject], Agent: e[obsproto.ClaimAgent],
-			Environment: e[obsproto.ClaimEnvironment],
-		},
+	if c.OrgID == "" || !slices.Contains(strings.Fields(c.Scope), obsproto.UserTracesScope) {
+		return "", errPermission
 	}
-	if s.OrgID == "" || s.ProjectID == "" || s.AgentID == "" || s.Names.Org == "" || s.Names.Project == "" ||
-		s.Names.Agent == "" || (s.EnvironmentID == "") != (s.Names.Environment == "") {
-		return store.Scope{}, errToken
-	}
-	return s, nil
+	return c.OrgID, nil
 }
 
-// valid checks the claims the parser leaves: issuer, audience, expiry (no
-// allowance), not-before, module, scope, and a user's subject.
-func (c *tokenClaims) valid(now time.Time) bool {
+// valid checks the issuer, the audience, the expiry (no allowance), and that
+// the token isn't from the future.
+func (u UserTokens) valid(c userClaims, now time.Time) bool {
+	soon := now.Add(issueSkew)
 	switch {
-	case c.Issuer != obsproto.TokenIssuer, !slices.Contains(c.Audience, obsproto.TokenAudience):
+	case !slices.Contains(u.Issuers, c.Issuer):
+		return false
+	case !slices.ContainsFunc(c.Audience, func(a string) bool { return slices.Contains(u.Audiences, a) }):
 		return false
 	case c.ExpiresAt == nil || !now.Before(c.ExpiresAt.Time):
 		return false
-	case c.NotBefore != nil && c.NotBefore.After(now.Add(notBeforeSkew)):
-		return false
-	case c.Module != obsproto.Module, !slices.Contains(strings.Fields(c.Scope), obsproto.ScopeTracesRead):
-		return false
-	case c.Name != "" || c.Instance != "", !obsproto.IsUserSubject(c.Subject):
+	case c.NotBefore != nil && c.NotBefore.After(soon), c.IssuedAt != nil && c.IssuedAt.After(soon):
 		return false
 	}
 	return true

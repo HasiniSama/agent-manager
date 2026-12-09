@@ -18,9 +18,11 @@ package observability
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/wso2/agent-manager/agent-manager-service/modkit"
@@ -33,65 +35,83 @@ var (
 	defaultQueryURL     = "http://localhost:9098"
 )
 
+// The keys of the two addresses.
+const (
+	otlpEndpointKey = "otlp-endpoint"
+	queryURLKey     = "query-url"
+)
+
 // controlSettings are the keys the control part reads.
 var controlSettings = []modkit.Setting{
-	{Key: "otlp-endpoint", Default: defaultOTLPEndpoint, Description: "The OTLP/HTTP base URL agents send traces to, without /v1/traces: the OTel collector's, as the Set up agent drawer shows it (GET /m/observability/setup). An http(s) URL with no login, query or fragment."},
-	{Key: "query-url", Default: defaultQueryURL, Description: "observability-query's URL as browsers and amctl reach it, where they read traces with read tokens (GET /m/observability/setup). An http(s) URL with no login, query or fragment."},
+	{Key: otlpEndpointKey, Default: defaultOTLPEndpoint, Description: "The OTLP/HTTP base URL agents send traces to, without /v1/traces: the OTel collector's, as the Set up agent drawer shows it (GET /m/observability/setup). An http(s) URL with no login, query or fragment. Set, it wins over the public URL saved in the console."},
+	{Key: queryURLKey, Default: defaultQueryURL, Description: "amp-observer's URL as browsers and amctl reach it, where they read traces (GET /m/observability/setup). An http(s) URL with no login, query or fragment. Set, it wins over the public URL saved in the console."},
+	{Key: "image", Description: "The amp-observability image, as the console's setup commands name it."},
+	{Key: "setup-token-file", Description: "The file this keeps a short-lived token in, for an amp-observer on this machine to get its credential with; only the two of them may read it. Unset, amp-observer is given its credential (POST /m/observability/connection/credential)."},
 }
 
-// baseURL is the URL setting key holds, or def when it is unset, with no
-// trailing slash. An error names the setting, never the URL.
-func baseURL(config func(string) string, key, def string) (string, error) {
-	raw := config(key)
+// baseURL is the URL the setting key holds, with no trailing slash, or "". An
+// error names the setting, never the URL.
+func baseURL(config func(string) string, key string) (string, error) {
+	u, err := checkBaseURL(config(key))
+	if err != nil {
+		return "", fmt.Errorf("observability: %s %w", envName(key), err)
+	}
+	return u, nil
+}
+
+// checkBaseURL is raw with no trailing slash; "" stays "". Its error follows
+// the URL's name.
+func checkBaseURL(raw string) (string, error) {
 	if raw == "" {
-		return def, nil
+		return "", nil
 	}
 	u, err := url.Parse(strings.TrimRight(raw, "/"))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return "", fmt.Errorf("observability: %s must be an http(s) URL with no login, query or fragment", envName(key))
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || len(raw) > maxURL {
+		return "", errors.New("must be an http(s) URL with no login, query or fragment")
 	}
-	if key == "otlp-endpoint" && strings.HasSuffix(u.Path, "/v1/traces") {
-		return "", fmt.Errorf("observability: %s must be the base URL, without /v1/traces", envName(key))
+	if !plainURL.MatchString(raw) {
+		return "", errors.New("may hold only letters, digits and . - _ ~ / : [ ] %")
+	}
+	if strings.HasSuffix(u.Path, "/v1/traces") {
+		return "", errors.New("must be the base URL, without /v1/traces")
 	}
 	return u.String(), nil
 }
+
+// plainURL is a URL that neither a shell nor an .env file acts on, as the
+// console prints it inside commands.
+var plainURL = regexp.MustCompile(`^[A-Za-z0-9._~/:%\[\]-]+$`)
+
+// maxURL is the longest URL that can be saved, and maxBody the longest body
+// of a request to the module's routes.
+const (
+	maxURL  = 1024
+	maxBody = 4 << 10
+)
 
 // envName is a module setting's environment variable.
 func envName(key string) string {
 	return "MODULE_OBSERVABILITY_" + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(key))
 }
 
-// AgentSetup is where agents send traces and where traces are read.
+// AgentSetup is where agents send traces and where traces are read, and
+// whether observability is set up and on.
 type AgentSetup struct {
 	OTLPEndpoint string `json:"otlpEndpoint"`
 	QueryURL     string `json:"queryUrl"`
-}
-
-// agentSetup reads the trace endpoint and the query URL from config.
-func agentSetup(config func(string) string) (AgentSetup, error) {
-	otlp, err := baseURL(config, "otlp-endpoint", defaultOTLPEndpoint)
-	if err != nil {
-		return AgentSetup{}, err
-	}
-	query, err := baseURL(config, "query-url", defaultQueryURL)
-	if err != nil {
-		return AgentSetup{}, err
-	}
-	return AgentSetup{OTLPEndpoint: otlp, QueryURL: query}, nil
+	Status       string `json:"status"`
 }
 
 // observabilityControlRoutes mounts the module's routes for signed-in users.
-func observabilityControlRoutes(rt modkit.Runtime, setup AgentSetup) {
+func observabilityControlRoutes(rt modkit.Runtime, c connection) {
 	// Any signed-in user of the organization, as the Set up agent drawer needs.
-	rt.Handle(http.MethodGet, "/setup", "", setup.getSetup)
-	rt.Handle(http.MethodPost, "/read-token", PermTracesRead, readTokens{rt: rt, queryURL: setup.QueryURL}.mint,
-		modkit.Audit(auditReadToken))
-}
-
-// getSetup serves GET /setup.
-func (s AgentSetup) getSetup(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s)
+	rt.Handle(http.MethodGet, "/setup", "", c.getSetup)
+	// Users' tokens go to the address saved here, whichever their organization,
+	// so an admin of one organization can't change it for the others.
+	rt.Handle(http.MethodGet, "/connection", PermSetup, c.get, modkit.PlatformAdmin())
+	rt.Handle(http.MethodPatch, "/connection", PermSetup, c.update, modkit.PlatformAdmin())
+	rt.Handle(http.MethodPost, "/connection/credential", PermSetup, c.newCredential, modkit.PlatformAdmin(), modkit.AuditFailClosed())
 }
 
 // writeJSON writes v with status.
@@ -99,4 +119,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// writeError writes an error body with status.
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": http.StatusText(status), "message": msg})
 }

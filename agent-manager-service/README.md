@@ -152,7 +152,7 @@ Its subcommands:
 | `amp init [secrets <dir>] thunder <dir> [ai-gateway <dir>] [fileauth <dir>]` | Generate the secrets nothing sets (kept afterwards), write component configuration and exit |
 | `amp module list` | List compiled-in modules and their state |
 | `amp module install <name> [--with-deps]`, `enable`, `disable`, `uninstall [--purge]` | Change a module's state; running servers pick it up without a restart. `--purge` also empties the module's tables, deletes its secrets and revokes its workload credentials |
-| `amp module credential <name> <workload> [--subject S] [--out FILE] [--install]` | Mint a workload credential, shown once (`--install` first installs a module that was never installed); the workload trades it for short-lived tokens at `POST /api/internal/v1/workloads/heartbeat` |
+| `amp module credential <name> <workload> [--subject S] [--out FILE]` | Mint a workload credential, shown once; the workload trades it for short-lived tokens at `POST /api/internal/v1/workloads/heartbeat` |
 | `amp module health [<name>]` | Module state and, for each workload, whether it is connected |
 | `amp secret list`, `amp secret show <name>` | List the generated secrets, or print one (for example `admin-password` to sign in) |
 

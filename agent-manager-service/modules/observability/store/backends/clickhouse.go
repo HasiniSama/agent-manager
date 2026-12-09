@@ -17,10 +17,14 @@
 package backends
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/obsinit"
 	"github.com/wso2/agent-manager/agent-manager-service/modules/observability/store"
@@ -37,6 +41,7 @@ var clickHouse = Backend{
 	Open:         clickHouseOpen,
 	Cleaner:      clickHouseCleaner,
 	SchemaReader: clickHouseSchemaReader,
+	CreateLogins: clickHouseCreateLogins,
 	Migrator:     clickHouseMigrator,
 	Init:         clickHouseInit,
 }
@@ -67,7 +72,7 @@ func loginName(name string) string { return "amp_" + name }
 // clickHouseInit is what init writes for ClickHouse: its logins' passwords,
 // its users file (users.xml with their hashes and its grants on the
 // configured database), the same logins as SQL for your own ClickHouse,
-// observability-query's and the schema step's settings, which name the reader
+// amp-observer's and the schema step's settings, which name the reader
 // and migrator logins, and the collector's exporter to that database, which
 // inserts as the writer login.
 func clickHouseInit(config func(string) string) (obsinit.Store, error) {
@@ -91,7 +96,10 @@ func clickHouseInit(config func(string) string) (obsinit.Store, error) {
 		SetupFile: &obsinit.UsersFile{Name: clickHouseSetupFile, Render: func(passwords map[string]string) ([]byte, error) {
 			return clickhouse.SetupSQL(database, passwords)
 		}},
-		Exporter: &obsinit.Exporter{ID: "clickhouse", Config: exporter},
+		Exporter: &obsinit.Exporter{
+			ID: "clickhouse", Config: exporter,
+			MaxAge: time.Duration(min(days, maxSpanDays)) * 24 * time.Hour,
+		},
 		Settings: map[string]map[string]string{
 			obsinit.QueryDir: {
 				"clickhouse.url":          config("clickhouse.url"),
@@ -109,6 +117,10 @@ func clickHouseInit(config func(string) string) (obsinit.Store, error) {
 	}, nil
 }
 
+// maxSpanDays is how many days ago a span may start at most. ClickHouse
+// refuses a batch of spans from more than 100 days.
+const maxSpanDays = 90
+
 // databaseOr is db, or ClickHouse's default database when db is "".
 func databaseOr(db string) string {
 	if db == "" {
@@ -121,12 +133,15 @@ func databaseOr(db string) string {
 var clickHouseSettings = []Setting{
 	{Key: "clickhouse.url", Description: "ClickHouse HTTP URL the trace store is at: an http(s) URL with no login, query or fragment. Its certificate is verified for https; http sends the logins' passwords and spans unencrypted, so use it only on a private network."},
 	{Key: "clickhouse.database", Default: clickhouse.DefaultDatabase, Description: "The database the span table is in: letters, digits and underscores. The collector init configures writes to it, and the users file init writes grants on it."},
-	{Key: "clickhouse.user", Description: "The reader login, which observability-query reads traces as; required with url."},
+	{Key: "clickhouse.user", Description: "The reader login, which amp-observer reads traces as; required with url."},
 	{Key: "clickhouse.password", Description: "The reader login's password.", Secret: true},
-	{Key: "clickhouse.cleaner-user", Description: "The login observability-query deletes a deleted agent's spans as; unset, they are kept until the TTL."},
+	{Key: "clickhouse.cleaner-user", Description: "The login amp-observer deletes a deleted agent's spans as; unset, they are kept until the TTL."},
 	{Key: "clickhouse.cleaner-password", Description: "The cleaner login's password.", Secret: true},
 	{Key: "clickhouse.migrator-user", Description: "The login that applies the schema; used only by `amp-observability migrate`."},
 	{Key: "clickhouse.migrator-password", Description: "The migrator login's password.", Secret: true},
+	{Key: "clickhouse.writer-password", Description: "The password of the login the collector writes spans as; used only by `amp-observability migrate`, to create that login.", Secret: true},
+	{Key: "clickhouse.admin-user", Description: "An admin login that `amp-observability migrate` creates the other logins with, needed only the first time. It never changes a login that is already there."},
+	{Key: "clickhouse.admin-password", Description: "The admin login's password.", Secret: true},
 	{Key: "clickhouse.ttl-days", Default: strconv.Itoa(defaultTTLDays), Description: "Days ClickHouse keeps spans; applied by `amp-observability migrate`. A change applies only to spans written or merged after the next migrate."},
 }
 
@@ -217,6 +232,36 @@ func clickHouseMigrator(config func(string) string) (store.Schema, error) {
 		return nil, fmt.Errorf("observability: %w", err)
 	}
 	return s, nil
+}
+
+// clickHouseCreateLogins creates the logins ClickHouse doesn't have yet. With
+// neither their passwords nor an admin login, the operator made them.
+func clickHouseCreateLogins(ctx context.Context, config func(string) string) ([]string, error) {
+	passwords := map[string]string{}
+	var missing []string
+	for name, key := range map[string]string{
+		"migrator": "clickhouse.migrator-password", "writer": "clickhouse.writer-password",
+		"reader": "clickhouse.password", "cleaner": "clickhouse.cleaner-password",
+	} {
+		if passwords[name] = config(key); passwords[name] == "" {
+			missing = append(missing, EnvName(key))
+		}
+	}
+	if len(missing) > 0 && config("clickhouse.admin-user") == "" {
+		return nil, nil
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return nil, fmt.Errorf("observability: creating the ClickHouse logins needs %s", strings.Join(missing, ", "))
+	}
+	created, err := clickhouse.CreateLogins(ctx, clickhouse.LoginsConfig{
+		URL: config("clickhouse.url"), Database: config("clickhouse.database"), Passwords: passwords,
+		AdminUser: config("clickhouse.admin-user"), AdminPassword: config("clickhouse.admin-password"),
+	})
+	if err != nil {
+		return created, fmt.Errorf("observability: %w", err)
+	}
+	return created, nil
 }
 
 // ttlDays is the configured span retention in days.

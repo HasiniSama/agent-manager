@@ -172,6 +172,7 @@ export const TracesComponent: React.FC = () => {
 
   const {
     data: traceData,
+    error: listError,
     isLoading,
     refetch,
     isRefetching,
@@ -300,7 +301,6 @@ export const TracesComponent: React.FC = () => {
         organization,
         project: projectId,
         component: agentId,
-        environment: environmentName,
         startTime,
         endTime,
         sortOrder,
@@ -431,21 +431,29 @@ export const TracesComponent: React.FC = () => {
             </>
           }
         >
-          <TracesView
-            traces={traceData?.traces ?? []}
-            isLoading={prereqsPending || isLoading}
-            selectedTrace={selectedTrace}
-            isLoadingMore={isLoadingMore}
-            hasMore={hasMore}
-            hasActiveFilters={hasActiveFilters}
-            loadError={loadError}
-            visibleColumns={visibleColumns}
-            onTraceSelect={handleTraceSelect}
-            onLoadMore={loadMore}
-            onConversationSelect={handleConversationSelect}
-            sortOrder={sortOrder}
-            onSortOrderChange={handleSortOrderChange}
-          />
+          {listError ? (
+            <Alert severity="error" variant="outlined" sx={{ mb: 2 }}>
+              Couldn&apos;t load traces:{" "}
+              {listError instanceof Error ? listError.message : "try again"}
+            </Alert>
+          ) : null}
+          {listError && !traceData ? null : (
+            <TracesView
+              traces={traceData?.traces ?? []}
+              isLoading={prereqsPending || isLoading}
+              selectedTrace={selectedTrace}
+              isLoadingMore={isLoadingMore}
+              hasMore={hasMore}
+              hasActiveFilters={hasActiveFilters}
+              loadError={loadError}
+              visibleColumns={visibleColumns}
+              onTraceSelect={handleTraceSelect}
+              onLoadMore={loadMore}
+              onConversationSelect={handleConversationSelect}
+              sortOrder={sortOrder}
+              onSortOrderChange={handleSortOrderChange}
+            />
+          )}
         </TraceFilterBar>
         <DrawerWrapper
           open={!!selectedTrace}

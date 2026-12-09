@@ -1,0 +1,21 @@
+module: observability
+tables:
+
+  # The workload credentials the module made for amp-observer, by their id in
+  # the core. A token from one whose row is gone gets no answer.
+  - name: mod_observability_credentials
+    columns:
+      - {name: id, type: id}
+      - {name: subject, type: text, size: 64}
+      # Whether amp-observer asked for it itself, on Agent Manager's machine.
+      - {name: self_made, type: bool}
+      - {name: created_at, type: time}
+    primary_key: [id]
+    unique: [[subject]]
+
+  # What an admin set in the console, by name: public-url and off.
+  - name: mod_observability_settings
+    columns:
+      - {name: name, type: text, size: 64}
+      - {name: value, type: text, size: 2048}
+    primary_key: [name]

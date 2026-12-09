@@ -22,7 +22,8 @@ import "log/slog"
 var storeSettings = []string{
 	"clickhouse.url", "clickhouse.database", "clickhouse.user", "clickhouse.password",
 	"clickhouse.cleaner-user", "clickhouse.cleaner-password",
-	"clickhouse.migrator-user", "clickhouse.migrator-password", "clickhouse.ttl-days",
+	"clickhouse.migrator-user", "clickhouse.migrator-password", "clickhouse.writer-password",
+	"clickhouse.admin-user", "clickhouse.admin-password", "clickhouse.ttl-days",
 }
 
 // warnStoreSettings logs one warning naming the trace store's settings set

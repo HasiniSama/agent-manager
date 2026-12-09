@@ -164,7 +164,7 @@ A value in `amp.yaml` can be a reference: `${env:NAME}` or `${file:/path}`, opti
 | `CONSOLE_SIGN_IN_REDIRECT_URL` | `console.sign_in_redirect_url` | `SERVER_PUBLIC_URL/login` | Where sign-in returns. |
 | `CONSOLE_SIGN_OUT_REDIRECT_URL` | `console.sign_out_redirect_url` | `SERVER_PUBLIC_URL/login` | Where sign-out returns. |
 | `CONSOLE_BASE_PATH` | `console.base_path` | `/` | Path the console is served under. |
-| `CONSOLE_DOCS_URL` | `console.docs_url` | `https://wso2.com/agent-platform/docs/next` | Documentation the console links to. |
+| `CONSOLE_DOCS_URL` | `console.docs_url` | `https://choreolabs.com/agent-platform/docs/next` | Documentation the console links to. |
 | `CONSOLE_UI_MODULES_ENABLE` | `console.ui_modules_enable` |  | Console UI modules to turn on besides those the API's modules offer, space-separated. |
 | `CONSOLE_GATEWAY_CONTROL_PLANE_URL` | `console.gateway_control_plane_url` |  | The internal server URL a gateway is told to connect to. |
 | `CONSOLE_GATEWAY_VERSION` | `console.gateway_version` |  | Gateway version shown in setup instructions. |
@@ -196,7 +196,7 @@ A value in `amp.yaml` can be a reference: `${env:NAME}` or `${file:/path}`, opti
 | Setting | amp.yaml | Default | Description |
 |---|---|---|---|
 | `AMP_ADMIN_USERNAME` | `amp.admin_username` | `admin` | The console admin account. |
-| `AMP_ADMIN_PASSWORD` | `amp.admin_password` | `generated` | Its password, for file sign-in and ThunderID alike. **Secret.** |
+| `AMP_ADMIN_PASSWORD` | `amp.admin_password` | `admin` | Its password, for file sign-in and ThunderID alike. **Secret.** |
 | `AMP_DEFAULT_USERS` | `amp.default_users` |  | More console users: name:password[:admin], comma-separated. **Secret.** |
 | `CONSOLE_URL` | `console.url` | `SERVER_PUBLIC_URL` | Where the console runs, for its sign-in client. |
 | `CONSOLE_REDIRECT_URIS` | `console.redirect_uris` | `CONSOLE_URL/login` | More sign-in redirects for the console client, comma-separated; CONSOLE_URL/login is always one. |
@@ -301,7 +301,6 @@ modules:
 |---|---|---|---|
 | `webhook_enabled` | `MODULE_AI_HUB_WEBHOOK_ENABLED` | `true` | Accept developer portal deliveries at /m/ai-hub/webhooks/events, each signed with one of an organization's webhook secrets; false refuses every delivery. |
 | `webhook_secret_max_versions` | `MODULE_AI_HUB_WEBHOOK_SECRET_MAX_VERSIONS` | `3` | Versions an organization's webhook secret keeps through rotation; at least 2. |
-| `webhook_legacy_shared_secret` | `MODULE_AI_HUB_WEBHOOK_LEGACY_SHARED_SECRET` | `false` | Accept deliveries with no secret_hash, from a portal that predates it, checked against the named organization's webhook secrets (at most 32). |
 | `webhook_signature_header` | `MODULE_AI_HUB_WEBHOOK_SIGNATURE_HEADER` | `X-Api-Portal-Signature` | The header carrying a delivery's t=...,v1=... signature; must match the portal's. |
 | `webhook_signature_tolerance` | `MODULE_AI_HUB_WEBHOOK_SIGNATURE_TOLERANCE` | `5m` | How far a delivery's signature time may be from the server's clock (replay protection). |
 | `webhook_max_body_size` | `MODULE_AI_HUB_WEBHOOK_MAX_BODY_SIZE` | `1048576` | The largest delivery body accepted, in bytes. |
@@ -320,5 +319,7 @@ modules:
 
 | Key | Variable | Default | Description |
 |---|---|---|---|
-| `otlp-endpoint` | `MODULE_OBSERVABILITY_OTLP_ENDPOINT` | `http://localhost:4318` | The OTLP/HTTP base URL agents send traces to, without /v1/traces: the OTel collector's, as the Set up agent drawer shows it (GET /m/observability/setup). An http(s) URL with no login, query or fragment. |
-| `query-url` | `MODULE_OBSERVABILITY_QUERY_URL` | `http://localhost:9098` | observability-query's URL as browsers and amctl reach it, where they read traces with read tokens (GET /m/observability/setup). An http(s) URL with no login, query or fragment. |
+| `otlp-endpoint` | `MODULE_OBSERVABILITY_OTLP_ENDPOINT` | `http://localhost:4318` | The OTLP/HTTP base URL agents send traces to, without /v1/traces: the OTel collector's, as the Set up agent drawer shows it (GET /m/observability/setup). An http(s) URL with no login, query or fragment. Set, it wins over the public URL saved in the console. |
+| `query-url` | `MODULE_OBSERVABILITY_QUERY_URL` | `http://localhost:9098` | amp-observer's URL as browsers and amctl reach it, where they read traces (GET /m/observability/setup). An http(s) URL with no login, query or fragment. Set, it wins over the public URL saved in the console. |
+| `image` | `MODULE_OBSERVABILITY_IMAGE` |  | The amp-observability image, as the console's setup commands name it. |
+| `setup-token-file` | `MODULE_OBSERVABILITY_SETUP_TOKEN_FILE` |  | The file this keeps a short-lived token in, for an amp-observer on this machine to get its credential with; only the two of them may read it. Unset, amp-observer is given its credential (POST /m/observability/connection/credential). |

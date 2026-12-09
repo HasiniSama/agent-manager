@@ -1,7 +1,7 @@
 /*
 Observability module API
 
-The observability module's control routes, under `/m/observability`. Trace content is never served here: the console and amctl read traces from observability-query, at the query URL `GET /setup` gives, with a read token from `POST /read-token`.  The routes exist only while the module is active: they answer 404 before it is installed and after it is disabled.
+The observability module's control routes, under `/m/observability`. Trace content is never served here: the console and amctl read traces from amp-observer, at the query URL `GET /setup` gives, with the Agent Manager sign-in token.  The routes exist only while the module is active: they answer 404 before it is installed and after it is disabled.
 
 API version: 1.0.0
 */
@@ -21,18 +21,20 @@ var _ MappedNullable = &AgentSetup{}
 type AgentSetup struct {
 	// The OTLP/HTTP base URL, without `/v1/traces`. Agents send spans to `<otlpEndpoint>/v1/traces` with the `http/protobuf` protocol.
 	OtlpEndpoint string `json:"otlpEndpoint"`
-	// observability-query's URL, where traces are read with a read token.
-	QueryUrl string `json:"queryUrl"`
+	// amp-observer's URL, where traces are read with the sign-in token.
+	QueryUrl string              `json:"queryUrl"`
+	Status   ObservabilityStatus `json:"status"`
 }
 
 // NewAgentSetup instantiates a new AgentSetup object
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewAgentSetup(otlpEndpoint string, queryUrl string) *AgentSetup {
+func NewAgentSetup(otlpEndpoint string, queryUrl string, status ObservabilityStatus) *AgentSetup {
 	this := AgentSetup{}
 	this.OtlpEndpoint = otlpEndpoint
 	this.QueryUrl = queryUrl
+	this.Status = status
 	return &this
 }
 
@@ -92,6 +94,30 @@ func (o *AgentSetup) SetQueryUrl(v string) {
 	o.QueryUrl = v
 }
 
+// GetStatus returns the Status field value
+func (o *AgentSetup) GetStatus() ObservabilityStatus {
+	if o == nil {
+		var ret ObservabilityStatus
+		return ret
+	}
+
+	return o.Status
+}
+
+// GetStatusOk returns a tuple with the Status field value
+// and a boolean to check if the value has been set.
+func (o *AgentSetup) GetStatusOk() (*ObservabilityStatus, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return &o.Status, true
+}
+
+// SetStatus sets field value
+func (o *AgentSetup) SetStatus(v ObservabilityStatus) {
+	o.Status = v
+}
+
 func (o AgentSetup) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -104,6 +130,7 @@ func (o AgentSetup) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["otlpEndpoint"] = o.OtlpEndpoint
 	toSerialize["queryUrl"] = o.QueryUrl
+	toSerialize["status"] = o.Status
 	return toSerialize, nil
 }
 
