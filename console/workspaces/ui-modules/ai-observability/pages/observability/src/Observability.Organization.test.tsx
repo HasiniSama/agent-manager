@@ -354,6 +354,7 @@ describe("setting up observability", () => {
     expect(text()).toContain("MODULE_OBSERVABILITY_CREDENTIAL=<your-credential>");
     expect(text()).toContain("replace localhost with Agent Manager's address");
     expect(text()).toContain("The KEY_MANAGER lines are ThunderID's.");
+    expect(text()).not.toContain("This replaces the .env");
     for (const name of ["download", "configure", "start"]) click(`Copy ${name} command`);
     await waitFor(() => expect(state.copied).toHaveLength(3));
     expect(state.copied[0]).toContain(
@@ -415,22 +416,23 @@ describe("setting up observability", () => {
     expect(text()).toContain("Spans and traces carry on meanwhile.");
     expect(state.createCredential).not.toHaveBeenCalled();
     await steps();
-    expect(text()).toContain("connects again by itself");
-    fireEvent.click(screen.getByRole("tab", { name: "Another machine" }));
+    expect(screen.getByRole("tab", { name: "Another machine" })).toHaveAttribute("aria-selected", "true");
     click("Copy configure command");
     await waitFor(() => expect(state.copied).toHaveLength(1));
     expect(state.copied[0]).toContain(`MODULE_OBSERVABILITY_CREDENTIAL=${SECRET}`);
     expect(state.copied[0]).not.toContain("CLICKHOUSE");
     expect(state.update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("tab", { name: "Agent Manager's machine" }));
+    expect(text()).toContain("connects again by itself");
   });
 
   it("shows all the steps again, with the new credential", async () => {
     state.connection = connection();
     open(`${HOME}/reconfigure`);
     await steps();
-    fireEvent.click(screen.getByRole("tab", { name: "Another machine" }));
     click("Show all the setup steps");
     expect(text()).toContain("compose > docker-compose.yml");
+    expect(text()).toContain("This replaces the .env that's there");
     click("Copy configure command");
     await waitFor(() => expect(state.copied).toHaveLength(1));
     expect(state.copied[0]).toContain(`MODULE_OBSERVABILITY_CREDENTIAL=${SECRET}`);
