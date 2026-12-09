@@ -1399,7 +1399,8 @@ func (r ApiUpdateMonitorRequest) Execute() (*MonitorResponse, *http.Response, er
 UpdateMonitor Change a monitor
 
 Changes the fields the body names. A field of the other kind of monitor is ignored.
-Changing a past monitor runs it again.
+A past monitor runs again when its window, evaluators or sampling rate change; its
+window is checked against the last 30 days only when the window changes.
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
 	@param agentName The agent's name.

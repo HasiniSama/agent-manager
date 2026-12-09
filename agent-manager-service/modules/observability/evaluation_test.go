@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -397,6 +398,93 @@ func TestMonitorLifecycle(t *testing.T) {
 
 	assert.Equal(t, http.StatusNoContent, w.call(t, orgA, dev, http.MethodDelete, monitorURL("quality", ""), nil, nil))
 	assert.Equal(t, http.StatusNotFound, w.call(t, orgA, dev, http.MethodGet, monitorURL("quality", ""), nil, nil))
+}
+
+// raceMonitorWrite runs sql once inside the next write to a monitor, as a request that commits just before it.
+func raceMonitorWrite(t *testing.T, db *gorm.DB, sql string, args ...any) {
+	t.Helper()
+	var once sync.Once
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:race:"+uuid.NewString(), func(tx *gorm.DB) {
+		if tx.Statement.Table == monitorsTable {
+			once.Do(func() {
+				_, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context, sql, args...)
+				assert.NoError(t, err)
+			})
+		}
+	}))
+}
+
+// TestMonitorChangeKeepsAStop: a PATCH racing a stop leaves the monitor stopped.
+func TestMonitorChangeKeepsAStop(t *testing.T) {
+	w := newEvalWorld(t)
+	var m MonitorResponse
+	require.Equal(t, http.StatusCreated, w.call(t, orgA, dev, http.MethodPost, monitorsURL, futureMonitor("quality", eval("accuracy", "Accuracy", nil)), &m))
+	require.NotNil(t, m.NextRunTime)
+
+	raceMonitorWrite(t, w.db, "UPDATE "+monitorsTable+" SET next_run_at = NULL WHERE id = ?", m.ID)
+	require.Equal(t, http.StatusOK, w.call(t, orgA, dev, http.MethodPatch, monitorURL("quality", ""), map[string]any{"displayName": "Q", "intervalMinutes": 15}, &m))
+	assert.Equal(t, "Suspended", m.Status, "the change did not undo the stop")
+	assert.Nil(t, m.NextRunTime)
+	assert.Equal(t, 15, *m.IntervalMinutes)
+	assert.Equal(t, "Q", m.DisplayName)
+}
+
+// TestPastMonitorRunsAgainOnlyWhenItsWorkChanges: a past monitor runs again
+// when its window, evaluators or sampling rate change, not for a new name or an
+// unchanged form; its window is checked against the 30 days only when it changes.
+func TestPastMonitorRunsAgainOnlyWhenItsWorkChanges(t *testing.T) {
+	w := newEvalWorld(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	start, end := now.Add(-7*24*time.Hour), now.Add(-time.Hour)
+	acc := eval("accuracy", "Accuracy", nil)
+	var m MonitorResponse
+	require.Equal(t, http.StatusCreated, w.call(t, orgA, dev, http.MethodPost, monitorsURL, map[string]any{
+		"name": "last-week", "displayName": "Last week", "type": "past", "evaluators": []any{acc}, "traceStart": start, "traceEnd": end,
+	}, &m))
+	queued := func() bool {
+		var row monitorRow
+		require.NoError(t, w.db.Where("id = ?", m.ID).Take(&row).Error)
+		return row.NextRunAt != nil
+	}
+	ran := func() {
+		require.NoError(t, w.db.Model(&monitorRow{}).Where("id = ?", m.ID).Update("next_run_at", nil).Error)
+	}
+	patch := func(body map[string]any) int {
+		return w.call(t, orgA, dev, http.MethodPatch, monitorURL("last-week", ""), body, nil)
+	}
+	require.True(t, queued(), "a new past monitor runs")
+	ran()
+
+	for name, body := range map[string]map[string]any{
+		"display name":   {"displayName": "Week"},
+		"description":    {"description": "The week before"},
+		"unchanged form": {"displayName": "Week", "evaluators": []any{acc}, "traceStart": start, "traceEnd": end, "samplingRate": 1},
+	} {
+		require.Equal(t, http.StatusOK, patch(body), name)
+		assert.False(t, queued(), "%s: no new run", name)
+	}
+	for name, body := range map[string]map[string]any{
+		"sampling rate":     {"samplingRate": 0.5},
+		"another evaluator": {"evaluators": []any{acc, eval("clarity", "Clarity", nil)}},
+		"a setting":         {"evaluators": []any{acc, eval("clarity", "Clarity", map[string]any{"temperature": 0.5})}},
+		"window":            {"traceEnd": end.Add(-time.Minute)},
+	} {
+		require.Equal(t, http.StatusOK, patch(body), name)
+		assert.True(t, queued(), "%s: a new run", name)
+		ran()
+	}
+
+	require.Equal(t, http.StatusOK, patch(map[string]any{"samplingRate": 0.25}))
+	raceMonitorWrite(t, w.db, "UPDATE "+monitorsTable+" SET next_run_at = NULL WHERE id = ?", m.ID)
+	require.Equal(t, http.StatusOK, patch(map[string]any{"displayName": "Raced"}))
+	assert.False(t, queued(), "a rename racing the run doesn't queue the window again")
+
+	// A monitor made 40 days ago keeps its window.
+	oldStart, oldEnd := now.Add(-40*24*time.Hour), now.Add(-39*24*time.Hour)
+	require.NoError(t, w.db.Model(&monitorRow{}).Where("id = ?", m.ID).Updates(map[string]any{"trace_start": oldStart, "trace_end": oldEnd}).Error)
+	assert.Equal(t, http.StatusOK, patch(map[string]any{"samplingRate": 0.75}), "the old window isn't checked again")
+	assert.Equal(t, http.StatusOK, patch(map[string]any{"traceStart": oldStart, "traceEnd": oldEnd}), "nor when it's sent back unchanged")
+	assert.Equal(t, http.StatusBadRequest, patch(map[string]any{"traceEnd": oldEnd.Add(-time.Minute)}), "a changed window is checked")
 }
 
 // TestMonitorsAreOrgScoped: the project and agent are looked up in the

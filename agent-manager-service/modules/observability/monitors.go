@@ -17,6 +17,10 @@
 package observability
 
 import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -269,8 +273,8 @@ func (e evaluation) createMonitor(w http.ResponseWriter, r *http.Request) {
 	e.writeMonitor(w, r, http.StatusCreated, t, row)
 }
 
-// updateMonitor serves PATCH /agents/{agentName}/monitors/{monitorName}?project=.
-// Changing a past monitor runs it again.
+// updateMonitor serves PATCH /agents/{agentName}/monitors/{monitorName}?project=. Only a change to a past
+// monitor's window, evaluators or sampling rate writes next_run_at, so a PATCH never undoes a stop or a run made.
 func (e evaluation) updateMonitor(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	t, row, ok := e.monitor(w, r)
@@ -282,59 +286,54 @@ func (e evaluation) updateMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := dbx.Now()
+	fields := map[string]any{"updated_at": now}
 	if req.DisplayName != nil {
-		row.DisplayName = *req.DisplayName
+		row.DisplayName, fields["display_name"] = *req.DisplayName, *req.DisplayName
 	}
 	if req.Description != nil {
-		row.Description = *req.Description
-	}
-	start, end := row.TraceStart, row.TraceEnd
-	if req.TraceStart != nil {
-		start = req.TraceStart
-	}
-	if req.TraceEnd != nil {
-		end = req.TraceEnd
-	}
-	interval := row.IntervalMinutes
-	if req.IntervalMinutes != nil {
-		interval = req.IntervalMinutes
-	}
-	rate := float64(row.SamplingPPM) / 1e6
-	if req.SamplingRate != nil {
-		rate = *req.SamplingRate
-	}
-	if row.Kind == monitorPast {
-		row.NextRunAt = &now
+		row.Description, fields["description"] = *req.Description, *req.Description
 	}
 	err := checkMonitorFields(row)
-	if err == nil && (req.TraceStart != nil || req.TraceEnd != nil || req.IntervalMinutes != nil || req.SamplingRate != nil) {
-		err = applyMonitorSchedule(&row, interval, start, end, &rate, now)
+	rerun := false
+	if err == nil {
+		rerun, err = changeSchedule(&row, req, now, fields)
 	}
+	evalsChanged := false
 	if err == nil && req.Evaluators != nil {
 		err = checkMonitorEvaluators(ctx, e.db(), row.OrgID, *req.Evaluators)
+		if err == nil {
+			evalsChanged, err = e.evaluatorsChanged(ctx, row, *req.Evaluators)
+		}
 	}
 	if e.refused(w, r, "changing the monitor", err) {
 		return
 	}
-	row.UpdatedAt = now
+	if row.Kind == monitorPast && (rerun || evalsChanged) {
+		fields["next_run_at"] = now
+	}
 	err = e.db().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&monitorRow{}).Where("org_id = ? AND id = ?", row.OrgID, row.ID).Updates(map[string]any{
-			"display_name": row.DisplayName, "description": row.Description, "interval_minutes": row.IntervalMinutes,
-			"trace_start": row.TraceStart, "trace_end": row.TraceEnd, "sampling_ppm": row.SamplingPPM,
-			"next_run_at": row.NextRunAt, "updated_at": row.UpdatedAt,
-		})
+		res := tx.Model(&monitorRow{}).Where("org_id = ? AND id = ?", row.OrgID, row.ID).Updates(fields)
 		switch {
 		case res.Error != nil:
 			return res.Error
 		case res.RowsAffected == 0:
 			return gorm.ErrRecordNotFound
-		case req.Evaluators == nil:
-			return nil
 		}
-		if err := tx.Where("org_id = ? AND monitor_id = ?", row.OrgID, row.ID).Delete(&monitorEvaluatorRow{}).Error; err != nil {
+		if evalsChanged {
+			if err := tx.Where("org_id = ? AND monitor_id = ?", row.OrgID, row.ID).Delete(&monitorEvaluatorRow{}).Error; err != nil {
+				return err
+			}
+			if err := insertMonitorEvaluators(tx, row, *req.Evaluators); err != nil {
+				return err
+			}
+		}
+		// Read it back into a fresh row: gorm leaves a field as it was when the column is NULL.
+		var saved monitorRow
+		if err := tx.Where("org_id = ? AND id = ?", row.OrgID, row.ID).Take(&saved).Error; err != nil {
 			return err
 		}
-		return insertMonitorEvaluators(tx, row, *req.Evaluators)
+		row = saved
+		return nil
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		writeError(w, http.StatusNotFound, "monitor not found")
@@ -350,6 +349,26 @@ func (e evaluation) updateMonitor(w http.ResponseWriter, r *http.Request) {
 	}
 	auditMonitor(r, t, row, evals)
 	e.writeMonitor(w, r, http.StatusOK, t, row)
+}
+
+// evaluatorsChanged reports whether evals differ from the monitor's saved evaluators.
+func (e evaluation) evaluatorsChanged(ctx context.Context, row monitorRow, evals []MonitorEvaluator) (bool, error) {
+	var saved []monitorEvaluatorRow
+	if err := e.db().WithContext(ctx).Where("org_id = ? AND monitor_id = ?", row.OrgID, row.ID).Order("sort_order").Find(&saved).Error; err != nil {
+		return false, err
+	}
+	old := make([]MonitorEvaluator, len(saved))
+	for i, s := range saved {
+		old[i] = MonitorEvaluator{Identifier: s.Identifier, DisplayName: s.DisplayName, Config: s.Config}
+	}
+	return !sameJSON(old, evals), nil
+}
+
+// sameJSON reports whether a and b encode to the same JSON.
+func sameJSON(a, b any) bool {
+	x, errX := json.Marshal(a)
+	y, errY := json.Marshal(b)
+	return errX == nil && errY == nil && bytes.Equal(x, y)
 }
 
 // deleteMonitor serves DELETE /agents/{agentName}/monitors/{monitorName}?project=; its evaluators, runs and totals go with it.
@@ -438,40 +457,96 @@ func checkMonitorFields(row monitorRow) error {
 	return nil
 }
 
-// applyMonitorSchedule checks and sets a monitor's interval (future) or window
-// (past), and its sampling rate. A field of the other kind is ignored.
+// applyMonitorSchedule checks and sets a new monitor's interval (future) or
+// window (past), and its sampling rate. A field of the other kind is ignored.
 func applyMonitorSchedule(row *monitorRow, interval *int, start, end *time.Time, rate *float64, now time.Time) error {
 	if row.Kind == monitorFuture {
 		minutes := defaultIntervalMinutes
 		if interval != nil {
 			minutes = *interval
 		}
-		if minutes < minIntervalMinutes || minutes > maxIntervalMinutes {
-			return badRequest("intervalMinutes must be from 5 to 43200")
+		if err := setInterval(row, minutes); err != nil {
+			return err
 		}
-		row.IntervalMinutes = &minutes
-	} else {
-		if start == nil || end == nil {
-			return badRequest("traceStart and traceEnd are required for a past monitor")
-		}
-		switch {
-		case !end.After(*start):
-			return badRequest("traceEnd must be after traceStart")
-		case end.After(now):
-			return badRequest("traceEnd must not be in the future")
-		case now.Sub(*start) > maxPastWindow:
-			return badRequest("traceStart must be within the last 30 days")
-		}
-		s, e := start.UTC(), end.UTC()
-		row.TraceStart, row.TraceEnd = &s, &e
+	} else if err := setWindow(row, start, end, now); err != nil {
+		return err
 	}
 	if rate != nil {
-		if *rate <= 0 || *rate > 1 {
-			return badRequest("samplingRate must be above 0 and at most 1")
-		}
-		row.SamplingPPM = max(1, int(math.Round(*rate*1e6)))
+		return setSampling(row, *rate)
 	}
 	return nil
+}
+
+// changeSchedule applies a PATCH's interval, window and sampling rate, adding the changed columns to
+// fields; the window is checked only when it changes. rerun: the window or sampling rate changed.
+func changeSchedule(row *monitorRow, req UpdateMonitorRequest, now time.Time, fields map[string]any) (rerun bool, err error) {
+	if row.Kind == monitorFuture && req.IntervalMinutes != nil {
+		if err := setInterval(row, *req.IntervalMinutes); err != nil {
+			return false, err
+		}
+		fields["interval_minutes"] = row.IntervalMinutes
+	}
+	if row.Kind == monitorPast && (req.TraceStart != nil || req.TraceEnd != nil) {
+		start, end := cmp.Or(req.TraceStart, row.TraceStart), cmp.Or(req.TraceEnd, row.TraceEnd)
+		if !sameTime(start, row.TraceStart) || !sameTime(end, row.TraceEnd) {
+			if err := setWindow(row, start, end, now); err != nil {
+				return false, err
+			}
+			fields["trace_start"], fields["trace_end"], rerun = row.TraceStart, row.TraceEnd, true
+		}
+	}
+	if req.SamplingRate != nil {
+		before := row.SamplingPPM
+		if err := setSampling(row, *req.SamplingRate); err != nil {
+			return false, err
+		}
+		fields["sampling_ppm"] = row.SamplingPPM
+		rerun = rerun || row.SamplingPPM != before
+	}
+	return rerun, nil
+}
+
+// setInterval checks and sets a future monitor's interval.
+func setInterval(row *monitorRow, minutes int) error {
+	if minutes < minIntervalMinutes || minutes > maxIntervalMinutes {
+		return badRequest("intervalMinutes must be from 5 to 43200")
+	}
+	row.IntervalMinutes = &minutes
+	return nil
+}
+
+// setWindow checks and sets a past monitor's window, as main does.
+func setWindow(row *monitorRow, start, end *time.Time, now time.Time) error {
+	switch {
+	case start == nil || end == nil:
+		return badRequest("traceStart and traceEnd are required for a past monitor")
+	case !end.After(*start):
+		return badRequest("traceEnd must be after traceStart")
+	case end.After(now):
+		return badRequest("traceEnd must not be in the future")
+	case now.Sub(*start) > maxPastWindow:
+		return badRequest("traceStart must be within the last 30 days")
+	}
+	s, e := start.UTC(), end.UTC()
+	row.TraceStart, row.TraceEnd = &s, &e
+	return nil
+}
+
+// setSampling checks and sets the share of traces a monitor scores, in millionths.
+func setSampling(row *monitorRow, rate float64) error {
+	if rate <= 0 || rate > 1 {
+		return badRequest("samplingRate must be above 0 and at most 1")
+	}
+	row.SamplingPPM = max(1, int(math.Round(rate*1e6)))
+	return nil
+}
+
+// sameTime reports whether a and b are both unset or the same instant.
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 // insertMonitorEvaluators writes a monitor's evaluators in order.

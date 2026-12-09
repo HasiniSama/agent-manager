@@ -335,7 +335,8 @@ paths:
       summary: Change a monitor
       description: |
         Changes the fields the body names. A field of the other kind of monitor is ignored.
-        Changing a past monitor runs it again.
+        A past monitor runs again when its window, evaluators or sampling rate change; its
+        window is checked against the last 30 days only when the window changes.
       operationId: updateMonitor
       requestBody:
         required: true
