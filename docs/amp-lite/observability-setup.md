@@ -138,7 +138,7 @@ Do this instead of putting an admin login in `.env`. Don't do it on a ClickHouse
 | What you see | What to do |
 |---|---|
 | `docker compose up -d` says `observability-migrate` didn't complete | Run `docker compose logs observability-migrate`. It says what's wrong with ClickHouse and what to do. Then run `docker compose up -d` again. Agent Manager itself works meanwhile. |
-| `docker compose up -d` says `observability-init` didn't complete | A setting in `.env` is wrong. `docker compose logs observability-init` says which. |
+| `docker compose up -d` says `observability-init` didn't complete | A setting in `.env` is wrong. `docker compose logs observability-init` says which. Correct it, and run `docker compose up -d` again. Agent Manager itself works meanwhile. |
 | The page says **Not connected** | `docker compose logs amp-observer` says why. On another machine, check that it can reach Agent Manager. |
 | The page says your browser can't reach observability | Check the Public URL, your https proxy, and `MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS` in observability's `.env`. |
 | Agent Manager's database was reset | On Agent Manager's machine, observability connects again by itself. On another machine, click **Reconfigure** and run the commands. Type the Public URL again, if you had one. |

@@ -138,14 +138,16 @@ services:
 
   # Checks each agent key against the keys file amp-observer keeps, keeps the
   # spans in a queue on disk, and writes them as the writer login; its config
-  # and password are in its own folder. Agents send spans to its OTLP/HTTP port, on 127.0.0.1 only
-  # (AMP_OTLP_PORT, 4318 by default).
+  # and password are in its own folder. Agents send spans to its OTLP/HTTP
+  # port, on 127.0.0.1 only (AMP_OTLP_PORT, 4318 by default).
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.166.0
     ports:
       - "127.0.0.1:${AMP_OTLP_PORT:-4318}:4318"
     volumes:
-      - observability-collector-files:/etc/otelcol-contrib:ro
+      # Without nocopy, Docker would fill an empty folder with the image's own
+      # config, which takes spans without a key.
+      - observability-collector-files:/etc/otelcol-contrib:ro,nocopy
       - observability-keys:/amp/keys:ro
       - observability-queue:/var/lib/otelcol-contrib/queue
     depends_on:
