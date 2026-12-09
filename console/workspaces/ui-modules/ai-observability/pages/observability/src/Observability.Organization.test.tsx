@@ -217,6 +217,7 @@ describe("the Observability page", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Your browser can't reach observability at https://wrong.example.com",
     );
+    expect(screen.getByRole("alert")).toHaveTextContent("your https proxy");
   });
 
   it("turns observability off once that's confirmed", () => {
@@ -350,6 +351,7 @@ describe("setting up observability", () => {
     open(`${HOME}/setup`);
     await steps("Another machine");
     expect(text()).toContain("You left the Public URL empty");
+    expect(text()).toContain("your https proxy at the Public URL sends /v1/traces to 127.0.0.1:4318");
     expect(text()).toContain("Copy the command in step 2 now. Its credential isn't shown again.");
     expect(text()).toContain("MODULE_OBSERVABILITY_CREDENTIAL=<your-credential>");
     expect(text()).toContain("replace localhost with Agent Manager's address");

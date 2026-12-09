@@ -147,6 +147,11 @@ function RemoteSteps({ connection, credential, reconfigure, replacesEnv }: Remot
         </Alert>
       )}
       {credentialNote}
+      <StepText>
+        On that machine, your https proxy at the Public URL sends /v1/traces to 127.0.0.1:4318 and
+        the rest to 127.0.0.1:9098. The machine must reach Agent Manager on both of the addresses
+        in step 2.
+      </StepText>
       <Step number={1} title="Download">
         <CommandField display={downloadCommand(connection.image)} copyLabel="download command" />
       </Step>

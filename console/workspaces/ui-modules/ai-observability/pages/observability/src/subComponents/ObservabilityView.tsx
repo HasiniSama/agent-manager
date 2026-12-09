@@ -84,8 +84,9 @@ function Problem({ connection }: { connection: ObservabilityConnection }) {
     return (
       <Alert severity="warning">
         Your browser can&apos;t reach observability at {queryUrl.url}, so traces won&apos;t load
-        here. Check the address, and that MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS in
-        observability&apos;s .env has {window.location.origin}.
+        here. Check the address, your https proxy if it has one, and that
+        MODULE_OBSERVABILITY_QUERY_ALLOWED_ORIGINS in observability&apos;s .env has{" "}
+        {window.location.origin}.
       </Alert>
     );
   }
