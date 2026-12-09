@@ -610,7 +610,12 @@ func TestEvaluatorInUseIsKept(t *testing.T) {
 	require.Equal(t, http.StatusCreated, w.call(t, orgA, admin, http.MethodPost, "/evaluators", judgeBody("Used"), nil))
 	require.Equal(t, http.StatusCreated, w.call(t, orgA, admin, http.MethodPost, monitorsURL, futureMonitor("quality", eval("used", "Used", nil)), nil))
 	assert.Equal(t, http.StatusConflict, w.call(t, orgA, admin, http.MethodDelete, "/evaluators/used", nil, nil))
+	strict := map[string]any{"configSchema": []map[string]any{{"key": "strictness", "type": "string", "description": "", "required": true}}}
+	assert.Equal(t, http.StatusConflict, w.call(t, orgA, admin, http.MethodPut, "/evaluators/used", strict, nil), "its settings can't change")
+	assert.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodPut, "/evaluators/used",
+		map[string]any{"description": "Still used", "configSchema": []any{}}, nil), "other fields, with the same settings, can")
 	require.Equal(t, http.StatusNoContent, w.call(t, orgA, admin, http.MethodDelete, monitorURL("quality", ""), nil, nil))
+	assert.Equal(t, http.StatusOK, w.call(t, orgA, admin, http.MethodPut, "/evaluators/used", strict, nil), "unused, its settings can change")
 	assert.Equal(t, http.StatusNoContent, w.call(t, orgA, admin, http.MethodDelete, "/evaluators/used", nil, nil))
 	assert.Equal(t, http.StatusNotFound, w.call(t, orgA, admin, http.MethodGet, "/evaluators/used", nil, nil))
 

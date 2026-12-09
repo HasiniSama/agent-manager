@@ -295,8 +295,8 @@ func (e evaluation) createEvaluator(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, row.response())
 }
 
-// updateEvaluator serves PUT /evaluators/{identifier}, changing the fields the body names.
-// Built-in evaluators can't be changed; a code evaluator also needs evaluator:write_code.
+// updateEvaluator serves PUT /evaluators/{identifier}, changing the fields the body names. Built-in evaluators
+// can't be changed, nor the settings of one monitors use; a code evaluator also needs evaluator:write_code.
 func (e evaluation) updateEvaluator(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := r.PathValue("identifier")
@@ -321,6 +321,7 @@ func (e evaluation) updateEvaluator(w http.ResponseWriter, r *http.Request) {
 	if req.Source != nil {
 		row.Source = strings.TrimSpace(*req.Source)
 	}
+	schemaChanged := req.ConfigSchema != nil && !sameJSON(nonNil(row.ConfigSchema), nonNil(*req.ConfigSchema))
 	if req.ConfigSchema != nil {
 		row.ConfigSchema = nonNil(*req.ConfigSchema)
 	}
@@ -332,15 +333,23 @@ func (e evaluation) updateEvaluator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row.UpdatedAt = dbx.Now()
-	res := e.db().WithContext(ctx).Model(&evaluatorRow{}).Where("org_id = ? AND id = ?", row.OrgID, row.ID).Updates(map[string]any{
+	q := e.db().WithContext(ctx).Model(&evaluatorRow{}).Where("org_id = ? AND id = ?", row.OrgID, row.ID)
+	if schemaChanged {
+		// Monitors' saved settings were checked against the old settings.
+		q = q.Where(notInUse, row.OrgID, row.Identifier)
+	}
+	res := q.Updates(map[string]any{
 		"display_name": row.DisplayName, "description": row.Description, "source": row.Source,
 		"config_schema": dbx.JSON(row.ConfigSchema), "tags": dbx.JSON(row.Tags), "updated_at": row.UpdatedAt,
 	})
-	if res.Error != nil {
+	switch {
+	case res.Error != nil:
 		e.fail(w, r, "changing the evaluator", res.Error)
 		return
-	}
-	if res.RowsAffected == 0 {
+	case res.RowsAffected == 0 && schemaChanged:
+		e.refuseInUse(w, r, row, "the evaluator's settings can't change")
+		return
+	case res.RowsAffected == 0:
 		writeError(w, http.StatusNotFound, "evaluator not found")
 		return
 	}

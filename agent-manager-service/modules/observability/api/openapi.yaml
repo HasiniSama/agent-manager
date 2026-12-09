@@ -207,7 +207,7 @@ paths:
       description: |
         Changes the fields the body names. Needs `observability:evaluator:update`; a `code`
         evaluator also needs `observability:evaluator:write_code`. Built-in evaluators can't be
-        changed.
+        changed, nor the `configSchema` of an evaluator a monitor uses.
       operationId: updateEvaluator
       requestBody:
         required: true

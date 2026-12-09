@@ -695,7 +695,7 @@ UpdateEvaluator Change a custom evaluator
 
 Changes the fields the body names. Needs `observability:evaluator:update`; a `code`
 evaluator also needs `observability:evaluator:write_code`. Built-in evaluators can't be
-changed.
+changed, nor the `configSchema` of an evaluator a monitor uses.
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
 	@param identifier The evaluator's identifier.
