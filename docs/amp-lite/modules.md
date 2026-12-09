@@ -413,12 +413,11 @@ POST /api/internal/v1/workloads/heartbeat
   | Status | `error` | Meaning | The workload |
   |---|---|---|---|
   | 400 | `invalid_request` | No credential or protocol, or a value with spaces | Fix its configuration |
-  | 401 | `invalid_credential` | Unknown or revoked credential | Stands by, stops serving the module's traffic, and retries |
-  | 401 | `module_inactive` | The module is disabled, not installed or failed to activate | Stands by, stops serving the module's traffic, and retries |
+  | 401 | `invalid_credential` | Unknown or revoked credential | Stands by and retries |
+  | 401 | `module_inactive` | The module is disabled or not installed | Stands by and retries |
   | 409 | `unsupported_protocol` | The module doesn't accept this protocol; `protocols` lists what it does | Stops: deploy a matching version |
 
   Internal routes answer `401 module_inactive` too while the module is inactive, `401 invalid_token` for a missing or bad token, and `403 insufficient_scope` for a token of another module or without the route's scope.
-- **Standing by.** Every module's data plane follows one standard. On `module_inactive` or `invalid_credential`, from a heartbeat or an internal route, it stands by **and stops serving the module's traffic** until the core accepts it again. On any other failure (the core unreachable, a timeout, a 5xx, any other code) it keeps its last known good state, so a core outage or restart doesn't stop the data plane. Observability's, for example, refuses every span and read after two such refusals in a row ([Traces](observability.md#off-and-on)). The AI Gateway's runtime doesn't follow it yet: it keeps serving its last configuration while the module is off.
 
 ### Health
 
@@ -609,7 +608,7 @@ modules:
 
 When a module is disabled:
 
-- its routes answer 404 at once (its fixed internal paths too; its internal routes and its workloads' heartbeats answer `401 module_inactive`, so workloads stand by and stop serving its traffic), and its hooks, event handlers and capabilities stop;
+- its routes answer 404 at once (its fixed internal paths too; its internal routes and its workloads' heartbeats answer `401 module_inactive`, so workloads stand by), and its hooks, event handlers and capabilities stop;
 - its workers are stopped on every replica, its MCP tools leave `/mcp`, and its webhook events leave the event catalog;
 - a request with an `extensions` block for it is a 400, and capability lookups fail (a core feature that needs it answers 400 naming the capability);
 - its pages leave the UI manifest, and its permissions leave file sign-in roles and the console's sign-in scopes;
