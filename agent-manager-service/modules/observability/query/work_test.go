@@ -24,12 +24,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -204,6 +206,14 @@ func TestSessionSaysOnceWhenItsCredentialIsRefused(t *testing.T) {
 	}
 }
 
+// resets drops every connection, each from another port.
+type resets struct{ port int }
+
+func (r *resets) RoundTrip(*http.Request) (*http.Response, error) {
+	r.port++
+	return nil, &net.OpError{Op: "read", Net: "tcp", Source: &net.TCPAddr{Port: r.port}, Err: syscall.ECONNRESET}
+}
+
 // TestSessionSaysOnceWhyItCantConnect: any failed heartbeat is logged with its
 // reason, once until the reason changes or it connects.
 func TestSessionSaysOnceWhyItCantConnect(t *testing.T) {
@@ -213,6 +223,7 @@ func TestSessionSaysOnceWhyItCantConnect(t *testing.T) {
 		want string
 	}{
 		"amp-api is down":       {func(f *fakeCore, _ *Session) { f.srv.Close() }, "connection refused"},
+		"it drops connections":  {func(_ *fakeCore, s *Session) { s.client = &http.Client{Transport: &resets{}} }, "connection reset"},
 		"an untrusted one":      {func(_ *fakeCore, s *Session) { s.client, _ = CoreClient(s.heartbeatURL, false) }, "certificate"},
 		"an error":              {func(f *fakeCore, _ *Session) { f.set(http.StatusBadGateway, 0) }, "502"},
 		"another protocol":      {func(f *fakeCore, _ *Session) { f.set(http.StatusConflict, 0) }, "409: what to do"},

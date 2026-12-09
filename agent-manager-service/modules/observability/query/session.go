@@ -143,8 +143,8 @@ func (s *Session) beat(ctx context.Context) error {
 		s.warned = ""
 		return nil
 	}
-	if s.warned != err.Error() && ctx.Err() == nil {
-		s.warned = err.Error()
+	if why := cause(err); s.warned != why && ctx.Err() == nil {
+		s.warned = why
 		switch {
 		case refusedWith(err, obsproto.CredentialRefused):
 			s.log.Warn("amp-observer: amp-api doesn't accept amp-observer's credential; in the console, open Observability and select Reconfigure. Spans and reads carry on")
@@ -280,6 +280,18 @@ func (s *Session) post(ctx context.Context, target, token string, body []byte, o
 		}
 	}
 	return resp.StatusCode, answer, nil
+}
+
+// cause is why err happened, without the port it happened on, which changes
+// with every call.
+func cause(err error) string {
+	for {
+		inner := errors.Unwrap(err)
+		if inner == nil {
+			return err.Error()
+		}
+		err = inner
+	}
 }
 
 // redact keeps a transport error's cause without the URL it was for.
