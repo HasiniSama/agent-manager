@@ -359,6 +359,10 @@ func TestLeaseEndsAndRetries(t *testing.T) {
 		assert.Equal(t, runFailed, row.State, "the third ended lease fails it")
 		assert.Equal(t, errNoReport, deref(row.Error))
 		assert.Equal(t, maxRunAttempts, row.Attempts)
+		assert.Equal(t, http.StatusConflict, internal(w.q.report, queryCaller,
+			obsproto.RunReport{RunID: id, LeaseID: lease.LeaseID, State: obsproto.RunSuccess, Totals: []obsproto.RunTotal{}}).Code,
+			"a failed run takes no report")
+		assert.Equal(t, runFailed, w.run(t, id).State)
 	}
 	assert.Nil(t, w.leaseRun(t, queryCaller))
 
