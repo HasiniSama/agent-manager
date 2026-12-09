@@ -473,8 +473,8 @@ func checkBounds(p catalog.ConfigParam) error {
 		if b == nil {
 			continue
 		}
-		if math.IsNaN(*b) || math.IsInf(*b, 0) || (p.Type == "integer" && math.Trunc(*b) != *b) {
-			return badRequest(fmt.Sprintf("setting %q has an invalid minimum or maximum", p.Key))
+		if p.Type == "integer" && math.Trunc(*b) != *b {
+			return badRequest(fmt.Sprintf("setting %q: an integer's minimum and maximum must be whole numbers", p.Key))
 		}
 	}
 	if p.Min != nil && p.Max != nil && *p.Min > *p.Max {

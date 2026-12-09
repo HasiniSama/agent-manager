@@ -466,7 +466,7 @@ func applyMonitorSchedule(row *monitorRow, interval *int, start, end *time.Time,
 		row.TraceStart, row.TraceEnd = &s, &e
 	}
 	if rate != nil {
-		if math.IsNaN(*rate) || *rate <= 0 || *rate > 1 {
+		if *rate <= 0 || *rate > 1 {
 			return badRequest("samplingRate must be above 0 and at most 1")
 		}
 		row.SamplingPPM = max(1, int(math.Round(*rate*1e6)))
