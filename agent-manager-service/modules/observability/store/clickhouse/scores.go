@@ -38,9 +38,6 @@ var (
 	_ store.Cleaner    = (*Store)(nil)
 )
 
-// scoreCursorTag starts this store's score cursors: the backend and the cursor version.
-const scoreCursorTag = "chs1"
-
 // scoreRecord is a score as WriteScores inserts it; created_at is the server's.
 type scoreRecord struct {
 	OrgID       string   `json:"org_id"`
@@ -174,7 +171,7 @@ func (s *Store) RunScores(ctx context.Context, sc store.Scope, runID string, q s
 	params := map[string]string{"run": strParam(runID)}
 	where := scopeFilter(sc, params) + " AND run_id = {run:String}"
 	if q.Cursor != "" {
-		k, err := store.DecodeScoreCursor(scoreCursorTag, sc, runID, q.Cursor)
+		k, err := store.DecodeScoreCursor(q.Cursor)
 		if err != nil {
 			return nil, err
 		}
@@ -190,8 +187,7 @@ func (s *Store) RunScores(ctx context.Context, sc store.Scope, runID string, q s
 	if q.Limit > 0 && len(page.Scores) > q.Limit {
 		page.Scores = page.Scores[:q.Limit]
 		last := page.Scores[q.Limit-1]
-		page.NextCursor = store.EncodeScoreCursor(scoreCursorTag, sc, runID,
-			store.ScoreCursorKey{Evaluator: last.Evaluator, TraceID: last.TraceID, SpanID: last.SpanID})
+		page.NextCursor = store.EncodeScoreCursor(store.ScoreCursorKey{Evaluator: last.Evaluator, TraceID: last.TraceID, SpanID: last.SpanID})
 	}
 	return page, nil
 }
@@ -215,14 +211,6 @@ func monitorFilter(sc store.Scope, q store.MonitorScoreQuery, params map[string]
 		where += " AND level = {level:String}"
 	}
 	return where, false
-}
-
-// checkMonitorQuery refuses a Scope without an organization and a query without a monitor.
-func checkMonitorQuery(sc store.Scope, q store.MonitorScoreQuery) error {
-	if err := sc.Validate(); err != nil {
-		return err
-	}
-	return q.Check()
 }
 
 // groupRow is the totals of one group of scores.
@@ -255,7 +243,7 @@ const groupTotals = "count() AS n, countIf(score IS NULL) AS skipped, avg(score)
 
 // MonitorSummary totals each evaluator's scores of one monitor, by evaluator and level.
 func (s *Store) MonitorSummary(ctx context.Context, sc store.Scope, q store.MonitorScoreQuery) ([]store.EvaluatorSummary, error) {
-	if err := checkMonitorQuery(sc, q); err != nil {
+	if err := q.Check(sc); err != nil {
 		return nil, err
 	}
 	out := []store.EvaluatorSummary{}
@@ -287,7 +275,7 @@ var bucketStart = map[store.Granularity]string{
 // MonitorSeries is each evaluator's scores of one monitor by trace, or by
 // time bucket of the traces' means, by evaluator and time.
 func (s *Store) MonitorSeries(ctx context.Context, sc store.Scope, q store.MonitorScoreQuery, g store.Granularity, limit int) ([]store.SeriesPoint, error) {
-	if err := checkMonitorQuery(sc, q); err != nil {
+	if err := q.Check(sc); err != nil {
 		return nil, err
 	}
 	if err := g.Check(); err != nil {
@@ -329,7 +317,7 @@ GROUP BY evaluator, at_ns ORDER BY evaluator, at_ns`
 
 // MonitorBreakdown totals one monitor's span scores by span label and evaluator.
 func (s *Store) MonitorBreakdown(ctx context.Context, sc store.Scope, q store.MonitorScoreQuery) ([]store.LabelSummary, error) {
-	if err := checkMonitorQuery(sc, q); err != nil {
+	if err := q.Check(sc); err != nil {
 		return nil, err
 	}
 	out := []store.LabelSummary{}

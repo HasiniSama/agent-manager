@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -200,9 +201,7 @@ func testScoresReplace(t *testing.T, newStore NewScoreStore) {
 	want := []store.Score{newest, span1, span2, otherMonitor}
 	sameScores(t, "TraceScores", traceScores(t, b, store.Scope{OrgID: "org-a"}, "t1"), want)
 	sameScores(t, "TraceScores, the project of the newest", traceScores(t, b, moved, "t1"), []store.Score{newest})
-	for _, run := range []string{"r2"} {
-		sameScores(t, "RunScores of a replaced run", runScores(t, b, sc, run), nil)
-	}
+	sameScores(t, "RunScores of a replaced run", runScores(t, b, sc, "r2"), nil)
 	sameScores(t, "RunScores of the first run", runScores(t, b, store.Scope{OrgID: "org-a"}, "r1"), []store.Score{span1})
 	sameScores(t, "RunScores of the newest run", runScores(t, b, store.Scope{OrgID: "org-a"}, "r3"), []store.Score{newest, span2})
 
@@ -582,8 +581,7 @@ func testScoresDelete(t *testing.T, newStore NewScoreStore) {
 	}
 }
 
-// testScoresRunPages: a run's scores page in order with each page's cursor,
-// including those written between pages, and a cursor is bound to its Scope and run.
+// testScoresRunPages: a run's scores page in order, those written between pages included; a cursor is only a position.
 func testScoresRunPages(t *testing.T, newStore NewScoreStore) {
 	b := newStore(t)
 	ctx := context.Background()
@@ -610,12 +608,13 @@ func testScoresRunPages(t *testing.T, newStore NewScoreStore) {
 		if page == 0 {
 			// Written between pages: one before the cursor, one after.
 			write(t, b, sc, traceScore("m1", "r1", "A", "t0", at, val(0.5)), traceScore("m1", "r1", "C", "t2", at, val(0.6)))
+			// The cursor with another organization or run still reads only that one.
 			for _, other := range []struct {
 				sc  store.Scope
 				run string
-			}{{scoreScope("org-b"), "r1"}, {sc, "r2"}, {store.Scope{OrgID: "org-a"}, "r1"}} {
-				if _, err := b.Scores.RunScores(ctx, other.sc, other.run, store.ScorePageQuery{Limit: 2, Cursor: p.NextCursor}); !errors.Is(err, store.ErrInvalidCursor) {
-					t.Errorf("the cursor for %+v run %s = %v, want ErrInvalidCursor", other.sc, other.run, err)
+			}{{scoreScope("org-b"), "r1"}, {sc, "r2"}} {
+				if q, err := b.Scores.RunScores(ctx, other.sc, other.run, store.ScorePageQuery{Limit: 2, Cursor: p.NextCursor}); err != nil || len(q.Scores) != 0 {
+					t.Errorf("the cursor for %+v run %s = %+v, %v; want no scores", other.sc, other.run, q, err)
 				}
 			}
 		}
@@ -630,7 +629,7 @@ func testScoresRunPages(t *testing.T, newStore NewScoreStore) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("pages = %v, want %v", got, want)
 	}
-	for _, bad := range []string{"garbage", "mems1.!!", "chs1.e30", "chs1." + string(make([]byte, 2000))} {
+	for _, bad := range []string{"garbage", "!!", "e30", strings.Repeat("e30", 400)} {
 		if _, err := b.Scores.RunScores(ctx, sc, "r1", store.ScorePageQuery{Limit: 2, Cursor: bad}); !errors.Is(err, store.ErrInvalidCursor) {
 			t.Errorf("cursor %.20q = %v, want ErrInvalidCursor", bad, err)
 		}

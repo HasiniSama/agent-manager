@@ -31,9 +31,6 @@ type scoreEntry struct {
 	score store.Score
 }
 
-// scoreCursorTag starts the memory store's score cursors: the backend and the cursor version.
-const scoreCursorTag = "mems1"
-
 // WriteScores stores scores under the Scope; a score with the key of a
 // stored one replaces it, as a later score in the same call does.
 func (m *Store) WriteScores(_ context.Context, s store.Scope, scores []store.Score) error {
@@ -119,7 +116,7 @@ func (m *Store) RunScores(_ context.Context, s store.Scope, runID string, q stor
 	}
 	var after *store.ScoreCursorKey
 	if q.Cursor != "" {
-		k, err := store.DecodeScoreCursor(scoreCursorTag, s, runID, q.Cursor)
+		k, err := store.DecodeScoreCursor(q.Cursor)
 		if err != nil {
 			return nil, err
 		}
@@ -137,8 +134,7 @@ func (m *Store) RunScores(_ context.Context, s store.Scope, runID string, q stor
 	if q.Limit > 0 && len(out) > q.Limit {
 		page.Scores = out[:q.Limit]
 		last := out[q.Limit-1]
-		page.NextCursor = store.EncodeScoreCursor(scoreCursorTag, s, runID,
-			store.ScoreCursorKey{Evaluator: last.Evaluator, TraceID: last.TraceID, SpanID: last.SpanID})
+		page.NextCursor = store.EncodeScoreCursor(store.ScoreCursorKey{Evaluator: last.Evaluator, TraceID: last.TraceID, SpanID: last.SpanID})
 	}
 	return page, nil
 }
@@ -154,7 +150,7 @@ func (m *Store) monitorScores(s store.Scope, q store.MonitorScoreQuery) []store.
 
 // MonitorSummary totals each evaluator's scores of one monitor, by evaluator and level.
 func (m *Store) MonitorSummary(_ context.Context, s store.Scope, q store.MonitorScoreQuery) ([]store.EvaluatorSummary, error) {
-	if err := checkMonitorQuery(s, q); err != nil {
+	if err := q.Check(s); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
@@ -177,7 +173,7 @@ func (m *Store) MonitorSummary(_ context.Context, s store.Scope, q store.Monitor
 // MonitorSeries is each evaluator's scores of one monitor by trace, or by
 // time bucket of the traces' means, by evaluator and time.
 func (m *Store) MonitorSeries(_ context.Context, s store.Scope, q store.MonitorScoreQuery, g store.Granularity, limit int) ([]store.SeriesPoint, error) {
-	if err := checkMonitorQuery(s, q); err != nil {
+	if err := q.Check(s); err != nil {
 		return nil, err
 	}
 	if err := g.Check(); err != nil {
@@ -227,7 +223,7 @@ func (m *Store) MonitorSeries(_ context.Context, s store.Scope, q store.MonitorS
 
 // MonitorBreakdown totals one monitor's span scores by span label and evaluator.
 func (m *Store) MonitorBreakdown(_ context.Context, s store.Scope, q store.MonitorScoreQuery) ([]store.LabelSummary, error) {
-	if err := checkMonitorQuery(s, q); err != nil {
+	if err := q.Check(s); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
@@ -247,13 +243,6 @@ func (m *Store) MonitorBreakdown(_ context.Context, s store.Scope, q store.Monit
 		return cmp.Or(cmp.Compare(a.Label, b.Label), cmp.Compare(a.Evaluator, b.Evaluator))
 	})
 	return out, nil
-}
-
-func checkMonitorQuery(s store.Scope, q store.MonitorScoreQuery) error {
-	if err := s.Validate(); err != nil {
-		return err
-	}
-	return q.Check()
 }
 
 // tally counts values, nil ones as skipped, and sums the others.

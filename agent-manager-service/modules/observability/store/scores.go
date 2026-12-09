@@ -18,7 +18,6 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -175,8 +174,11 @@ type MonitorScoreQuery struct {
 	Level string
 }
 
-// Check refuses a query without its monitor.
-func (q MonitorScoreQuery) Check() error {
+// Check refuses a query in a Scope without an organization, or without its monitor.
+func (q MonitorScoreQuery) Check(s Scope) error {
+	if err := s.Validate(); err != nil {
+		return err
+	}
 	if q.MonitorID == "" {
 		return fmt.Errorf("%w: it needs a monitor", ErrInvalidScoreQuery)
 	}
@@ -277,40 +279,18 @@ func (k ScoreCursorKey) After(evaluator, traceID, spanID string) bool {
 	return spanID > k.SpanID
 }
 
-// scoreCursor is a ScoreCursorKey as sent, with the Scope and run it was issued for.
-type scoreCursor struct {
-	Scope string `json:"k"`
-	Run   string `json:"r"`
-	ScoreCursorKey
+// EncodeScoreCursor is k as an opaque cursor; RunScores filters by Scope and run, so k is only a position.
+func EncodeScoreCursor(k ScoreCursorKey) string {
+	b, _ := json.Marshal(k)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// EncodeScoreCursor is k as an opaque cursor for run runID's scores in s,
-// starting with tag, the backend and its cursor version.
-func EncodeScoreCursor(tag string, s Scope, runID string, k ScoreCursorKey) string {
-	b, _ := json.Marshal(scoreCursor{Scope: scopeHash(s), Run: runHash(runID), ScoreCursorKey: k})
-	return tag + "." + base64.RawURLEncoding.EncodeToString(b)
-}
-
-// DecodeScoreCursor reads a cursor EncodeScoreCursor made with tag for run
-// runID's scores in s; any other is ErrInvalidCursor.
-func DecodeScoreCursor(tag string, s Scope, runID, raw string) (ScoreCursorKey, error) {
-	payload, ok := strings.CutPrefix(raw, tag+".")
-	if !ok || len(raw) > maxScoreCursorLen {
+// DecodeScoreCursor reads a cursor EncodeScoreCursor made; any other is ErrInvalidCursor.
+func DecodeScoreCursor(raw string) (ScoreCursorKey, error) {
+	var k ScoreCursorKey
+	b, err := base64.RawURLEncoding.DecodeString(raw)
+	if len(raw) > maxScoreCursorLen || err != nil || json.Unmarshal(b, &k) != nil || k.TraceID == "" {
 		return ScoreCursorKey{}, ErrInvalidCursor
 	}
-	b, err := base64.RawURLEncoding.DecodeString(payload)
-	if err != nil {
-		return ScoreCursorKey{}, ErrInvalidCursor
-	}
-	var c scoreCursor
-	if json.Unmarshal(b, &c) != nil || c.TraceID == "" || c.Scope != scopeHash(s) || c.Run != runHash(runID) {
-		return ScoreCursorKey{}, ErrInvalidCursor
-	}
-	return c.ScoreCursorKey, nil
-}
-
-// runHash names a run without showing its ID.
-func runHash(runID string) string {
-	sum := sha256.Sum256([]byte(runID))
-	return base64.RawURLEncoding.EncodeToString(sum[:12])
+	return k, nil
 }
