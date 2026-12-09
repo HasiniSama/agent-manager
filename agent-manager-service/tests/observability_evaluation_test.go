@@ -98,6 +98,7 @@ func TestObservabilityEvaluationRoutes(t *testing.T) {
 		{http.MethodPost, evalMonitor("/start"), nil, http.StatusOK},
 		{http.MethodGet, evalMonitor("/runs"), nil, http.StatusOK},
 		{http.MethodGet, evalMonitors + "/quality/runs/" + runID + evalProject, nil, http.StatusOK},
+		{http.MethodPost, evalMonitors + "/quality/runs/" + runID + "/rerun" + evalProject, nil, http.StatusCreated},
 		{http.MethodDelete, evalMonitor(""), nil, http.StatusNoContent},
 		{http.MethodDelete, "/m/observability/evaluators/polite", nil, http.StatusNoContent},
 		{http.MethodPut, "/m/observability/judge-connection", map[string]any{"baseUrl": "http://fake-llm:8080/v1", "model": "small"}, http.StatusOK},

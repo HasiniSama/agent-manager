@@ -70,6 +70,8 @@ func mountedModule(t *testing.T, m modkit.Module) (*modhost.Host, []audit.RouteM
 	require.NoError(t, err)
 	require.NoError(t, dbmigrations.MigrateBaseline(g, "sqlite"))
 	host := modhost.NewWith(g, "sqlite", slog.New(slog.DiscardHandler), []modkit.Module{m})
+	// Workers stop before the database folder is removed.
+	t.Cleanup(func() { cancel(); host.StopWorkers() })
 	// Every activation (the trial one included) mounts afresh, as the host
 	// does; the ledgers keep each pattern's last registration. The host's
 	// follow loop can re-mount while Install does, so the ledgers are locked.
@@ -301,13 +303,14 @@ func TestObservabilityRoutesAreAuthorized(t *testing.T) {
 		"POST " + monitor + "/stop":                       perm(observability.MonitorExecute),
 		"GET " + monitor + "/runs":                        perm(observability.MonitorRead),
 		"GET " + monitor + "/runs/{runId}":                perm(observability.MonitorRead),
+		"POST " + monitor + "/runs/{runId}/rerun":         perm(observability.MonitorExecute),
 		"GET /m/observability/judge-connection":           perm(observability.JudgeManage),
 		"PUT /m/observability/judge-connection":           perm(observability.JudgeManage),
 	}, perms)
 }
 
 // TestObservabilityRoutesAreAudited holds the module's routes to the audit
-// invariant; starting and stopping a monitor are recorded as their own actions.
+// invariant; starting, stopping and rerunning a monitor are recorded as their own actions.
 func TestObservabilityRoutesAreAudited(t *testing.T) {
 	m := observability.New()
 	_, public, _ := mountedModule(t, m)
@@ -335,6 +338,7 @@ func TestObservabilityRoutesAreAudited(t *testing.T) {
 	const monitor = "/m/observability/agents/{agentName}/monitors/{monitorName}"
 	assert.Equal(t, audit.Action("observability:monitor:start"), actions["POST "+monitor+"/start"])
 	assert.Equal(t, audit.Action("observability:monitor:stop"), actions["POST "+monitor+"/stop"])
+	assert.Equal(t, audit.Action("observability:monitor:rerun"), actions["POST "+monitor+"/runs/{runId}/rerun"])
 	for _, pattern := range []string{"POST /m/observability/evaluators", "PUT /m/observability/evaluators/{identifier}", "DELETE /m/observability/evaluators/{identifier}"} {
 		assert.True(t, failClosed[pattern], "%s changes a custom evaluator, so it refuses to run unrecorded", pattern)
 	}

@@ -494,6 +494,41 @@ paths:
         "404":
           $ref: "#/components/responses/ModuleOrResourceNotFound"
 
+  /agents/{agentName}/monitors/{monitorName}/runs/{runId}/rerun:
+    parameters:
+      - $ref: "#/components/parameters/AgentName"
+      - $ref: "#/components/parameters/MonitorName"
+      - $ref: "#/components/parameters/Project"
+      - name: runId
+        in: path
+        required: true
+        description: The ID of the run to repeat.
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [monitors]
+      summary: Run a monitor again over one of its runs' window
+      description: |
+        Adds a pending run over the same time window, with the same evaluators and settings, as
+        the run named. Needs `observability:monitor:execute`. A monitor has at most 5 runs
+        waiting to start; a rerun beyond that answers 409.
+      operationId: rerunMonitorRun
+      responses:
+        "201":
+          description: The new run
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonitorRunResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ModuleOrResourceNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /judge-connection:
     get:
       tags: [judge]
