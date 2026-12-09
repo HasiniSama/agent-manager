@@ -80,11 +80,10 @@ func (s *Session) newCredential(ctx context.Context) (string, error) {
 	if token == "" {
 		return "", nil
 	}
-	u, err := url.Parse(s.heartbeatURL)
-	if err != nil || u.Scheme != "https" {
-		return "", errors.New("the heartbeat URL is not https; the setup token was not sent")
+	target, err := s.internalURL(obsproto.PathCredential)
+	if err != nil {
+		return "", err
 	}
-	target := (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: obsproto.InternalRoot + obsproto.PathCredential}).String()
 	var resp obsproto.CredentialResponse
 	status, code, err := s.post(ctx, target, token, []byte("{}"), &resp)
 	switch {
@@ -100,4 +99,25 @@ func (s *Session) newCredential(ctx context.Context) (string, error) {
 	}
 	s.log.Info("amp-observer: got a credential from amp-api")
 	return resp.Credential, nil
+}
+
+// moduleOff asks amp-api whether the module is off, which its internal routes
+// tell anyone.
+func (s *Session) moduleOff(ctx context.Context) bool {
+	target, err := s.internalURL(obsproto.PathReport)
+	if err != nil {
+		return false
+	}
+	status, code, err := s.post(ctx, target, "", []byte("{}"), nil)
+	return err == nil && status == http.StatusUnauthorized && code == obsproto.ModuleInactive
+}
+
+// internalURL is the module's internal route at path, which the heartbeat's
+// host serves.
+func (s *Session) internalURL(path string) (string, error) {
+	u, err := url.Parse(s.heartbeatURL)
+	if err != nil || u.Scheme != "https" {
+		return "", errors.New("the heartbeat URL is not https")
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: obsproto.InternalRoot + path}).String(), nil
 }

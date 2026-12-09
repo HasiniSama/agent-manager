@@ -50,7 +50,7 @@ var errStandBy = errors.New("standing by: the core refused the call")
 // Session keeps amp-observer registered with the core: it heartbeats
 // with its credential and keeps the short-lived token and the endpoint URLs
 // it gets back. While the core refuses heartbeats (the module disabled, the
-// credential revoked) it stands by with no token.
+// credential revoked) it stands by with no token; spans and reads need none.
 type Session struct {
 	heartbeatURL string
 	credential   Credential
@@ -104,7 +104,7 @@ func (s *Session) Run(ctx context.Context, sw *Switch) {
 // off or there is no credential the core knows, so a change is seen within a
 // heartbeat.
 func retryAfter(n int, err error) time.Duration {
-	if offCode(err) != "" || errors.Is(err, errNoCredential) {
+	if refusedWith(err, obsproto.ModuleInactive) || refusedWith(err, obsproto.CredentialRefused) || errors.Is(err, errNoCredential) {
 		return min(backoff(n), heartbeatInterval)
 	}
 	return backoff(n)
@@ -119,19 +119,23 @@ func backoff(n int) time.Duration {
 }
 
 // beat sends one heartbeat. With no credential, or one the core doesn't know,
-// it first gets a new one, if it can.
+// it first gets a new one, if it can. A credential the core doesn't know may
+// have gone with the module, so it then asks whether the module is off.
 func (s *Session) beat(ctx context.Context) error {
 	err := errNoCredential
 	if c := s.credential.now(); c != "" {
 		err = s.heartbeat(ctx, c)
 	}
-	if errors.Is(err, errNoCredential) || offCode(err) == obsproto.CredentialRefused {
+	if errors.Is(err, errNoCredential) || refusedWith(err, obsproto.CredentialRefused) {
 		switch c, newErr := s.newCredential(ctx); {
 		case c != "":
 			err = s.heartbeat(ctx, c)
-		case newErr != nil && (errors.Is(err, errNoCredential) || offCode(newErr) == obsproto.ModuleInactive):
+		case newErr != nil && errors.Is(err, errNoCredential):
 			err = newErr
 		}
+	}
+	if refusedWith(err, obsproto.CredentialRefused) && s.moduleOff(ctx) {
+		err = &refusal{code: obsproto.ModuleInactive}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,9 +145,9 @@ func (s *Session) beat(ctx context.Context) error {
 	}
 	if !s.warned && ctx.Err() == nil {
 		switch {
-		case offCode(err) == obsproto.CredentialRefused:
+		case refusedWith(err, obsproto.CredentialRefused):
 			s.warned = true
-			s.log.Warn("amp-observer: amp-api doesn't accept amp-observer's credential; in the console, open Observability and select Reconfigure")
+			s.log.Warn("amp-observer: amp-api doesn't accept amp-observer's credential; in the console, open Observability and select Reconfigure. Spans and reads carry on")
 		case errors.Is(err, errNoCredential):
 			s.warned = true
 			s.log.Warn("amp-observer: waiting for a credential; on a machine other than Agent Manager's, set MODULE_OBSERVABILITY_CREDENTIAL to the one the console shows")

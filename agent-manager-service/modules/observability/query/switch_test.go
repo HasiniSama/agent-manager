@@ -59,9 +59,8 @@ func disabledFile(t *testing.T, path string) bool {
 }
 
 // TestTwoRefusalsInARowTurnItOff: two heartbeats in a row the core refuses
-// with module_inactive or invalid_credential turn the switch off, whichever of
-// the two each is; one, two with anything between them, or any other failure
-// don't.
+// with module_inactive turn the switch off; one, two with anything between
+// them, or any other failure, a refused credential among them, don't.
 func TestTwoRefusalsInARowTurnItOff(t *testing.T) {
 	inactive, unknown := &refusal{code: obsproto.ModuleInactive}, &refusal{code: obsproto.CredentialRefused}
 	down := errors.New("calling the core: connection refused")
@@ -69,17 +68,18 @@ func TestTwoRefusalsInARowTurnItOff(t *testing.T) {
 		beats []error
 		off   bool
 	}{
-		"one refusal":                 {[]error{inactive}, false},
-		"module inactive twice":       {[]error{inactive, inactive}, true},
-		"credential unknown twice":    {[]error{unknown, unknown}, true},
-		"one of each":                 {[]error{unknown, inactive}, true},
-		"a failure between":           {[]error{inactive, down, inactive}, false},
-		"a good heartbeat between":    {[]error{inactive, nil, inactive}, false},
-		"amp-api down":                {[]error{down, down, down}, false},
-		"another 401":                 {[]error{&refusal{code: "invalid_token"}, &refusal{code: "invalid_token"}}, false},
-		"a 401 with no code":          {[]error{&refusal{}, &refusal{}}, false},
-		"amp-api down once it is off": {[]error{inactive, inactive, down, down}, true},
-		"a heartbeat alone":           {[]error{inactive, inactive, nil}, true},
+		"one refusal":                  {[]error{inactive}, false},
+		"module inactive twice":        {[]error{inactive, inactive}, true},
+		"credential unknown":           {[]error{unknown, unknown, unknown}, false},
+		"a credential unknown between": {[]error{inactive, unknown, inactive}, false},
+		"credential unknown once off":  {[]error{inactive, inactive, unknown}, true},
+		"a failure between":            {[]error{inactive, down, inactive}, false},
+		"a good heartbeat between":     {[]error{inactive, nil, inactive}, false},
+		"amp-api down":                 {[]error{down, down, down}, false},
+		"another 401":                  {[]error{&refusal{code: "invalid_token"}, &refusal{code: "invalid_token"}}, false},
+		"a 401 with no code":           {[]error{&refusal{}, &refusal{}}, false},
+		"amp-api down once it is off":  {[]error{inactive, inactive, down, down}, true},
+		"a heartbeat alone":            {[]error{inactive, inactive, nil}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sw := NewSwitch(slog.New(slog.DiscardHandler))

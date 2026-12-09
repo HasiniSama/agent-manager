@@ -260,13 +260,15 @@ The store is ClickHouse. Its users are defined in [`store/clickhouse/users.xml`]
 
 The switch on the console's **Observability** page (`PATCH /m/observability/connection` with `enabled`) turns observability off and on with no restart. Off, new spans and reads are refused, saved spans are kept, and the pages stay. amp-observer hears of it in the answer to its reports, every 10 seconds, and does what it does when the module is disabled, below.
 
-`amp-api` never calls the data plane, so amp-observer learns that the module itself is off from its own heartbeats. When `amp-api` answers two heartbeats in a row with `401 module_inactive` (the module is disabled, uninstalled or failed to activate) or `401 invalid_credential` (`amp-api` doesn't know amp-observer's credential), amp-observer refuses every read with 503 and writes the disabled key set into the keys file: one RSA public key whose private key it dropped as soon as it made it, so it verifies no token. The collector then refuses every agent key with 401. amp-observer keeps heartbeating at least every 10 seconds, stays healthy (`/healthz`), and goes on once `amp-api` accepts it again. It logs each change once.
+`amp-api` never calls the data plane, so amp-observer learns that the module itself is off from its own heartbeats. When `amp-api` answers two heartbeats in a row with `401 module_inactive` (the module is disabled, uninstalled or failed to activate), amp-observer refuses every read with 503 and writes the disabled key set into the keys file: one RSA public key whose private key it dropped as soon as it made it, so it verifies no token. The collector then refuses every agent key with 401. amp-observer keeps heartbeating at least every 10 seconds, stays healthy (`/healthz`), and goes on once `amp-api` accepts it again. It logs each change once.
+
+A credential that `amp-api` doesn't know (`401 invalid_credential`, as after **Reconfigure** or a database reset) stops nothing: spans and reads carry on while amp-observer stands by. A purge deletes the credential too, so amp-observer then asks one of the module's internal routes, which answer `module_inactive` to anyone while the module is off.
 
 | You run | Ingest and reads | Stored spans |
 |---|---|---|
 | `amp module disable observability` | Stop within about 20 seconds | Kept. An agent deleted meanwhile has its spans deleted once the module is enabled, within 7 days |
 | `amp module uninstall observability` | Stop within about 20 seconds | Kept. An agent deleted meanwhile keeps its spans until the span TTL removes them |
-| `amp module uninstall observability --purge` | Stop within about 20 seconds; amp-observer logs `invalid_credential` | Kept until the span TTL removes them; queued span deletes are dropped |
+| `amp module uninstall observability --purge` | Stop within about 20 seconds, until observability has a credential again: click **Reconfigure** if it runs on another machine | Kept until the span TTL removes them; queued span deletes are dropped |
 | A `modules:` list in `amp.yaml` that leaves the module out or lists it with `enabled: false` | Stop within about 20 seconds of `amp-api` starting | As `disable` |
 | A module that fails to activate (for example after a bad setting) | Stop within about 20 seconds | Kept |
 

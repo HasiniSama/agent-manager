@@ -96,7 +96,7 @@ For production, also [set up a real certificate](observability.md#tls-to-amp-api
 Click **Reconfigure**. The old credential stops working at once.
 
 - **On Agent Manager's machine**, observability gets the new one by itself.
-- **On another machine**, run the commands on the page. Until you do, spans are refused and traces can't be read. The ClickHouse lines in `.env` stay as they are.
+- **On another machine**, run the commands on the page. The ClickHouse lines in `.env` stay as they are. Until you run them, spans and traces carry on, but the page says **Not connected** and the switch has no effect.
 
 ### Move it to another ClickHouse
 

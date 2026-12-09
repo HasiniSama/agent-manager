@@ -49,8 +49,8 @@ func (f *setupCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
 	}
-	switch r.URL.Path {
-	case obsproto.InternalRoot + obsproto.PathCredential:
+	switch {
+	case strings.HasPrefix(r.URL.Path, obsproto.InternalRoot):
 		switch {
 		case f.inactive:
 			refuse(obsproto.ModuleInactive)
@@ -116,7 +116,7 @@ func TestSessionGetsItsOwnCredential(t *testing.T) {
 
 	// Without amp-api's new token, the refusal stands.
 	f.known, f.token = "someone-else's", "setup-2"
-	assert.Equal(t, obsproto.CredentialRefused, offCode(s.beat(ctx)))
+	assert.True(t, refusedWith(s.beat(ctx), obsproto.CredentialRefused))
 }
 
 // TestSessionHearsTheModuleIsOffWithNoCredential: the core's answer to the
@@ -126,7 +126,34 @@ func TestSessionHearsTheModuleIsOffWithNoCredential(t *testing.T) {
 	c := Credential{File: filepath.Join(dir, "credential"), SetupTokenFile: filepath.Join(dir, "setup-token")}
 	require.NoError(t, os.WriteFile(c.SetupTokenFile, []byte("setup-1"), 0o600))
 	s, _ := setupSession(t, &setupCore{inactive: true}, c)
-	assert.Equal(t, obsproto.ModuleInactive, offCode(s.beat(context.Background())))
+	assert.True(t, refusedWith(s.beat(context.Background()), obsproto.ModuleInactive))
+}
+
+// TestARefusedCredentialStopsNothing: spans and reads carry on while the core
+// doesn't know the credential, unless it says that the module is off, as when
+// it was uninstalled with its credentials.
+func TestARefusedCredentialStopsNothing(t *testing.T) {
+	f := &setupCore{known: "another"}
+	s, logs := setupSession(t, f, Credential{Given: "replaced"})
+	sw := NewSwitch(slog.New(slog.DiscardHandler))
+	beat := func(n int) {
+		for range n {
+			sw.heard(s.beat(context.Background()))
+		}
+	}
+	beat(5)
+	assert.Len(t, f.beats, 5)
+	assert.False(t, sw.Off())
+	assert.Contains(t, logs.String(), "Spans and reads carry on")
+
+	f.inactive = true
+	beat(1)
+	assert.False(t, sw.Off(), "after one refusal")
+	beat(1)
+	assert.True(t, sw.Off())
+	f.inactive = false
+	beat(5)
+	assert.True(t, sw.Off(), "on, though amp-api took no report")
 }
 
 // TestSessionKeepsTheCredentialItWasGiven: one an admin was shown is used as
@@ -140,7 +167,7 @@ func TestSessionKeepsTheCredentialItWasGiven(t *testing.T) {
 	require.NoError(t, s.beat(context.Background()))
 	f.known = "another"
 	err := s.beat(context.Background())
-	assert.Equal(t, obsproto.CredentialRefused, offCode(err))
+	assert.True(t, refusedWith(err, obsproto.CredentialRefused))
 	assert.Zero(t, f.made)
 	assert.False(t, errors.Is(err, errNoCredential))
 	assert.Contains(t, logs.String(), "select Reconfigure")

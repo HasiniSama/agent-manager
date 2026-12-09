@@ -364,8 +364,8 @@ func TestObservabilityQueryWorkload(t *testing.T) {
 // TestObservabilityFollowsTheModule: amp-observer's session, against the core's
 // internal port, refuses reads and writes the disabled key set while the module
 // is disabled, and serves with the core's keys once it is enabled; amp-api
-// answering 500 changes nothing; uninstalling with --purge, which deletes its
-// credential, refuses again.
+// answering 500, or not knowing its credential, changes nothing; uninstalling
+// with --purge refuses again.
 func TestObservabilityFollowsTheModule(t *testing.T) {
 	w := newObsWorld(t)
 	ctx := context.Background()
@@ -376,14 +376,20 @@ func TestObservabilityFollowsTheModule(t *testing.T) {
 
 	// amp-api's internal port, answering 500 while failing is set.
 	var failing atomic.Bool
-	var failed atomic.Int32
+	var failed, refused atomic.Int32
 	core := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if failing.Load() {
 			failed.Add(1)
 			rw.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		w.internal.ServeHTTP(rw, r)
+		rec := httptest.NewRecorder()
+		w.internal.ServeHTTP(rec, r)
+		if strings.Contains(rec.Body.String(), obsproto.CredentialRefused) {
+			refused.Add(1)
+		}
+		rw.WriteHeader(rec.Code)
+		_, _ = rw.Write(rec.Body.Bytes())
 	}))
 	t.Cleanup(core.Close)
 	public := httptest.NewServer(w.a.full)
@@ -443,9 +449,11 @@ func TestObservabilityFollowsTheModule(t *testing.T) {
 	failing.Store(false)
 
 	require.Eventually(t, connected, 2*wait, tick, "connected again")
+	require.NoError(t, w.host.RevokeCredential(audit.WithRecorder(ctx, audit.NewNoopRecorder()), observability.Name, cred.ID))
+	require.Eventually(t, func() bool { return refused.Load() >= 4 }, 2*wait, tick, "heartbeats refused")
+	assert.True(t, on(), "while amp-api doesn't know the credential")
 	require.NoError(t, w.host.Uninstall(audit.WithRecorder(ctx, audit.NewNoopRecorder()), observability.Name, true))
-	require.False(t, connected())
-	require.Eventually(t, off, wait, tick, "with the credential purged")
+	require.Eventually(t, off, 2*wait, tick, "with the module purged")
 }
 
 // TestObservabilitySpanDeletes: deleting an agent queues its span delete,

@@ -387,6 +387,7 @@ describe("setting up observability", () => {
     state.connection = connection();
     open(`${HOME}/reconfigure`);
     expect(text()).toContain("the old one stops working");
+    expect(text()).toContain("Spans and traces carry on meanwhile.");
     expect(state.createCredential).not.toHaveBeenCalled();
     await steps();
     expect(text()).toContain("connects again by itself");

@@ -28,7 +28,7 @@ import (
 
 const (
 	// refusalsToSwitch is how many heartbeats in a row the core refuses, with
-	// the module off or the credential unknown, before observability is off.
+	// the module off, before observability is off.
 	refusalsToSwitch = 2
 	// disabledKid is the disabled key set's one key.
 	disabledKid = "observability-disabled"
@@ -43,14 +43,10 @@ type refusal struct{ code string }
 
 func (*refusal) Error() string { return "the core refused the heartbeat with 401" }
 
-// offCode is the code of a refusal that says the module is off or the
-// credential is unknown, or "" for any other outcome.
-func offCode(err error) string {
+// refusedWith reports whether err is the core's refusal with code.
+func refusedWith(err error, code string) bool {
 	var r *refusal
-	if errors.As(err, &r) && (r.code == obsproto.ModuleInactive || r.code == obsproto.CredentialRefused) {
-		return r.code
-	}
-	return ""
+	return errors.As(err, &r) && r.code == code
 }
 
 // Switch is whether observability is on. Only amp-api's answers turn it, so it
@@ -82,21 +78,21 @@ func (s *Switch) Off() bool {
 	return s.why != ""
 }
 
-// heard counts a heartbeat's outcome; enough refusals in a row turn it off.
+// heard counts a heartbeat's outcome: refused often enough in a row because
+// the module is off turns it off.
 func (s *Switch) heard(err error) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	code := offCode(err)
-	if code == "" {
+	if !refusedWith(err, obsproto.ModuleInactive) {
 		s.refusals = 0
 		return
 	}
 	s.refusals++
 	if s.refusals >= refusalsToSwitch {
-		s.turn(code)
+		s.turn(obsproto.ModuleInactive)
 	}
 }
 
@@ -138,8 +134,6 @@ func (s *Switch) turn(why string) {
 		s.log.Info("amp-observer: observability is on")
 	case turnedOff:
 		s.log.Info("amp-observer: an admin turned observability off" + refusing + "it is on")
-	case obsproto.CredentialRefused:
-		s.log.Warn("amp-observer: amp-api doesn't know amp-observer's credential"+refusing+"it does", "code", why)
 	case obsproto.ModuleInactive:
 		s.log.Warn("amp-observer: amp-api says the observability module is off"+refusing+"it is on", "code", why)
 	default:
