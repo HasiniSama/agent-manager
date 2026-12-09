@@ -77,11 +77,11 @@ type LeaseRequest struct {
 // organization, or only its monitor's scores when MonitorID is set, then
 // report it done under LeaseID before LeaseExpires.
 type DeleteTask struct {
-	ID        string `json:"id"`
-	OrgID     string `json:"orgId"`
-	AgentID   string `json:"agentId"`
-	MonitorID string `json:"monitorId,omitempty"`
-	LeaseID   string `json:"leaseId"`
+	ID           string    `json:"id"`
+	OrgID        string    `json:"orgId"`
+	AgentID      string    `json:"agentId"`
+	MonitorID    string    `json:"monitorId,omitempty"`
+	LeaseID      string    `json:"leaseId"`
 	Attempt      int       `json:"attempt"`
 	LeaseExpires time.Time `json:"leaseExpires"`
 }
