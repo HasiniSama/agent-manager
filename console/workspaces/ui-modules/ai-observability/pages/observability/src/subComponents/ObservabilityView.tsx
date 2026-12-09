@@ -67,9 +67,9 @@ function Problem({ connection }: { connection: ObservabilityConnection }) {
   if (!connected) {
     return (
       <Alert severity="warning">
-        {lastReportAt
-          ? `The last heartbeat was ${formatRelativeTime(lastReportAt)}. Check that amp-observer is running, and that it can reach Agent Manager.`
-          : "Observability hasn't connected yet. Run its commands, or click Reconfigure to get new ones."}
+        The last heartbeat was {formatRelativeTime(lastReportAt)}. Check that amp-observer is
+        running, and that it can reach Agent Manager. If you clicked Reconfigure, run the commands
+        it gave you.
       </Alert>
     );
   }

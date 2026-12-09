@@ -129,7 +129,7 @@ beforeEach(() => {
   state.canCopy = true;
   state.update.mockResolvedValue({});
   state.createCredential.mockImplementation(async () => {
-    state.connection = { ...state.connection!, status: "on", connected: false };
+    state.connection = { ...state.connection!, connected: false };
     return { credential: SECRET };
   });
 });
@@ -187,18 +187,10 @@ describe("the Observability page", () => {
     open();
     expect(screen.getByText("Not connected")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "The last heartbeat was 2 minutes ago. Check that amp-observer is running, and that it can reach Agent Manager.",
+      "The last heartbeat was 2 minutes ago. Check that amp-observer is running, and that it can reach Agent Manager. If you clicked Reconfigure, run the commands it gave you.",
     );
     expect(screen.getByText("Unknown")).toBeInTheDocument();
     expect(state.checked).not.toContain("http://localhost:9098");
-  });
-
-  it("says what to do when it never connected", () => {
-    state.connection = connection({ connected: false, lastReportAt: undefined });
-    open();
-    expect(screen.getByRole("alert")).toHaveTextContent("hasn't connected yet");
-    click("Reconfigure");
-    expect(path()).toBe(`${HOME}/reconfigure`);
   });
 
   it("says when ClickHouse can't be reached", () => {

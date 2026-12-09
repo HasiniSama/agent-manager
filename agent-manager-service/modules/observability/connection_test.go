@@ -69,13 +69,13 @@ func TestConnectionFromSetUpToOff(t *testing.T) {
 	require.Equal(t, http.StatusCreated, code)
 	assert.NotEmpty(t, cred.Credential)
 	_, v = send[Connection](t, c.get, "")
-	assert.Equal(t, statusOn, v.Status)
-	assert.False(t, v.Connected)
+	assert.Equal(t, statusNotSetUp, v.Status, "nothing has connected with the credential")
 
 	yes := true
 	span := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	require.NoError(t, db.Save(&healthReport{Instance: "q-0", Store: "clickhouse", StoreReachable: &yes, NewestSpan: &span, ReportedAt: time.Now().UTC()}).Error)
 	_, v = send[Connection](t, c.get, "")
+	assert.Equal(t, statusOn, v.Status)
 	assert.True(t, v.Connected)
 	assert.True(t, *v.StoreReachable)
 	assert.Equal(t, span, *v.NewestSpan)
@@ -94,9 +94,19 @@ func TestConnectionFromSetUpToOff(t *testing.T) {
 	_, v = send[Connection](t, c.update, `{"enabled":true}`)
 	assert.Equal(t, statusOn, v.Status)
 
+	report := func() {
+		require.NoError(t, db.Save(&healthReport{Instance: "q-0", Store: "clickhouse", StoreReachable: &yes, ReportedAt: time.Now().UTC()}).Error)
+	}
+	report()
 	_, _ = send[obsproto.CredentialResponse](t, c.newCredential, "")
 	_, v = send[Connection](t, c.get, "")
-	assert.Nil(t, v.LastReportAt, "reconfigured: the old credential's reports say nothing of the new one")
+	assert.Equal(t, statusOn, v.Status, "reconfigured, it is still set up")
+	assert.False(t, v.Connected, "the old credential's reports say nothing of the new one")
+	report()
+	_, err = c.creds.issue(context.Background(), true)
+	require.NoError(t, err)
+	_, v = send[Connection](t, c.get, "")
+	assert.True(t, v.Connected, "a credential amp-observer gets itself replaces no admin's")
 }
 
 func TestConnectionPublicURL(t *testing.T) {

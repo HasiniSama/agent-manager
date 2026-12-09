@@ -64,7 +64,7 @@ The page then changes to **Connected**.
 
 Agent Manager's own certificate is self-signed, so `.env` says not to check it. That trusts whoever answers at Agent Manager's address. On a network you don't trust, [give Agent Manager a real certificate](observability.md#tls-to-amp-apis-internal-port), use `https` in both `AGENT_MANAGER` lines, and set `MODULE_OBSERVABILITY_QUERY_CORE_INSECURE_SKIP_VERIFY` to `false`.
 
-Copy the Configure command before you leave the page. It holds the credential, a secret that isn't shown again. If you lose it, click [Reconfigure](#get-a-new-credential).
+Copy the Configure command before you leave the page. It holds the credential, a secret that isn't shown again. If you lose it, do these steps again or, once observability has connected, click [Reconfigure](#get-a-new-credential).
 
 ## After the first start
 

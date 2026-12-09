@@ -77,10 +77,6 @@ func id(secret string) string { return secret[:36] }
 func TestCredentialsDontFight(t *testing.T) {
 	c, f := newCredentials(t)
 	ctx := context.Background()
-	made, err := c.made(ctx)
-	require.NoError(t, err)
-	assert.False(t, made)
-
 	issue := func(selfMade bool) string {
 		secret, err := c.issue(ctx, selfMade)
 		require.NoError(t, err)
@@ -111,12 +107,9 @@ func TestCredentialsDontFight(t *testing.T) {
 	delete(f.live, shown2)
 	shown3 := issue(false)
 	assert.ElementsMatch(t, []string{shown3}, live())
-	made, err = c.made(ctx)
-	require.NoError(t, err)
-	assert.True(t, made)
 
 	f.err = errors.New("no audit trail")
-	_, err = c.issue(ctx, false)
+	_, err := c.issue(ctx, false)
 	assert.ErrorIs(t, err, f.err)
 }
 

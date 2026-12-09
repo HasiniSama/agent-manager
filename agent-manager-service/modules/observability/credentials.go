@@ -104,11 +104,15 @@ func (c credentials) issue(ctx context.Context, selfMade bool) (string, error) {
 	return cred.Secret, nil
 }
 
-// made reports whether the module made a credential that still works.
-func (c credentials) made(ctx context.Context) (bool, error) {
-	var n int64
-	err := c.db().WithContext(ctx).Model(&observerCredential{}).Count(&n).Error
-	return n > 0, err
+// replacedAt is when an admin last made a credential, which replaced every
+// other, or the zero time.
+func (c credentials) replacedAt(ctx context.Context) (time.Time, error) {
+	var last []observerCredential
+	err := c.db().WithContext(ctx).Where("self_made = ?", false).Order("created_at DESC").Limit(1).Find(&last).Error
+	if len(last) == 0 {
+		return time.Time{}, err
+	}
+	return last[0].CreatedAt, err
 }
 
 // observerOnly lets in only amp-observer's heartbeat tokens, and none from a

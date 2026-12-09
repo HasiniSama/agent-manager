@@ -75,6 +75,8 @@ func TestObservabilityConnectionIsThePlatformAdmins(t *testing.T) {
 		require.Equal(t, http.StatusOK, code)
 		return string(body)
 	}
+	code, _ := w.call(t, w.internal, http.MethodPost, "/m/observability/internal"+obsproto.PathReport, obsproto.Report{Store: "memory"}, "Authorization", "Bearer "+w.heartbeat(t))
+	require.Equal(t, http.StatusOK, code)
 	before := setup(w.a.full)
 	for name, h := range map[string]http.Handler{
 		"another organization's admin": w.b.admin, "a user of the platform organization": w.a.full,
