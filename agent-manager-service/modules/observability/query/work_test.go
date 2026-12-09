@@ -366,6 +366,10 @@ func (c *deadlineCleaner) DeleteAgent(ctx context.Context, _, agentID string) er
 	return nil
 }
 
+func (c *deadlineCleaner) DeleteMonitor(ctx context.Context, orgID, agentID, _ string) error {
+	return c.DeleteAgent(ctx, orgID, agentID)
+}
+
 // TestDeleterKeepsWithinEachLease: a task whose lease has passed is skipped
 // and not marked done, and a delete is given no longer than its lease has
 // left.

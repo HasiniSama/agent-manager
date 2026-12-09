@@ -14,8 +14,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package store is the observability module's trace data access layer: one
-// interface, many backends.
+// Package store is the observability module's trace and score data access
+// layer: one interface each, many backends.
 package store
 
 import (
@@ -37,6 +37,8 @@ var (
 	ErrInvalidCursor = errors.New("store: invalid cursor")
 	// ErrCursorFilters is the ErrInvalidCursor for a cursor issued for other filters.
 	ErrCursorFilters = fmt.Errorf("%w: issued for other filters", ErrInvalidCursor)
+	// ErrNothingToDelete is returned by a Cleaner not given the agent or monitor it deletes for.
+	ErrNothingToDelete = errors.New("store: no agent or monitor to delete")
 )
 
 // TraceStore reads traces for one Scope at a time. A trace list's span counts
@@ -54,11 +56,27 @@ type TraceStore interface {
 	GetSpanDetails(ctx context.Context, s Scope, traceID, spanID string) (*SpanDetails, error)
 }
 
-// Cleaner deletes a deleted agent's spans; optional.
+// Cleaner deletes a deleted agent's spans and scores, and a deleted
+// monitor's scores; optional. Deleting what is already gone succeeds, so a
+// retry is safe.
 type Cleaner interface {
-	// DeleteAgent deletes an agent's spans in an organization. Deleting spans
-	// already gone succeeds, so a retry is safe.
+	// DeleteAgent deletes an agent's spans and scores in an organization.
 	DeleteAgent(ctx context.Context, orgID, agentID string) error
+	// DeleteMonitor deletes the scores of an agent's monitor in an organization.
+	DeleteMonitor(ctx context.Context, orgID, agentID, monitorID string) error
+}
+
+// CheckDelete refuses a delete with no organization, or a blank agent or monitor ID.
+func CheckDelete(orgID string, ids ...string) error {
+	if strings.TrimSpace(orgID) == "" {
+		return ErrMissingOrg
+	}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			return ErrNothingToDelete
+		}
+	}
+	return nil
 }
 
 // NewestSpanReader is a TraceStore that can report its newest span; optional.
