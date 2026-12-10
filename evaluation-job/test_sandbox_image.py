@@ -58,7 +58,7 @@ FULL_CHECKS = [
     "after every call no sandbox process is left and the temp folder is empty",
 ]
 # The capabilities of each container that must have custom code off.
-OFF_CAPS = {"lockdown-off": ["SETGID", "KILL"], "no-kill": ["SETUID", "SETGID"]}
+OFF_CAPS = {"lockdown-off": ["SETGID", "KILL"], "no-kill": ["SETUID", "SETGID"], "extra-cap": [*CAPS, "CHOWN"]}
 OFF_CHECKS = [
     (mode, check)
     for mode, (label, _) in OFF_MODES.items()

@@ -189,6 +189,7 @@ CONTROL = custom_code("Control", "return EvalResult(score=0.5, explanation='cont
 OFF_MODES: Dict[str, Tuple[str, str]] = {
     "lockdown-off": ("without SETUID", "sandbox user"),
     "no-kill": ("without KILL", "KILL capability"),
+    "extra-cap": ("with CHOWN too", "capabilities beyond"),
 }
 
 # Each attack refuses by raising, or returns a score of 1 saying what it got.

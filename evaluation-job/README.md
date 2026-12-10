@@ -99,7 +99,13 @@ Any bad setting stops the runner at start. A limit the kernel refuses turns cust
 
 ## Running it
 
-The container needs these settings. Without them the start-up check turns custom code off.
+Run the container with these settings. At start the runner turns custom code off, and `/healthz`
+says why, unless all of these hold: cgroup v2 memory and process limits are set; the root file
+system is read-only; the runner has no capability beyond SETUID, SETGID and KILL, and can start a
+process as the sandbox user and kill it; `/sandbox` is a mount of its own, owned by that user; the
+child's lock-down holds and it can write nowhere but `/sandbox`. The network can't be checked, since
+the runner needs a way out to the judge; the seccomp filter refuses sockets to the child. The other
+settings (`--cpus`, `--ipc none`, the tmpfs sizes, `no-new-privileges`) are not checked.
 
 ```bash
 docker run -d --name evaluation-runner \

@@ -150,6 +150,24 @@ def test_results_are_read_when_the_harness_may_not_kill_the_child(monkeypatch):
     assert box.run("x", "", {}, "trace", [1]) == Outcome(results=[{"score": 0.5, "explanation": "fine"}])
 
 
+@pytest.mark.parametrize(
+    "memory, pids, read_only, caps, why",
+    [
+        ("1073741824", "256", True, sandbox.ALLOWED_CAPS, ""),
+        ("1073741824", "256", True, 1 << 5, ""),
+        ("max", "256", True, sandbox.ALLOWED_CAPS, "no memory limit"),
+        ("", "256", True, sandbox.ALLOWED_CAPS, "no memory limit"),
+        ("1073741824", "max", True, sandbox.ALLOWED_CAPS, "no process limit"),
+        ("1073741824", "256", False, sandbox.ALLOWED_CAPS, "not read-only"),
+        ("1073741824", "256", True, sandbox.ALLOWED_CAPS | 1 << 0, "capabilities beyond"),
+        ("1073741824", "256", True, 1 << 21, "capabilities beyond"),
+    ],
+)
+def test_container_settings_that_would_let_the_sandbox_out(memory, pids, read_only, caps, why):
+    found = sandbox.container_problem(memory, pids, read_only, caps)
+    assert why in found and bool(found) == bool(why)
+
+
 def test_a_failed_cleanup_stops_custom_code():
     box = LocalSandbox("import sys; sys.stdout.write('" + OK.decode().strip() + "\\n')")
     box.clean = lambda: "2 sandbox processes are still running"  # type: ignore[method-assign]

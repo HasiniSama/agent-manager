@@ -52,6 +52,8 @@ ANSWER_LIMIT = 64 << 20
 CHECK_SECONDS = 60
 CLEAN_SECONDS = 60
 STOP_SECONDS = 10
+# The capabilities the harness may hold: KILL, SETGID and SETUID.
+ALLOWED_CAPS = (1 << 5) | (1 << 6) | (1 << 7)
 
 # Runs as the sandbox user once none of its processes is left: empties the folder without following links.
 CLEAN_CODE = r"""
@@ -153,6 +155,32 @@ def _stopped(returncode: int) -> str:
     if returncode < 0:
         return f"the code was stopped by signal {signal.Signals(-returncode).name}"
     return f"the code exited with status {returncode}"
+
+
+def container_problem(memory_max: str, pids_max: str, root_read_only: bool, caps: int) -> str:
+    """Why the container's settings don't hold the sandbox in, or ''."""
+    if memory_max in ("", "max"):
+        return "the container has no memory limit (cgroup v2 memory.max)"
+    if pids_max in ("", "max"):
+        return "the container has no process limit (cgroup v2 pids.max)"
+    if not root_read_only:
+        return "the container's root file system is not read-only"
+    if caps & ~ALLOWED_CAPS:
+        return "the container has capabilities beyond SETUID, SETGID and KILL"
+    return ""
+
+
+def _read(path: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _capabilities() -> int:
+    """This process's effective and permitted capabilities."""
+    fields = dict(line.split(":", 1) for line in _read("/proc/self/status").splitlines() if ":" in line)
+    return int(fields.get("CapEff", "0"), 16) | int(fields.get("CapPrm", "0"), 16)
 
 
 class Sandbox:
@@ -312,7 +340,15 @@ class Sandbox:
         return why
 
     def check(self) -> str:
-        """Why custom code can't run here, or '' when the lock-down holds."""
+        """Why custom code can't run here, or '' when the container settings and the lock-down hold."""
+        why = container_problem(
+            _read("/sys/fs/cgroup/memory.max"),
+            _read("/sys/fs/cgroup/pids.max"),
+            bool(os.statvfs("/").f_flag & os.ST_RDONLY),
+            _capabilities(),
+        )
+        if why:
+            return why
         try:
             entry = pwd.getpwuid(self.uid)
             others = [p.pw_name for p in pwd.getpwall() if p.pw_uid == self.uid and p.pw_name != entry.pw_name]
