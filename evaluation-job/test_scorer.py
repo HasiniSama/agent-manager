@@ -179,6 +179,17 @@ def test_failed_requests_are_skipped_without_running_the_code():
     ]
 
 
+def test_skipped_and_unreadable_traces_keep_the_other_results_in_place():
+    failed = small_trace("t1")
+    failed["spans"][0]["status"] = "ERROR"
+    traces = [failed, small_trace("t2"), {"traceId": "t3", "spans": "nope"}, small_trace("t4")]
+    box = FakeSandbox(Outcome(results=[{"score": 0.2, "explanation": "two"}, {"score": 0.4, "explanation": "four"}]))
+    out = score(body([custom_code("Code", "return 1")], traces), box)
+    assert len(box.calls[0][4]) == 2
+    rows = [(e["traceId"], e.get("score", e.get("skipReason", "error" in e))) for e in out["scores"]]
+    assert rows == [("t1", "Request failed"), ("t2", 0.2), ("t3", True), ("t4", 0.4)]
+
+
 def test_a_trace_that_cannot_be_read_is_an_error_for_that_trace():
     broken = {"traceId": "t9", "spans": "nope"}
     out = score(body([SPEED], [broken, small_trace("t1")]))

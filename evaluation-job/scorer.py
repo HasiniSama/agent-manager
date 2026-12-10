@@ -46,7 +46,6 @@ NAME_LIMIT = 256
 SOURCE_LIMIT = 256 * 1024
 TEXT_LIMIT = 10_000
 HEADER_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-")
-_PENDING = "\x00pending:"
 
 # Characters dropped from returned text: controls, invisible format marks (zero-width, bidi, tags), line separators.
 _HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
@@ -247,7 +246,7 @@ def build(spec: Spec, judge: Optional[Judge]) -> Any:
 
 
 def _probe(level: str) -> Any:
-    """An evaluator at the level that records what the library would give a custom evaluator, in order."""
+    """An evaluator at the level that records the items the library would give a custom evaluator, in order."""
     from amp_evaluation import BaseEvaluator, EvalResult
     from amp_evaluation.evaluators.params import EvaluationLevel
 
@@ -261,7 +260,19 @@ def _probe(level: str) -> Any:
 
         def evaluate(self, item, task=None) -> EvalResult:  # type: ignore[override]
             self.items.append(item)
-            return EvalResult(score=0.0, explanation=f"{_PENDING}{len(self.items) - 1}")
+            return EvalResult(score=0.0)
+
+        def plan(self, trace: Any) -> List[Tuple[Any, Optional[int]]]:
+            """Each score run() gives for the trace, with its item's index when the code must score it."""
+            seen = len(self.items)
+            try:
+                scores = self.run(trace)
+            except Exception:
+                del self.items[seen:]
+                raise
+            # run() skips some items itself; the others were recorded by evaluate(), in the same order.
+            pending = iter(range(seen, len(self.items)))
+            return [(s, None if s.skip_reason is not None else next(pending)) for s in scores]
 
     return Probe()
 
@@ -338,17 +349,16 @@ class Scorer:
             return
         assert self.sandbox is not None
         probe = _probe(spec.level)
-        plan: List[Tuple[str, Any]] = []
+        # Each row: a trace, then the error that stops it, or a score of the library with its item's index.
+        plan: List[Tuple[str, Any, Optional[int]]] = []
         for trace_id, trace in traces:
             if isinstance(trace, str):
-                plan.append((trace_id, trace))
+                plan.append((trace_id, trace, None))
                 continue
-            seen = len(probe.items)
             try:
-                plan.extend((trace_id, s) for s in probe.run(trace))
+                plan.extend((trace_id, s, index) for s, index in probe.plan(trace))
             except Exception as e:
-                del probe.items[seen:]
-                plan.append((trace_id, f"the trace could not be read: {type(e).__name__}"))
+                plan.append((trace_id, f"the trace could not be read: {type(e).__name__}", None))
         results: List[dict] = []
         if probe.items:
             outcome = self.sandbox.run(spec.identifier, spec.source, spec.config, spec.level, probe.items)
@@ -356,11 +366,11 @@ class Scorer:
                 batch.error(spec, outcome.error)
                 return
             results = outcome.results
-        for trace_id, s in plan:
+        for trace_id, s, index in plan:
             if isinstance(s, str):
                 batch.add(spec, spec.level, trace_id, None, {"error": s})
-            elif s.skip_reason is None and (s.explanation or "").startswith(_PENDING):
-                batch.add(spec, spec.level, trace_id, s.span_context, results[int(s.explanation[len(_PENDING) :])])
+            elif index is not None:
+                batch.add(spec, spec.level, trace_id, s.span_context, results[index])
             else:
                 batch.add(spec, spec.level, trace_id, s.span_context, _result(s))
 
