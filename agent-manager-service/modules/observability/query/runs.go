@@ -689,7 +689,17 @@ func (w *RunWorker) post(ctx context.Context, body []byte, rows int) (int, time.
 		return resp.StatusCode, retryAfter(resp.Header.Get("Retry-After")), nil, nil
 	}
 	limit := min(maxRunnerAnswer, rows*maxRunnerRow)
-	b, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	var b []byte
+	switch n := resp.ContentLength; {
+	case n > int64(limit):
+		return 0, 0, nil, batchError{"the runner's answer to a batch was larger than the batch's results can be"}
+	case n >= 0:
+		// The runner gives the length: one buffer of that size, not one grown as it reads.
+		b = make([]byte, n)
+		_, err = io.ReadFull(resp.Body, b)
+	default:
+		b, err = io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	}
 	switch {
 	case err != nil && timedOut():
 		return 0, 0, nil, batchError{fmt.Sprintf("the runner didn't answer a batch within %s", w.cfg.Timeout)}
@@ -706,7 +716,8 @@ func (w *RunWorker) post(ctx context.Context, body []byte, rows int) (int, time.
 }
 
 // readAnswer reads a 200 answer, {"scores":[...],"errors":[...]}, a row at a
-// time, and fails the batch as soon as it has more than rows rows.
+// time, and fails the batch as soon as it has more than rows rows or a row
+// over maxRunnerRow.
 func readAnswer(b []byte, rows int) (*runnerAnswer, error) {
 	bad := batchError{"the runner's answer to a batch was not the expected JSON"}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -747,6 +758,9 @@ func readAnswer(b []byte, rows int) (*runnerAnswer, error) {
 			var raw json.RawMessage
 			if err := dec.Decode(&raw); err != nil {
 				return nil, bad
+			}
+			if len(raw) > maxRunnerRow {
+				return nil, batchError{"the runner's answer to a batch had a result larger than one result can be"}
 			}
 			*list = append(*list, raw)
 		}
@@ -967,11 +981,16 @@ func cleanText(s, key string, limit int) string {
 		s = strings.ReplaceAll(s, key, judgeKeyMark)
 	}
 	s = strings.ToValidUTF8(s, "�")
-	if utf8.RuneCountInString(s) <= limit {
+	n := utf8.RuneCountInString(s)
+	if n <= limit {
 		return s
 	}
-	r := []rune(s)
-	return string(r[:limit]) + fmt.Sprintf(" [truncated %d characters]", len(r)-limit)
+	end := 0
+	for range limit {
+		_, size := utf8.DecodeRuneInString(s[end:])
+		end += size
+	}
+	return s[:end] + fmt.Sprintf(" [truncated %d characters]", n-limit)
 }
 
 // cmpText is s, or fallback when s is empty.

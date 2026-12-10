@@ -881,6 +881,47 @@ func TestRunWhenTheRunnerIsSlow(t *testing.T) {
 	}
 }
 
+// One result row with a 30 MiB text, inside the batch's byte cap, fails its
+// batch quickly and in little memory, as a score row or an evaluator error.
+func TestRunRefusesAHugeRow(t *testing.T) {
+	for _, list := range []string{"scores", "errors"} {
+		t.Run(list, func(t *testing.T) {
+			f, s, _ := newFakeCore(t)
+			traces := memory.New()
+			for i := range DefaultRunnerBatchTraces {
+				addRunTrace(traces, botScope, fmt.Sprintf("t%02d", i), runStart.Add(time.Duration(i)*time.Second))
+			}
+			q := newRunQueue(f, testRunLease())
+			big := strings.Repeat("x", 30<<20)
+			body := []byte(`{"scores":[{"evaluator":"helpful","level":"trace","traceId":"t00","score":0.5,"explanation":"` + big + `"}],"errors":[]}`)
+			if list == "errors" {
+				body = []byte(`{"scores":[],"errors":[{"evaluator":"helpful","error":"` + big + `"}]}`)
+			}
+			runner := newFakeRunner(t)
+			runner.answer = func(_ int, _ batchSent, w http.ResponseWriter, _ *http.Request) {
+				// The runner sends its answer's length.
+				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+				_, _ = w.Write(body)
+			}
+			w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			if !w.once(context.Background()) {
+				t.Fatal("the run was not reported")
+			}
+			runtime.ReadMemStats(&after)
+			rep := onlyReport(t, q)
+			if rep.State != obsproto.RunFailed || !strings.Contains(rep.Error, "had a result larger than one result can be") {
+				t.Errorf("report = %+v, want failed for a result too large", rep)
+			}
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 200<<20 {
+				t.Errorf("reading the answer allocated %d MiB, want under 200 MiB", alloc>>20)
+			}
+		})
+	}
+}
+
 // A runner that answers 500 fails that batch only, with no retry, and the run goes on.
 func TestRunGoesOnWhenTheRunnerFailsABatch(t *testing.T) {
 	f, s, _ := newFakeCore(t)
@@ -943,11 +984,12 @@ func TestRunWhenTheRunnerAnswersDown(t *testing.T) {
 
 func TestRunRefusesBadAnswers(t *testing.T) {
 	for name, body := range map[string][]byte{
-		"not JSON":        []byte(`{"scores":[`),
-		"scores a number": []byte(`{"scores":5,"errors":[]}`),
-		"too large":       append(append([]byte(`{"scores":[],"errors":[],"pad":"`), bytes.Repeat([]byte("x"), maxRunnerAnswer)...), `"}`...),
-		"null":            []byte(`null`),
-		"trailing data":   []byte(`{"scores":[],"errors":[]} {}`),
+		"not JSON":                   []byte(`{"scores":[`),
+		"scores a number":            []byte(`{"scores":5,"errors":[]}`),
+		"too large":                  append(append([]byte(`{"scores":[],"errors":[],"pad":"`), bytes.Repeat([]byte("x"), maxRunnerAnswer)...), `"}`...),
+		"too large, with its length": append(append([]byte(`{"scores":[],"errors":[],"pad":"`), bytes.Repeat([]byte("x"), 4<<20)...), `"}`...),
+		"null":                       []byte(`null`),
+		"trailing data":              []byte(`{"scores":[],"errors":[]} {}`),
 		// One trace with two spans and two evaluators has at most 2 × (1 + 2 + 1) rows.
 		"too many rows": []byte(`{"scores":[{},{},{},{},{},{},{},{},{}],"errors":[]}`),
 	} {
@@ -957,7 +999,12 @@ func TestRunRefusesBadAnswers(t *testing.T) {
 			addRunTrace(traces, botScope, "t1", runStart)
 			q := newRunQueue(f, testRunLease())
 			runner := newFakeRunner(t)
-			runner.answer = func(_ int, _ batchSent, w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }
+			runner.answer = func(_ int, _ batchSent, w http.ResponseWriter, _ *http.Request) {
+				if strings.HasSuffix(name, "with its length") {
+					w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+				}
+				_, _ = w.Write(body)
+			}
 			w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
 			if !w.once(context.Background()) {
 				t.Fatal("the run was not reported")
@@ -1176,6 +1223,20 @@ func TestRunRefusesABadLease(t *testing.T) {
 
 // TestQuoteNonFinite: Python's NaN and Infinity outside strings become
 // strings, and text inside strings is left alone.
+// cleanText cuts by characters, counts what it cut, and replaces the key before cutting.
+func TestCleanText(t *testing.T) {
+	for _, tc := range []struct{ in, key, want string }{
+		{"short", "", "short"},
+		{strings.Repeat("é", 12), "", strings.Repeat("é", 10) + " [truncated 2 characters]"},
+		{"ab" + testJudgeKey + strings.Repeat("x", 20), testJudgeKey, "ab[judge k [truncated 23 characters]"},
+		{"a\xffb", "", "a�b"},
+	} {
+		if got := cleanText(tc.in, tc.key, 10); got != tc.want {
+			t.Errorf("cleanText(%.30q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestQuoteNonFinite(t *testing.T) {
 	in := `{"a":NaN,"b":[Infinity,-Infinity],"c":"NaN \"Infinity\" \\","d":-1}`
 	want := `{"a":"NaN","b":["Infinity","-Infinity"],"c":"NaN \"Infinity\" \\","d":-1}`
