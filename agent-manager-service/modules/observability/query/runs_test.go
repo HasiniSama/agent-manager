@@ -1192,27 +1192,34 @@ func TestRunFinishesWhileTheCoreIsDown(t *testing.T) {
 }
 
 // A lease that runs out while amp-api can't extend it stops the run: nothing
-// more is stored and nothing is reported.
+// more is stored and nothing is reported, also when the worker's clock is
+// behind the core's.
 func TestRunStopsWhenTheLeaseRunsOut(t *testing.T) {
-	f, s, _ := newFakeCore(t)
-	traces := memory.New()
-	addRunTrace(traces, botScope, "t1", runStart)
-	q := newRunQueue(f, testRunLease())
-	q.leaseFor, q.failExtensions = 100*time.Millisecond, true
-	runner := newFakeRunner(t)
-	runner.answer = func(_ int, b batchSent, w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(300 * time.Millisecond)
-		writeAnswer(w, honest(b), nil)
-	}
-	w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
-	if w.once(context.Background()) {
-		t.Fatal("a run whose lease ran out was reported")
-	}
-	if n := len(runScores(t, traces, "run-1")); n != 0 {
-		t.Errorf("stored %d scores after the lease ran out", n)
-	}
-	if reports, _, _ := q.state(); len(reports) != 0 {
-		t.Errorf("reports = %+v, want none", reports)
+	for name, skew := range map[string]time.Duration{"clocks agree": 0, "the worker's clock 90 s behind": -90 * time.Second} {
+		t.Run(name, func(t *testing.T) {
+			f, s, _ := newFakeCore(t)
+			traces := memory.New()
+			addRunTrace(traces, botScope, "t1", runStart)
+			q := newRunQueue(f, testRunLease())
+			q.leaseFor, q.failExtensions = 100*time.Millisecond, true
+			runner := newFakeRunner(t)
+			runner.answer = func(_ int, b batchSent, w http.ResponseWriter, _ *http.Request) {
+				time.Sleep(300 * time.Millisecond)
+				writeAnswer(w, honest(b), nil)
+			}
+			w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
+			w.leaseFor = q.leaseFor
+			w.now = func() time.Time { return time.Now().Add(skew) }
+			if w.once(context.Background()) {
+				t.Fatal("a run whose lease ran out was reported")
+			}
+			if n := len(runScores(t, traces, "run-1")); n != 0 {
+				t.Errorf("stored %d scores after the lease ran out", n)
+			}
+			if reports, _, _ := q.state(); len(reports) != 0 {
+				t.Errorf("reports = %+v, want none", reports)
+			}
+		})
 	}
 }
 

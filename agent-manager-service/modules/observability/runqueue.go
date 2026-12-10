@@ -38,7 +38,7 @@ import (
 
 const (
 	// runLease is how long a leased run is the leaseholder's unless it asks again.
-	runLease = 2 * time.Minute
+	runLease = obsproto.RunLeaseLength
 	// runDeadline is how long after it is made a run fails if it isn't reported, as on main.
 	runDeadline = 30 * time.Minute
 	// maxRunAttempts is how many leases a run gets before it fails.

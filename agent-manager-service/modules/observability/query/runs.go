@@ -130,9 +130,10 @@ type RunWorker struct {
 	health   string
 	log      *slog.Logger
 	now      func() time.Time
-	// idle, keepEvery, downWaits and reportWaits are settable in tests.
+	// idle, keepEvery, leaseFor, downWaits and reportWaits are settable in tests.
 	idle        time.Duration
 	keepEvery   time.Duration
+	leaseFor    time.Duration
 	downWaits   []time.Duration
 	reportWaits []time.Duration
 }
@@ -160,7 +161,7 @@ func NewRunWorker(session *Session, traces store.TraceStore, cfg RunnerSettings,
 	return &RunWorker{
 		session: session, traces: traces, scores: scores, cfg: cfg, client: client,
 		scoreURL: base + "/v1/score", health: base + "/healthz", log: log, now: time.Now,
-		idle: runIdle, keepEvery: runKeepEvery,
+		idle: runIdle, keepEvery: runKeepEvery, leaseFor: obsproto.RunLeaseLength,
 		downWaits:   []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second},
 		reportWaits: []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second},
 	}, nil
@@ -205,6 +206,7 @@ func (w *RunWorker) Run(ctx context.Context) {
 // once leases a run and works it; true when it was reported, so another may be waiting.
 func (w *RunWorker) once(ctx context.Context) bool {
 	var resp obsproto.RunLeaseResponse
+	asked := w.now()
 	if err := w.session.callUpTo(ctx, obsproto.EndpointRunsLease, obsproto.RunLeaseRequest{}, &resp, maxLeaseBytes); err != nil {
 		if !errors.Is(err, errStandBy) && ctx.Err() == nil {
 			w.log.Warn("observability-query: leasing a run failed", "error", err)
@@ -214,12 +216,12 @@ func (w *RunWorker) once(ctx context.Context) bool {
 	if resp.Run == nil {
 		return false
 	}
-	return w.work(ctx, *resp.Run)
+	return w.work(ctx, *resp.Run, asked)
 }
 
-// work scores one leased run and reports it; false when it is left for its
-// lease to end, to run again.
-func (w *RunWorker) work(ctx context.Context, lease obsproto.RunLease) bool {
+// work scores one leased run, asked for at asked, and reports it; false when
+// it is left for its lease to end, to run again.
+func (w *RunWorker) work(ctx context.Context, lease obsproto.RunLease, asked time.Time) bool {
 	log := w.log.With("run", lease.ID, "monitor", lease.MonitorID, "org", lease.OrgID, "attempt", lease.Attempt)
 	if lease.ID == "" || lease.LeaseID == "" {
 		log.Error("observability-query: the core leased a run with no run or lease ID")
@@ -227,7 +229,7 @@ func (w *RunWorker) work(ctx context.Context, lease obsproto.RunLease) bool {
 	}
 	runCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	hold := &runHold{w: w, runID: lease.ID, leaseID: lease.LeaseID, expires: lease.LeaseExpires}
+	hold := &runHold{w: w, runID: lease.ID, leaseID: lease.LeaseID, expires: lease.LeaseExpires, until: asked.Add(w.leaseFor)}
 	go hold.keep(runCtx, stop)
 
 	tally := newRunTally(lease)
@@ -344,13 +346,17 @@ type runHold struct {
 	w              *RunWorker
 	runID, leaseID string
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// expires is the lease's end on the core's clock; until is the lease
+	// length from when the worker asked, on this clock's monotonic reading.
 	expires time.Time
+	until   time.Time
 }
 
 // extend extends the lease once; errLeaseLost when the core no longer holds it for this worker.
 func (h *runHold) extend(ctx context.Context) error {
 	var ext obsproto.RunLeaseExtension
+	asked := h.w.now()
 	err := h.w.session.Call(ctx, obsproto.EndpointRunsLease, obsproto.RunLeaseRequest{RunID: h.runID, LeaseID: h.leaseID}, &ext)
 	switch {
 	case conflicted(err):
@@ -361,16 +367,18 @@ func (h *runHold) extend(ctx context.Context) error {
 		return errLeaseLost
 	}
 	h.mu.Lock()
-	h.expires = ext.LeaseExpires
+	h.expires, h.until = ext.LeaseExpires, asked.Add(h.w.leaseFor)
 	h.mu.Unlock()
 	return nil
 }
 
-// left is how long the lease has.
+// left is how long the lease has: the shorter of the time to the core's end
+// and the time to its own, so a clock behind the core's can't stretch it.
 func (h *runHold) left() time.Duration {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.expires.Sub(h.w.now())
+	now := h.w.now()
+	return min(h.expires.Sub(now), h.until.Sub(now))
 }
 
 // keep extends the lease until ctx ends. While the core can't be reached it

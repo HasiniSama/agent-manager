@@ -158,6 +158,9 @@ const (
 // MaxRunAttempts is how many leases a run gets before it fails.
 const MaxRunAttempts = 3
 
+// RunLeaseLength is how long a run lease or an extension lasts.
+const RunLeaseLength = 2 * time.Minute
+
 // RunLeaseRequest asks for the oldest pending run, answered with a
 // RunLeaseResponse. With RunID and LeaseID it extends the lease the caller
 // holds on that run instead, answered with a RunLeaseExtension.
