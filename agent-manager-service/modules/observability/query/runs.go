@@ -564,22 +564,22 @@ func (w *RunWorker) batch(ctx context.Context, lease obsproto.RunLease, s store.
 	if err != nil {
 		return err
 	}
-	t.batches++
-	t.traces += len(group)
 	ans, err := w.send(ctx, body, log)
 	var be batchError
+	isBatchErr := errors.As(err, &be)
+	if err != nil && !isBatchErr && !errors.Is(err, errRunnerDown) {
+		// Stopped mid-batch: the batch is not counted.
+		return err
+	}
+	t.batches++
+	t.traces += len(group)
 	switch {
-	case errors.As(err, &be):
+	case isBatchErr:
 		log.Warn("observability-query: a batch of a run failed", "traces", len(group), "reason", be.reason)
 		t.batchFailed(be.reason, len(group))
 		return nil
-	case errors.Is(err, errRunnerDown):
-		t.failAll(len(group))
-		return err
 	case err != nil:
-		// Stopped mid-batch: the batch is not counted.
-		t.batches--
-		t.traces -= len(group)
+		t.failAll(len(group))
 		return err
 	}
 	key := ""
