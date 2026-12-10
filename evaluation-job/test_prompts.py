@@ -18,6 +18,7 @@
 """Tests for the judge prompt resolver (rule R7)."""
 
 import pytest
+from amp_evaluation.codegen.evaluator_schema import get_llm_judge_templates
 from amp_evaluation.trace import parse_trace_for_evaluation
 from amp_evaluation.trace.fetcher import _parse_trace
 
@@ -47,6 +48,14 @@ def test_methods_and_settings_from_mains_guide():
     assert text.startswith("You judge travel. <untrusted>\nplanner\n</untrusted>: <untrusted>")
     llm = t.get_llm_calls(deduplicate_messages=False)[0]
     assert "<untrusted>\ngpt-4o-mini\n</untrusted>" in compile_prompt("{llm_span.model}", "llm", {})(llm)
+
+
+@pytest.mark.parametrize("level", ["trace", "agent", "llm"])
+def test_the_consoles_default_judge_prompts_fill_in(level):
+    fill = compile_prompt(get_llm_judge_templates()[level], level, {})
+    t = trace()
+    item = {"trace": t, "agent": t._create_agent_trace("s1"), "llm": t.get_llm_calls(deduplicate_messages=False)[0]}
+    assert "<untrusted>" in fill(item[level])
 
 
 def test_doubled_braces_are_braces():
