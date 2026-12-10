@@ -190,7 +190,7 @@ func (e evaluation) listRuns(w http.ResponseWriter, r *http.Request) {
 		e.fail(w, r, "listing runs", err)
 		return
 	}
-	runner, err := runnerState(db, dbx.Now())
+	runner, err := runnerState(db, mon.OrgID, dbx.Now())
 	if err != nil {
 		e.fail(w, r, "listing runs", err)
 		return

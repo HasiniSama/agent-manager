@@ -33,9 +33,14 @@ import (
 
 // reportAs posts rep as instance of workload wl.
 func reportAs(h reports, wl, instance string, rep any) int {
+	return reportFor(h, wl, instance, "", rep)
+}
+
+// reportFor reports as instance of wl serving org, or every organization when org is empty.
+func reportFor(h reports, wl, instance, org string, rep any) int {
 	b := call(func(w http.ResponseWriter, r *http.Request) {
 		if wl != "-" {
-			r = r.WithContext(modkit.WithWorkload(r.Context(), modkit.Workload{Module: Name, Name: wl, Instance: instance}))
+			r = r.WithContext(modkit.WithWorkload(r.Context(), modkit.Workload{Module: Name, Name: wl, Instance: instance, OrgID: org}))
 		}
 		h.report(w, r)
 	}, "-", rep)
@@ -89,7 +94,7 @@ func TestReportKeepsTheRunnersState(t *testing.T) {
 	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler)}
 	assert.Equal(t, http.StatusBadRequest, reportAs(h, QueryWorkload, "q-0", obsproto.Report{Store: "clickhouse", Runner: "busy for ever"}))
 	state := func() string {
-		s, err := runnerState(db, time.Now().UTC())
+		s, err := runnerState(db, "", time.Now().UTC())
 		require.NoError(t, err)
 		return s
 	}
@@ -109,6 +114,43 @@ func TestReportKeepsTheRunnersState(t *testing.T) {
 	assert.Len(t, rows, 1, "one row per instance")
 	require.NoError(t, db.Model(&runnerReport{}).Where("1 = 1").Update("reported_at", time.Now().UTC().Add(-staleReport-time.Second)).Error)
 	assert.Equal(t, RunnerUnknown, state(), "a stale report")
+}
+
+// TestRunnerStateIsTheOrgs: an organization's runs see the runner as the
+// recent reports of the instances serving it (it alone, or every
+// organization) say, connected if any of them is.
+func TestRunnerStateIsTheOrgs(t *testing.T) {
+	db := queueDB(t)
+	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler)}
+	put := func(instance, org, runner string) {
+		t.Helper()
+		require.Equal(t, http.StatusNoContent, reportFor(h, QueryWorkload, instance, org, obsproto.Report{Store: "clickhouse", Runner: runner}))
+	}
+	state := func(org string) string {
+		t.Helper()
+		s, err := runnerState(db, org, time.Now().UTC())
+		require.NoError(t, err)
+		return s
+	}
+	put("q-a", "org-a", obsproto.RunnerUnreachable)
+	put("q-all", "", "")
+	put("q-b", "org-b", obsproto.RunnerConnected)
+	assert.Equal(t, RunnerUnreachable, state("org-a"), "org-a's own instance can't reach its runner")
+	assert.Equal(t, RunnerConnected, state("org-b"))
+	assert.Equal(t, RunnerNone, state("org-c"), "only the instance for every organization, with no runner")
+	assert.Equal(t, RunnerConnected, state(""), "any instance")
+
+	put("q-all", "", obsproto.RunnerConnected)
+	assert.Equal(t, RunnerConnected, state("org-a"), "the instance for every organization reaches its runner")
+	assert.Equal(t, RunnerConnected, state("org-c"))
+	var row runnerReport
+	require.NoError(t, db.Where("instance = ?", "q-a").Take(&row).Error)
+	assert.Equal(t, "org-a", row.OrgID)
+
+	require.NoError(t, db.Model(&runnerReport{}).Where("instance <> ?", "q-a").
+		Update("reported_at", time.Now().UTC().Add(-staleReport-time.Second)).Error)
+	assert.Equal(t, RunnerUnreachable, state("org-a"), "a stale report is not counted")
+	assert.Equal(t, RunnerUnknown, state("org-b"))
 }
 
 func TestHealthShowsTheNewestReport(t *testing.T) {

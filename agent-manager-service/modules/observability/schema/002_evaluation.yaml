@@ -171,10 +171,12 @@ tables:
 
   # observability-query's last word on the evaluation runner, one row per
   # instance, kept with its health report: connected or unreachable, or
-  # empty when no runner is set up.
+  # empty when no runner is set up. org_id is the organization the instance
+  # serves, or empty when it serves every organization.
   - name: mod_observability_runner_reports
     columns:
       - {name: instance, type: text, size: 255}
+      - {name: org_id, type: text, size: 255}
       - {name: runner, type: text, size: 16}
       - {name: reported_at, type: time}
     primary_key: [instance]
