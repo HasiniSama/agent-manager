@@ -973,6 +973,34 @@ func TestRunRefusesBadAnswers(t *testing.T) {
 	}
 }
 
+// A run lease may be up to 8 MiB, for custom evaluators' source; any other
+// answer from the core is read only up to 64 KiB.
+func TestRunTakesALargeLease(t *testing.T) {
+	f, s, _ := newFakeCore(t)
+	traces := memory.New()
+	addRunTrace(traces, botScope, "t1", runStart)
+	big := testRunLease()
+	big.Evaluators[1].Source = "# " + strings.Repeat("x", 1<<20) + "\ndef score(span): ..."
+	other := big
+	other.ID = "run-2"
+	q := newRunQueue(f, big, other)
+	runner := newFakeRunner(t)
+	w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
+	if !w.once(context.Background()) {
+		t.Fatal("the run was not reported")
+	}
+	if rep := onlyReport(t, q); rep.State != obsproto.RunSuccess {
+		t.Errorf("report = %+v, want success", rep)
+	}
+	if sent := runner.sent(); len(sent) != 1 || sent[0].Evaluators[1].Source != big.Evaluators[1].Source {
+		t.Error("the runner didn't get the custom evaluator's whole source")
+	}
+	var resp obsproto.RunLeaseResponse
+	if err := s.Call(context.Background(), obsproto.EndpointRunsLease, obsproto.RunLeaseRequest{}, &resp); err == nil {
+		t.Error("a plain call read a 1 MiB answer")
+	}
+}
+
 // TestRunWhenTheStoreFails: a trace store whose trace list or span read
 // fails leaves the run for another lease, and its last attempt reports it
 // failed.

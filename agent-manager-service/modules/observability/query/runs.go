@@ -66,6 +66,8 @@ const (
 	maxRunError = 1000
 	// maxLoggedError caps an evaluator's error in the log.
 	maxLoggedError = 500
+	// maxLeaseBytes caps a run lease, which carries custom evaluators' source.
+	maxLeaseBytes = 8 << 20
 	// maxRunnerAnswer caps any runner answer; a batch's own cap is its rows times maxRunnerRow.
 	maxRunnerAnswer = 32 << 20
 	// maxRunnerRow is the most one result row can take: two texts of 10,000 characters, \u-escaped.
@@ -203,7 +205,7 @@ func (w *RunWorker) Run(ctx context.Context) {
 // once leases a run and works it; true when it was reported, so another may be waiting.
 func (w *RunWorker) once(ctx context.Context) bool {
 	var resp obsproto.RunLeaseResponse
-	if err := w.session.Call(ctx, obsproto.EndpointRunsLease, obsproto.RunLeaseRequest{}, &resp); err != nil {
+	if err := w.session.callUpTo(ctx, obsproto.EndpointRunsLease, obsproto.RunLeaseRequest{}, &resp, maxLeaseBytes); err != nil {
 		if !errors.Is(err, errStandBy) && ctx.Err() == nil {
 			w.log.Warn("observability-query: leasing a run failed", "error", err)
 		}

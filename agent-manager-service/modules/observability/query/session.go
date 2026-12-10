@@ -39,8 +39,8 @@ const (
 	// minRetry and maxRetry bound the wait after a failed heartbeat.
 	minRetry = 2 * time.Second
 	maxRetry = time.Minute
-	// maxResponseBytes caps a body read from the core; a run lease carries custom evaluators' source.
-	maxResponseBytes = 8 << 20
+	// maxResponseBytes caps a body read from the core.
+	maxResponseBytes = 64 << 10
 )
 
 // errStandBy is a call the core refused because the session has no live
@@ -131,7 +131,7 @@ func (s *Session) beat(ctx context.Context) error {
 		Token     string            `json:"token"`
 		Endpoints map[string]string `json:"endpoints"`
 	}
-	status, code, err := s.post(ctx, s.heartbeatURL, "", body, &resp)
+	status, code, err := s.post(ctx, s.heartbeatURL, "", body, &resp, maxResponseBytes)
 	if err == nil && (status != http.StatusOK || resp.Token == "") {
 		err = fmt.Errorf("the core answered the heartbeat with %d", status)
 	}
@@ -162,6 +162,11 @@ func (s *Session) beat(ctx context.Context) error {
 // them, keeps the token and is returned. The token is sent only to an https
 // endpoint with no login in its URL.
 func (s *Session) Call(ctx context.Context, endpoint string, in, out any) error {
+	return s.callUpTo(ctx, endpoint, in, out, maxResponseBytes)
+}
+
+// callUpTo is Call reading an answer of up to limit bytes.
+func (s *Session) callUpTo(ctx context.Context, endpoint string, in, out any, limit int64) error {
 	s.mu.Lock()
 	token, target := s.token, s.endpoints[endpoint]
 	s.mu.Unlock()
@@ -175,7 +180,7 @@ func (s *Session) Call(ctx context.Context, endpoint string, in, out any) error 
 	if err != nil {
 		return err
 	}
-	status, _, err := s.post(ctx, target, token, body, out)
+	status, _, err := s.post(ctx, target, token, body, out, limit)
 	switch {
 	case err != nil:
 		return err
@@ -207,9 +212,9 @@ func (s *Session) standBy() {
 }
 
 // post sends a JSON body, with token as a bearer if any, decodes a 2xx JSON
-// answer into out, and returns the error code of any other answer. Errors
-// name no token, credential or body.
-func (s *Session) post(ctx context.Context, target, token string, body []byte, out any) (int, string, error) {
+// answer of up to limit bytes into out, and returns the error code of any
+// other answer. Errors name no token, credential or body.
+func (s *Session) post(ctx context.Context, target, token string, body []byte, out any, limit int64) (int, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		return 0, "", errors.New("invalid core URL")
@@ -223,7 +228,7 @@ func (s *Session) post(ctx context.Context, target, token string, body []byte, o
 		return 0, "", fmt.Errorf("calling the core: %w", redact(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return resp.StatusCode, "", fmt.Errorf("reading the core's answer: %w", err)
 	}
