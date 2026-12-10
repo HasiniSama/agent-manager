@@ -18,8 +18,9 @@
 The sandbox child. The harness runs this file's text with `python3 -I -c` as the sandbox user,
 with an empty environment and its temp folder as the working directory.
 
-It locks itself down before it reads anything: rlimits, oom_score_adj, PR_SET_NO_NEW_PRIVS and a
-seccomp filter, then checks they hold. argv[1] is the limits as JSON; argv[2] is "run" or "check".
+It locks itself down before it reads anything: rlimits, oom_score_adj 1000, PR_SET_DUMPABLE 0 (so
+its /proc files are root's and it can't lower oom_score_adj), PR_SET_NO_NEW_PRIVS and a seccomp
+filter, then checks they hold. argv[1] is the limits as JSON; argv[2] is "run" or "check".
 
 run: stdin is a pickle the harness wrote (pickle only ever goes harness to child): the custom
 code, its settings, its level and the items. stdout gets one JSON line for each item, in order.
@@ -80,7 +81,15 @@ DENIED_CALLS = (
     "add_key",
     "keyctl",
     "request_key",
+    # memfd memory is outside the address-space limit.
+    "memfd_create",
+    "memfd_secret",
+    # A new program would be dumpable again, and could lower its oom_score_adj.
+    "execve",
+    "execveat",
 )
+
+PR_SET_DUMPABLE = 4
 
 # clone() flags that make a new namespace: NEWNS, NEWCGROUP, NEWUTS, NEWIPC, NEWUSER, NEWPID, NEWNET.
 NAMESPACE_FLAGS = (0x00020000, 0x02000000, 0x04000000, 0x08000000, 0x10000000, 0x20000000, 0x40000000)
@@ -96,7 +105,7 @@ class _ArgCmp(ctypes.Structure):
 
 
 def _seccomp() -> None:
-    """Loads a filter that refuses DENIED_CALLS, namespace clones and clone3."""
+    """Loads a filter that refuses DENIED_CALLS, namespace clones, clone3 and PR_SET_DUMPABLE."""
     lib = ctypes.CDLL("libseccomp.so.2", use_errno=True)
     lib.seccomp_init.restype = ctypes.c_void_p
     lib.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
@@ -126,6 +135,8 @@ def _seccomp() -> None:
     for flag in NAMESPACE_FLAGS:
         deny("clone", _EPERM, _ArgCmp(0, _MASKED_EQ, flag, flag))
     deny("clone3", _ENOSYS)
+    # The kernel reads prctl's option as 32 bits, so the rule matches only those.
+    deny("prctl", _EPERM, _ArgCmp(0, _MASKED_EQ, 0xFFFFFFFF, PR_SET_DUMPABLE))
     if lib.seccomp_load(ctx) != 0:
         raise OSError("seccomp_load failed")
 
@@ -147,6 +158,7 @@ def lock_down(limits: dict) -> None:
         (resource.RLIMIT_NPROC, (limits["processes"],) * 2),
         (resource.RLIMIT_CPU, (cpu, cpu + 1)),  # SIGXCPU first, SIGKILL a second later
         (resource.RLIMIT_FSIZE, (limits["file_mb"] << 20,) * 2),
+        (resource.RLIMIT_NOFILE, (limits["open_files"],) * 2),
         (resource.RLIMIT_CORE, (0, 0)),
     ):
         resource.setrlimit(res, value)
@@ -155,6 +167,8 @@ def lock_down(limits: dict) -> None:
     with open("/proc/self/oom_score_adj", "w") as f:
         f.write("1000")
     libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise OSError("PR_SET_DUMPABLE failed")
     if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
         raise OSError("PR_SET_NO_NEW_PRIVS failed")
     _seccomp()
@@ -164,6 +178,12 @@ def lock_down(limits: dict) -> None:
     caps = int(status["CapEff"][0], 16) | int(status["CapPrm"][0], 16)
     if status["NoNewPrivs"] != ["1"] or status["Seccomp"] != ["2"] or caps != 0:
         raise OSError("lock-down not in force")
+    try:
+        open("/proc/self/oom_score_adj", "w").close()
+    except PermissionError:
+        pass
+    else:
+        raise OSError("oom_score_adj can still be changed")
     import socket
 
     try:

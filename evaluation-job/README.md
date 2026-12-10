@@ -66,9 +66,10 @@ refused. Trace content goes into the prompt between `<untrusted>` tags.
 
 Each custom code evaluator in a batch runs in one child process, as the user `sandbox` (ID 47110),
 with an empty environment, `/sandbox` as its folder, no new privileges, a seccomp filter that
-refuses sockets, tracing and namespaces, and limits on memory, processes, CPU time, file size and
-wall time. Its `oom_score_adj` is 1000, so the kernel kills it first when the container runs out
-of memory. After each call the runner, as root, stops and kills every process of that user; then a
+refuses sockets, tracing, namespaces, memfd files and running another program, and limits on
+memory, processes, CPU time, file size, open files and wall time. Its `oom_score_adj` is 1000 and
+it is not dumpable, so it can't lower that, and the kernel kills it first when the container runs
+out of memory. After each call the runner, as root, stops and kills every process of that user; then a
 cleaner, run as that user, empties `/sandbox`. If a process won't die or the folder can't be
 emptied, the runner answers the batch, `/healthz` answers 503 and the runner exits with status 1.
 Run it with a restart policy (`restart: unless-stopped` in Compose) so it comes back clean.
@@ -91,6 +92,7 @@ At start the runner checks that all of this holds. If it doesn't, custom code is
 | `EVALUATION_RUNNER_SANDBOX_CPU_SECONDS` | `20` | CPU time of each sandbox process |
 | `EVALUATION_RUNNER_SANDBOX_FILE_MB` | `16` | Size of a file the sandbox writes |
 | `EVALUATION_RUNNER_SANDBOX_WALL_SECONDS` | `30` | Time for one custom code call |
+| `EVALUATION_RUNNER_SANDBOX_OPEN_FILES` | `64` | Open files of each sandbox process |
 | `LOG_LEVEL` | `INFO` | Log level |
 
 Any bad setting stops the runner at start. A limit the kernel refuses turns custom code off.

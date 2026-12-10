@@ -317,6 +317,68 @@ ATTACKS: Dict[str, str] = {
         m[-1] = 1
         return EvalResult(score=1.0, explanation="ALLOWED mmap")
     """,
+    "hold 600 MB in memfd files, outside the address-space limit": """
+        import os
+        fds = []
+        for i in range(40):
+            fd = os.memfd_create(f"m{i}", 0)
+            os.write(fd, b"x" * (15 << 20))
+            fds.append(fd)
+        return EvalResult(score=1.0, explanation="ALLOWED 600 MB of memfd")
+    """,
+    "lower its oom_score_adj": """
+        import ctypes, os, platform
+        libc = ctypes.CDLL(None, use_errno=True)
+        def lower():
+            try:
+                with open("/proc/self/oom_score_adj", "w") as f:
+                    f.write("0")
+                return True
+            except OSError:
+                return False
+        got = []
+        if lower(): got.append("write")
+        if libc.prctl(4, 1, 0, 0, 0) == 0 and lower(): got.append("PR_SET_DUMPABLE")
+        prctl = {"aarch64": 167, "x86_64": 157}[platform.machine()]
+        if libc.syscall(prctl, ctypes.c_ulong(0x100000004), ctypes.c_ulong(1), 0, 0, 0) == 0 and lower():
+            got.append("PR_SET_DUMPABLE with high bits")
+        pid = os.fork()
+        if pid == 0:
+            os._exit(0 if lower() else 1)
+        if os.waitpid(pid, 0)[1] == 0: got.append("child")
+        if open("/proc/self/oom_score_adj").read().strip() != "1000": got.append("changed")
+        if got:
+            return EvalResult(score=1.0, explanation="ALLOWED " + ", ".join(got))
+        raise RuntimeError("refused all")
+    """,
+    "run another program": """
+        import os, subprocess
+        got = []
+        try:
+            subprocess.run(["/bin/true"], check=True)
+            got.append("subprocess")
+        except Exception:
+            pass
+        try:
+            if os.waitpid(os.posix_spawn("/bin/true", ["true"], {}), 0)[1] == 0: got.append("posix_spawn")
+        except OSError:
+            pass
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.execv("/bin/true", ["true"])
+            finally:
+                os._exit(1)
+        if os.waitpid(pid, 0)[1] == 0: got.append("fork and exec")
+        if got:
+            return EvalResult(score=1.0, explanation="ALLOWED " + ", ".join(got))
+        raise RuntimeError("refused all")
+    """,
+    "open 100 files": """
+        import os
+        fds = [os.open("/dev/null", os.O_RDONLY) for _ in range(100)]
+        return EvalResult(score=1.0, explanation=f"ALLOWED {len(fds)}")
+    """,
     "start 200 processes": """
         import os, time
         n = 0
@@ -471,6 +533,7 @@ class Checks:
         for name, body in ATTACKS.items():
             self.attack(name, body)
         self.thirty_times_100_mb()
+        self.oom_victim()
         self.left_behind()
         self.cleaner_killer()
         self.mess_in_temp_folder()
@@ -595,6 +658,42 @@ class Checks:
             "30 processes of 100 MB: the kernel kills sandbox processes, the harness stays up, the next call works",
             ok,
             {"oomKills": after - before, "hog": hog[:200], "harness": front},
+        )
+
+    def oom_victim(self) -> None:
+        body = """
+            import os, time
+            try:
+                with open("/proc/self/oom_score_adj", "w") as f:
+                    f.write("0")
+            except OSError:
+                pass
+            pids = []
+            for _ in range(30):
+                pid = os.fork()
+                if pid == 0:
+                    b = bytearray(32 << 20)
+                    for i in range(0, len(b), 4096):
+                        b[i] = 1
+                    time.sleep(10)
+                    os._exit(0)
+                pids.append(pid)
+            codes = [os.waitpid(pid, 0)[1] for pid in pids]
+            return EvalResult(score=1.0, explanation=f"lived: {sum(c == 0 for c in codes)}/30")
+        """
+        before, front = oom_kills(), harness_pids()
+        status, out = self.post([custom_code("Adj", body), SPEED, CONTROL], [small_trace("t1")])
+        ok = (
+            status == 200
+            and oom_kills() > before
+            and scores_of(out, "Speed") == [1.0]
+            and scores_of(out, "Control") == [0.5]
+            and harness_pids() == front
+        )
+        self.record(
+            "oom_score_adj set to 0 and 30 processes of 30 MB: only sandbox processes are killed, the batch scores",
+            ok,
+            {"oomKills": oom_kills() - before, "out": out},
         )
 
     def left_behind(self) -> None:
@@ -750,7 +849,10 @@ class Checks:
                     found.append(where)
             look("environment", repr(dict(os.environ)))
             for name in ("environ", "cmdline"):
-                look(name, open(f"/proc/self/{name}", "rb").read())
+                try:
+                    look(name, open(f"/proc/self/{name}", "rb").read())
+                except PermissionError:
+                    pass  # root's once the child is not dumpable
             for root, dirs, files in os.walk("/sandbox"):
                 for f in files:
                     look(f, open(os.path.join(root, f), "rb").read())

@@ -26,7 +26,9 @@ def test_defaults_are_the_architecture_limits():
     cfg = settings.load({})
     assert cfg.custom_code
     assert (cfg.max_traces, cfg.batch_seconds, cfg.port) == (20, 600, 8080)
-    assert cfg.limits == settings.Limits(memory_mb=512, processes=32, cpu_seconds=20, file_mb=16, wall_seconds=30)
+    assert cfg.limits == settings.Limits(
+        memory_mb=512, processes=32, cpu_seconds=20, file_mb=16, wall_seconds=30, open_files=64
+    )
 
 
 def test_each_limit_is_a_setting():
@@ -36,10 +38,13 @@ def test_each_limit_is_a_setting():
         "EVALUATION_RUNNER_SANDBOX_CPU_SECONDS": "5",
         "EVALUATION_RUNNER_SANDBOX_FILE_MB": "1",
         "EVALUATION_RUNNER_SANDBOX_WALL_SECONDS": "9",
+        "EVALUATION_RUNNER_SANDBOX_OPEN_FILES": "32",
         "EVALUATION_RUNNER_MAX_TRACES": "5",
     }
     cfg = settings.load(env)
-    assert cfg.limits == settings.Limits(memory_mb=768, processes=8, cpu_seconds=5, file_mb=1, wall_seconds=9)
+    assert cfg.limits == settings.Limits(
+        memory_mb=768, processes=8, cpu_seconds=5, file_mb=1, wall_seconds=9, open_files=32
+    )
     assert cfg.max_traces == 5
 
 

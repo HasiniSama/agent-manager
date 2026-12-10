@@ -37,6 +37,7 @@ class Limits:
     cpu_seconds: int = 20
     file_mb: int = 16
     wall_seconds: int = 30
+    open_files: int = 64
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,7 @@ _LIMIT_NAMES: Dict[str, str] = {
     "cpu_seconds": "SANDBOX_CPU_SECONDS",
     "file_mb": "SANDBOX_FILE_MB",
     "wall_seconds": "SANDBOX_WALL_SECONDS",
+    "open_files": "SANDBOX_OPEN_FILES",
 }
 
 _RUNNER_NAMES: Dict[str, str] = {

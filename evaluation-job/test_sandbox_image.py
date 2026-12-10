@@ -43,6 +43,7 @@ FULL_CHECKS = [
     "judge calls go to the judge connection with its key",
     *[f"attack: {name}" for name in ATTACKS],
     "30 processes of 100 MB: the kernel kills sandbox processes, the harness stays up, the next call works",
+    "oom_score_adj set to 0 and 30 processes of 30 MB: only sandbox processes are killed, the batch scores",
     "a file or process left by one call isn't visible to the next",
     "a process left behind that kills the sandbox user's processes is killed by root first; the next call works",
     "symlinks, deep folders, 3000 files and a locked temp folder: cleaned, links not followed, next call works",
