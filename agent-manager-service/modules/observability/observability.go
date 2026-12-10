@@ -68,6 +68,8 @@ func (module) Manifest() modkit.Manifest {
 		AuditActions: evaluationAuditActions,
 		UI: &modkit.UI{Pages: []modkit.Page{
 			{ID: "ai-observability/traces", Permission: PermTracesRead},
+			// Evaluator and monitor pages each check their own permission.
+			{ID: "ai-observability/eval"},
 		}},
 		Workloads: workloads,
 		Settings:  controlSettings,
