@@ -39,6 +39,9 @@ const CredentialRefused = "invalid_credential"
 // UserTracesScope is the scope a user token needs to read traces.
 const UserTracesScope = "amp:" + Module + ":trace:read"
 
+// UserScoresScope is the scope a user token needs, besides UserTracesScope, to read scores.
+const UserScoresScope = "amp:" + Module + ":score:read"
+
 // Scopes of the tokens the core issues for the module.
 const (
 	// ScopeTracesDelete is observability-query's: it leases span deletes.
@@ -136,6 +139,8 @@ type Report struct {
 	// Error is a code when the store didn't answer: ErrorUnreachable or
 	// ErrorTimeout. Never the store's own text.
 	Error string `json:"error,omitempty"`
+	// Runner is RunnerConnected or RunnerUnreachable; absent when no evaluation runner is set up.
+	Runner string `json:"runner,omitempty"`
 }
 
 // Report error codes.
@@ -143,6 +148,15 @@ const (
 	ErrorUnreachable = "unreachable"
 	ErrorTimeout     = "timeout"
 )
+
+// Runner states a report may give.
+const (
+	RunnerConnected   = "connected"
+	RunnerUnreachable = "unreachable"
+)
+
+// MaxRunAttempts is how many leases a run gets before it fails.
+const MaxRunAttempts = 3
 
 // RunLeaseRequest asks for the oldest pending run, answered with a
 // RunLeaseResponse. With RunID and LeaseID it extends the lease the caller

@@ -82,6 +82,35 @@ func TestReportKeepsEachInstancesLatest(t *testing.T) {
 	assert.Zero(t, rows[1].KeysFileAgeSeconds)
 }
 
+// TestReportKeepsTheRunnersState: each instance's word on the evaluation
+// runner is kept with its report, and the newest recent one is shown.
+func TestReportKeepsTheRunnersState(t *testing.T) {
+	db := queueDB(t)
+	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler)}
+	assert.Equal(t, http.StatusBadRequest, reportAs(h, QueryWorkload, "q-0", obsproto.Report{Store: "clickhouse", Runner: "busy for ever"}))
+	state := func() string {
+		s, err := runnerState(db, time.Now().UTC())
+		require.NoError(t, err)
+		return s
+	}
+	assert.Equal(t, RunnerUnknown, state(), "no report")
+	for _, tc := range []struct{ sent, want string }{
+		{"", RunnerNone},
+		{obsproto.RunnerUnreachable, RunnerUnreachable},
+		{obsproto.RunnerConnected, RunnerConnected},
+		{"", RunnerNone},
+	} {
+		require.Equal(t, http.StatusNoContent, reportAs(h, QueryWorkload, "q-0", obsproto.Report{Store: "clickhouse", Runner: tc.sent}))
+		assert.Equal(t, tc.want, state(), "after %q", tc.sent)
+		assert.Equal(t, tc.want, h.health(context.Background(), time.Now().UTC())[runnerLine])
+	}
+	var rows []runnerReport
+	require.NoError(t, db.Find(&rows).Error)
+	assert.Len(t, rows, 1, "one row per instance")
+	require.NoError(t, db.Model(&runnerReport{}).Where("1 = 1").Update("reported_at", time.Now().UTC().Add(-staleReport-time.Second)).Error)
+	assert.Equal(t, RunnerUnknown, state(), "a stale report")
+}
+
 func TestHealthShowsTheNewestReport(t *testing.T) {
 	db := queueDB(t)
 	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler)}
@@ -101,7 +130,7 @@ func TestHealthShowsTheNewestReport(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"store": "clickhouse", "instance": "q-0", "reportedAt": now.Add(-10 * time.Second), "keysFileAgeSeconds": int64(5),
 		"storeReachable": true, "newestSpan": span,
-		"otel-collector": "newest span 1 min ago", "keys": "loaded or fetched 15 s ago",
+		"otel-collector": "newest span 1 min ago", "keys": "loaded or fetched 15 s ago", "evaluationRunner": RunnerUnknown,
 	}, h.health(ctx, now))
 
 	put(healthReport{Instance: "q-0", Store: "clickhouse", StoreReachable: &yes, KeysFileAgeSeconds: 3600, ReportedAt: now.Add(-10 * time.Second)})
@@ -121,7 +150,7 @@ func TestHealthShowsTheNewestReport(t *testing.T) {
 	put(healthReport{Instance: "q-0", Store: "clickhouse", StoreReachable: &no, ReportedAt: now})
 	assert.Equal(t, map[string]any{
 		"store": "clickhouse", "instance": "q-0", "reportedAt": now, "keysFileAgeSeconds": int64(0), "storeReachable": false,
-		"otel-collector": "unknown: the store didn't answer", "keys": "loaded or fetched 0 s ago",
+		"otel-collector": "unknown: the store didn't answer", "keys": "loaded or fetched 0 s ago", "evaluationRunner": RunnerUnknown,
 	}, h.health(ctx, now))
 
 	// A store with no reachability check and no newest span says nothing of the collector.

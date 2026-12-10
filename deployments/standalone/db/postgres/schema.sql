@@ -1080,6 +1080,12 @@ CREATE TABLE mod_observability_locks (
     CONSTRAINT pk_mod_observability_locks PRIMARY KEY (name)
 );
 INSERT INTO mod_observability_locks (name) VALUES ('scheduler');
+CREATE TABLE mod_observability_runner_reports (
+    instance VARCHAR(255) NOT NULL,
+    runner VARCHAR(16) NOT NULL,
+    reported_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_mod_observability_runner_reports PRIMARY KEY (instance)
+);
 
 -- migration history
 CREATE TABLE migration_history (
@@ -1090,6 +1096,6 @@ INSERT INTO migration_history (id) VALUES ('001');
 INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('ai-gateway', '001_init', 'dccdda6700ad9568e2574c86ca85ac13d1d449f47f61e312e3abe304229c97ac', CURRENT_TIMESTAMP);
 INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('ai-hub', '001_init', 'c8efe4448c8fbacbf0d3104fb39114d768b4a3fb38f5779d956ece8535eef9b1', CURRENT_TIMESTAMP);
 INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('observability', '001_init', 'fb8e6b30574a217b56f01a675c2eb57408f8614ddefe4c2517a2492fa1deb649', CURRENT_TIMESTAMP);
-INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('observability', '002_evaluation', 'cf03c94154929ef6f287c1de14101dcf1c84496d19b376cbc33f5cb2994abf70', CURRENT_TIMESTAMP);
+INSERT INTO module_migrations (module, version, checksum, applied_at) VALUES ('observability', '002_evaluation', '4258f4aadc653392a59c6cedbab1f6eaec3b29ca0e182e88071d67c7ff9771d5', CURRENT_TIMESTAMP);
 
 COMMIT;

@@ -42,7 +42,7 @@ const (
 	// runDeadline is how long after it is made a run fails if it isn't reported, as on main.
 	runDeadline = 30 * time.Minute
 	// maxRunAttempts is how many leases a run gets before it fails.
-	maxRunAttempts = 3
+	maxRunAttempts = obsproto.MaxRunAttempts
 	// maxRunReport caps a report's body.
 	maxRunReport = 64 << 10
 	// maxRunTotal caps a count in a report, within the int columns.
