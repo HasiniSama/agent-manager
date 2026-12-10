@@ -60,12 +60,16 @@ services:
     networks: [observability-evaluation]
 
   # The runner's way out to the judge LLM: the AI Gateway, which holds the
-  # provider's key and reaches the provider. A judge connection then names
-  # an LLM proxy on it, http://gateway-runtime:19080/<proxy context>, with
-  # the proxy's API key as the judge key.
+  # provider's key and reaches the provider. Here too the gateway answers to
+  # its virtual host, as on the amp network, so a judge connection names an
+  # LLM proxy by the address the console shows for it,
+  # http://${GATEWAY_HOST:-default-default.gateway.localhost}:19080/<proxy context>
+  # (port 19080 inside the network), with the proxy's API key as the judge
+  # key. A proxy with a virtual host of its own needs that host instead.
   gateway-runtime:
     networks:
-      observability-judge: {}
+      observability-judge:
+        aliases: ["${GATEWAY_HOST:-default-default.gateway.localhost}"]
 
 networks:
   # The runner and observability-query only: batches in, scores out.
@@ -74,8 +78,10 @@ networks:
     internal: true
   # The runner and the AI Gateway only, for judge calls. Internal, so the
   # runner reaches no other container and not the internet; the gateway is
-  # also on the amp network and makes the call out. To call a provider
-  # directly instead, an override file may make this network not internal:
-  # the runner can then reach the internet, though still no AMP container.
+  # also on the amp network and makes the call out. This is narrower than a
+  # way out to any judge LLM: a judge connection must name an AI Gateway
+  # proxy, and the gateway must be running. To call a provider directly
+  # instead, an override file may make this network not internal: the
+  # runner can then reach the internet, though still no AMP container.
   observability-judge:
     internal: true
