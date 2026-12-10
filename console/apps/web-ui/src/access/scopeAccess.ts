@@ -43,8 +43,14 @@ const llmProvider = gatewayResource('llm_provider');
 const llmProviderTemplate = gatewayResource('llm_provider_template');
 const llmProxy = gatewayResource('llm_proxy');
 const mcpServer = gatewayResource('mcp_server');
-const evaluator = resource('evaluator');
-const monitor = resource('monitor');
+/** A resource of the observability module, whose scopes are amp:observability:<resource>:<action>. */
+const observabilityScope = (name: string, action: string) => `amp:observability:${name}:${action}`;
+const observabilityResource = (name: string) => ({
+  read: { anyOf: [observabilityScope(name, 'read')] },
+  write: { anyOf: ['create', 'update', 'delete'].map((action) => observabilityScope(name, action)) },
+});
+const evaluator = observabilityResource('evaluator');
+const monitor = observabilityResource('monitor');
 const members = ['amp:org:invite_member', 'amp:org:remove_member'];
 const roleScopes = ['amp:role:read', ...crud('role')];
 const groupScopes = ['amp:group:read', ...crud('group')];
@@ -81,7 +87,11 @@ export const SCOPE_RULES: Record<keyof FeatureAccessConfig, ScopeRule> = {
   evaluator_write: evaluator.write,
   monitor_read: monitor.read,
   monitor_write: monitor.write,
-  monitor_execute: { anyOf: ['amp:monitor:execute'] },
+  monitor_execute: { anyOf: [observabilityScope('monitor', 'execute')] },
+  evaluator_write_code: { anyOf: [observabilityScope('evaluator', 'write_code')] },
+  judge_manage: { anyOf: [observabilityScope('judge', 'manage')] },
+  score_read: { anyOf: [observabilityScope('score', 'read')] },
+  trace_read: { anyOf: [observabilityScope('trace', 'read')] },
   // The Users page has no read scope of its own; either member scope opens it.
   member_read: { anyOf: members },
   member_invite: { anyOf: ['amp:org:invite_member'] },
