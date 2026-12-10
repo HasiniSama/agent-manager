@@ -70,6 +70,9 @@ type runQueue struct {
 	extensions int
 	// refuseExtensions answers every extension 409.
 	refuseExtensions bool
+	// failExtensions answers every extension 503; failReports answers that many reports 503.
+	failExtensions bool
+	failReports    int
 }
 
 type queuedRun struct {
@@ -108,6 +111,10 @@ func (q *runQueue) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var req obsproto.RunLeaseRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if req.RunID != "" {
+			if q.failExtensions {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			run := held(req.RunID, req.LeaseID)
 			if run == nil || q.refuseExtensions {
 				w.WriteHeader(http.StatusConflict)
@@ -135,6 +142,11 @@ func (q *runQueue) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(obsproto.RunLeaseResponse{})
 	case obsproto.PathRunsReport:
+		if q.failReports > 0 {
+			q.failReports--
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		var rep obsproto.RunReport
 		_ = json.NewDecoder(r.Body).Decode(&rep)
 		run := held(rep.RunID, rep.LeaseID)
@@ -874,6 +886,61 @@ func TestRunStopsWhenTheLeaseIsLost(t *testing.T) {
 
 // TestRunRefusesABadLease: a lease with no organization, an empty window
 // or a sampling rate out of range is reported failed and reads nothing.
+// While amp-api fails extensions and reports, a run whose lease has time
+// left stores its scores and reports once amp-api takes the report.
+func TestRunFinishesWhileTheCoreIsDown(t *testing.T) {
+	f, s, _ := newFakeCore(t)
+	traces := memory.New()
+	for i := range 3 {
+		addRunTrace(traces, botScope, fmt.Sprintf("t%d", i), runStart.Add(time.Duration(i)*time.Minute))
+	}
+	q := newRunQueue(f, testRunLease())
+	q.failExtensions, q.failReports = true, 5
+	runner := newFakeRunner(t)
+	w, logs := newTestRunWorker(t, s, traces, runner.srv.URL)
+	w.cfg.BatchTraces = 1
+	if !w.once(context.Background()) {
+		t.Fatalf("the run was not reported; logs: %s", logs)
+	}
+	if rep := onlyReport(t, q); rep.State != obsproto.RunSuccess || rep.Error != "" {
+		t.Errorf("report = %+v, want success", rep)
+	}
+	if n := len(runScores(t, traces, "run-1")); n != 6 {
+		t.Errorf("stored %d scores, want 6", n)
+	}
+	q.mu.Lock()
+	reportsLeft := q.failReports
+	q.mu.Unlock()
+	if reportsLeft != 0 || len(runner.sent()) != 3 {
+		t.Errorf("%d failing reports left and %d batches, want 0 and 3", reportsLeft, len(runner.sent()))
+	}
+}
+
+// A lease that runs out while amp-api can't extend it stops the run: nothing
+// more is stored and nothing is reported.
+func TestRunStopsWhenTheLeaseRunsOut(t *testing.T) {
+	f, s, _ := newFakeCore(t)
+	traces := memory.New()
+	addRunTrace(traces, botScope, "t1", runStart)
+	q := newRunQueue(f, testRunLease())
+	q.leaseFor, q.failExtensions = 100*time.Millisecond, true
+	runner := newFakeRunner(t)
+	runner.answer = func(_ int, b batchSent, w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		writeAnswer(w, honest(b), nil)
+	}
+	w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
+	if w.once(context.Background()) {
+		t.Fatal("a run whose lease ran out was reported")
+	}
+	if n := len(runScores(t, traces, "run-1")); n != 0 {
+		t.Errorf("stored %d scores after the lease ran out", n)
+	}
+	if reports, _, _ := q.state(); len(reports) != 0 {
+		t.Errorf("reports = %+v, want none", reports)
+	}
+}
+
 func TestRunRefusesABadLease(t *testing.T) {
 	good := testRunLease()
 	good.Deadline = runStart.Add(time.Hour)

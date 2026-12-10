@@ -52,8 +52,6 @@ const (
 	runIdle = 10 * time.Second
 	// runKeepEvery is how often a held run lease is extended; a lease lasts 2 minutes.
 	runKeepEvery = 30 * time.Second
-	// leaseMargin is how long before its end an unextended lease is given up.
-	leaseMargin = 15 * time.Second
 	// reportMargin is how long before the run's deadline the scoring stops, so the report gets in.
 	reportMargin = time.Minute
 	// runTracePage is how many traces one trace-list query reads.
@@ -231,7 +229,7 @@ func (w *RunWorker) work(ctx context.Context, lease obsproto.RunLease) bool {
 	tally := newRunTally(lease)
 	if err := checkLease(lease); err != nil {
 		tally.stopped = "observability-query can't run this lease: " + err.Error()
-		return w.report(runCtx, lease, tally, log)
+		return w.report(ctx, lease, tally, log)
 	}
 	workCtx, cancel := context.WithDeadline(runCtx, lease.Deadline.Add(-reportMargin))
 	err := w.score(workCtx, lease, hold, tally, log)
@@ -262,12 +260,21 @@ func (w *RunWorker) work(ctx context.Context, lease obsproto.RunLease) bool {
 	default:
 		tally.stopped = err.Error()
 	}
-	return w.report(runCtx, lease, tally, log)
+	// The report goes on when the keeper gives up: the core takes it while the run is still this lease's.
+	return w.report(ctx, lease, tally, log)
 }
 
-// report sends the run's state, error and totals, retrying reportWaits times.
+// report sends the run's state, error and totals. While the core can't take
+// it, it tries again until the run's deadline; a 409, or a report the core
+// refuses as it is, ends it.
 func (w *RunWorker) report(ctx context.Context, lease obsproto.RunLease, t *runTally, log *slog.Logger) bool {
 	rep := t.report(lease)
+	end := lease.Deadline
+	if end.IsZero() {
+		end = lease.LeaseExpires
+	}
+	ctx, cancel := context.WithDeadline(ctx, end)
+	defer cancel()
 	for i := 0; ; i++ {
 		err := w.session.Call(ctx, obsproto.EndpointRunsReport, rep, nil)
 		switch {
@@ -275,17 +282,29 @@ func (w *RunWorker) report(ctx context.Context, lease obsproto.RunLease, t *runT
 			log.Info("observability-query: reported a run", "state", rep.State, "traces", t.traces,
 				"stored", t.stored, "dropped", t.dropped)
 			return true
-		case conflicted(err) || ctx.Err() != nil:
+		case conflicted(err):
 			log.Warn("observability-query: a run's lease ended before its report; it runs again")
 			return false
-		case i >= len(w.reportWaits):
-			log.Warn("observability-query: reporting a run failed; it runs again when its lease ends", "error", err)
+		case refused(err):
+			log.Error("observability-query: the core refused a run's report", "error", err)
 			return false
+		case i == 0:
+			log.Warn("observability-query: reporting a run failed; trying again until its deadline", "error", err)
 		}
-		if !sleep(ctx, w.reportWaits[i]) {
+		if !sleep(ctx, w.reportWaits[min(i, len(w.reportWaits)-1)]) {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				log.Warn("observability-query: a run reached its deadline before it could be reported", "error", err)
+			}
 			return false
 		}
 	}
+}
+
+// refused reports whether the core refused a call as it is, which no retry changes.
+func refused(err error) bool {
+	var ce *callError
+	return errors.As(err, &ce) && ce.status/100 == 4 &&
+		ce.status != http.StatusRequestTimeout && ce.status != http.StatusTooManyRequests
 }
 
 // checkLease refuses a lease the worker can't run as given.
@@ -315,8 +334,8 @@ func checkLease(l obsproto.RunLease) error {
 	return nil
 }
 
-// runHold keeps a run's lease: extended every keepEvery, and given up once
-// the core says it is not held or it is about to end unextended.
+// runHold keeps a run's lease: extended every keepEvery, and given up only
+// when the core says it is not held or its time has run out.
 type runHold struct {
 	w              *RunWorker
 	runID, leaseID string
@@ -350,40 +369,49 @@ func (h *runHold) left() time.Duration {
 	return h.expires.Sub(h.w.now())
 }
 
-// keep extends the lease until ctx ends, and stops the run when it can't be kept.
+// keep extends the lease until ctx ends. While the core can't be reached it
+// tries again within the lease's time, and stops the run once that runs out.
 func (h *runHold) keep(ctx context.Context, stop context.CancelCauseFunc) {
-	t := time.NewTicker(h.w.keepEvery)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
+	wait := h.w.keepEvery
+	for sleep(ctx, wait) {
+		wait = h.w.keepEvery
 		err := h.extend(ctx)
 		switch {
 		case err == nil:
 		case ctx.Err() != nil:
 			return
-		case errors.Is(err, errLeaseLost) || h.left() < h.w.keepEvery+leaseMargin:
+		case errors.Is(err, errLeaseLost) || h.left() <= 0:
 			stop(errLeaseLost)
 			return
 		default:
 			h.w.log.Warn("observability-query: extending a run's lease failed; trying again", "run", h.runID, "error", err)
+			wait = min(wait, h.left())
 		}
 	}
 }
 
-// renew extends the lease before a score write; when that fails the run stops.
+// renew extends the lease before a score write and gives the write's time:
+// what the lease has left, at most scoreWriteTimeout. Only a 409 or a lease
+// that has run out stops the run; while the core can't be reached the write
+// goes on within the lease's time.
 func (h *runHold) renew(ctx context.Context) (time.Duration, error) {
-	if err := h.extend(ctx); err != nil {
+	ectx, cancel := context.WithTimeout(ctx, max(h.left(), 0))
+	err := h.extend(ectx)
+	cancel()
+	switch {
+	case errors.Is(err, errLeaseLost):
 		return 0, errLeaseLost
+	case err != nil && ctx.Err() != nil:
+		return 0, ctx.Err()
+	case err != nil:
+		h.w.log.Warn("observability-query: extending a run's lease before a write failed; writing within its time",
+			"run", h.runID, "error", err)
 	}
 	left := h.left()
 	if left <= 0 {
 		return 0, errLeaseLost
 	}
-	return left, nil
+	return min(scoreWriteTimeout, left), nil
 }
 
 // runnerRequest is one batch: the run's evaluators, the judge connection and the traces.
@@ -560,11 +588,11 @@ func (w *RunWorker) batch(ctx context.Context, lease obsproto.RunLease, s store.
 	}
 	rows, counts := check(lease, group, ans, key, log)
 	if len(rows) > 0 {
-		left, err := hold.renew(ctx)
+		budget, err := hold.renew(ctx)
 		if err != nil {
 			return err
 		}
-		wctx, cancel := context.WithTimeout(ctx, min(scoreWriteTimeout, left))
+		wctx, cancel := context.WithTimeout(ctx, budget)
 		err = w.scores.WriteScores(wctx, s, rows)
 		cancel()
 		if err != nil {
