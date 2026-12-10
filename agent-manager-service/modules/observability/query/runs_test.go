@@ -843,6 +843,44 @@ func TestRunReadsAHugeAnswerInLittleMemory(t *testing.T) {
 	}
 }
 
+// A runner slower than the batch timeout fails that batch only, and the run
+// reports what the other batches scored.
+func TestRunWhenTheRunnerIsSlow(t *testing.T) {
+	f, s, _ := newFakeCore(t)
+	traces := memory.New()
+	for i := range 2 {
+		addRunTrace(traces, botScope, fmt.Sprintf("t%d", i), runStart.Add(time.Duration(i)*time.Minute))
+	}
+	q := newRunQueue(f, testRunLease())
+	runner := newFakeRunner(t)
+	runner.answer = func(n int, b batchSent, w http.ResponseWriter, r *http.Request) {
+		if n == 1 {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			return
+		}
+		writeAnswer(w, honest(b), nil)
+	}
+	w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
+	w.cfg.BatchTraces, w.cfg.Timeout = 1, 200*time.Millisecond
+	if !w.once(context.Background()) {
+		t.Fatal("the run was not reported")
+	}
+	rep := onlyReport(t, q)
+	if rep.State != obsproto.RunSuccess || !strings.Contains(rep.Error, "1 of 2 batches failed (the runner didn't answer a batch within 200ms)") {
+		t.Errorf("report = %+v, want success saying one batch timed out", rep)
+	}
+	want := map[string]string{"helpful": "total=2 skipped=0 failed=1 mean=0.80", "llm-cost": "total=2 skipped=0 failed=1 mean=0.40"}
+	if got := totalsOf(rep); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("totals = %v, want %v", got, want)
+	}
+	if n := len(runScores(t, traces, "run-1")); n != 2 || len(runner.sent()) != 2 {
+		t.Errorf("stored %d scores from %d batches, want 2 from 2", n, len(runner.sent()))
+	}
+}
+
 // A runner that answers 500 fails that batch only, with no retry, and the run goes on.
 func TestRunGoesOnWhenTheRunnerFailsABatch(t *testing.T) {
 	f, s, _ := newFakeCore(t)
@@ -935,38 +973,55 @@ func TestRunRefusesBadAnswers(t *testing.T) {
 	}
 }
 
-// TestRunWhenTheStoreFails: a trace store that fails leaves the run for
-// another lease, and its last attempt reports it failed.
+// TestRunWhenTheStoreFails: a trace store whose trace list or span read
+// fails leaves the run for another lease, and its last attempt reports it
+// failed.
 func TestRunWhenTheStoreFails(t *testing.T) {
-	f, s, _ := newFakeCore(t)
-	q := newRunQueue(f, testRunLease())
-	runner := newFakeRunner(t)
-	failing := failingTraces{Store: memory.New(), err: errors.New("dial tcp: connection refused")}
-	w, _ := newTestRunWorker(t, s, failing, runner.srv.URL)
-	if w.once(context.Background()) {
-		t.Fatal("a first attempt with the store down was reported")
-	}
-	q.mu.Lock()
-	q.runs[0].attempts, q.runs[0].expires = obsproto.MaxRunAttempts-1, time.Time{}
-	q.mu.Unlock()
-	if !w.once(context.Background()) {
-		t.Fatal("the last attempt was not reported")
-	}
-	if rep := onlyReport(t, q); rep.State != obsproto.RunFailed || rep.Error != "the trace store could not be read" {
-		t.Errorf("report = %+v, want failed: the trace store could not be read", rep)
-	}
-	if len(runner.sent()) != 0 {
-		t.Error("batches were sent with the store down")
+	for name, spans := range map[string]bool{"trace list": false, "span read": true} {
+		t.Run(name, func(t *testing.T) {
+			f, s, _ := newFakeCore(t)
+			q := newRunQueue(f, testRunLease())
+			runner := newFakeRunner(t)
+			failing := failingTraces{Store: memory.New(), err: errors.New("dial tcp: connection refused"), spans: spans}
+			addRunTrace(failing.Store, botScope, "t1", runStart)
+			w, _ := newTestRunWorker(t, s, failing, runner.srv.URL)
+			if w.once(context.Background()) {
+				t.Fatal("a first attempt with the store down was reported")
+			}
+			q.mu.Lock()
+			q.runs[0].attempts, q.runs[0].expires = obsproto.MaxRunAttempts-1, time.Time{}
+			q.mu.Unlock()
+			if !w.once(context.Background()) {
+				t.Fatal("the last attempt was not reported")
+			}
+			if rep := onlyReport(t, q); rep.State != obsproto.RunFailed || rep.Error != "the trace store could not be read" {
+				t.Errorf("report = %+v, want failed: the trace store could not be read", rep)
+			}
+			if len(runner.sent()) != 0 {
+				t.Error("batches were sent with the store down")
+			}
+		})
 	}
 }
 
-// failingTraces is a memory store whose trace list fails.
+// failingTraces is a memory store whose trace list fails, or its span read when spans is set.
 type failingTraces struct {
 	*memory.Store
-	err error
+	err   error
+	spans bool
 }
 
-func (f failingTraces) QueryTraces(context.Context, store.Scope, store.TraceQuery) (*store.TracePage, error) {
+func (f failingTraces) QueryTraces(ctx context.Context, s store.Scope, q store.TraceQuery) (*store.TracePage, error) {
+	if f.spans {
+		return f.Store.QueryTraces(ctx, s, q)
+	}
+	return nil, f.err
+}
+
+func (f failingTraces) QuerySpansByTrace(ctx context.Context, s store.Scope, ids []string, q store.SpanQuery) (map[string]*store.SpanPage, error) {
+	if !f.spans {
+		return f.Store.QuerySpansByTrace(ctx, s, ids, q)
+	}
 	return nil, f.err
 }
 
