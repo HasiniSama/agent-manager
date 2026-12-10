@@ -37,6 +37,7 @@ A request:
 trace with its spans, at most 20. `judge` is needed only when a judge runs:
 
 - `baseUrl`: an OpenAI- or Anthropic-style address. A judge model without a provider gets `openai/`.
+- `apiKey`: the judge key, required. The runner passes no key of its own environment to a judge.
 - `apiKeyHeader`: the header that carries the key. `api-key` (the default) suits an AI gateway proxy.
   `Authorization` sends the key as a bearer token, for a plain OpenAI-style address.
 

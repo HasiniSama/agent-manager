@@ -183,7 +183,7 @@ def read_request(request: Any, max_traces: int) -> Tuple[List[Spec], Optional[Ju
         connection = Judge(
             base_url=base_url,
             model=_string(judge.get("model"), "judge.model", NAME_LIMIT, required=False),
-            api_key=_string(judge.get("apiKey"), "judge.apiKey", 8192, required=False),
+            api_key=_string(judge.get("apiKey"), "judge.apiKey", 8192),
             api_key_header=header,
         )
     return specs, connection, traces

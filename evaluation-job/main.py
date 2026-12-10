@@ -25,13 +25,14 @@ A second batch while one is scored gets 503 "busy".
 """
 
 import json
+import os
 import socketserver
 import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import settings as runner_settings
 from sandbox import Sandbox
@@ -39,6 +40,11 @@ from sandbox import Sandbox
 SCORER = str(Path(__file__).with_name("scorer.py"))
 SCORE_PATH = "/v1/score"
 HEALTH_PATH = "/healthz"
+
+
+def scorer_env() -> Dict[str, str]:
+    """The scorer's environment: PATH, the log level and the runner's settings, so no other key reaches a judge."""
+    return {k: v for k, v in os.environ.items() if k in ("PATH", "LOG_LEVEL") or k.startswith(runner_settings.PREFIX)}
 
 
 class Runner:
@@ -81,6 +87,7 @@ class Runner:
                 [sys.executable, "-E", "-s", SCORER],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
+                env=scorer_env(),
                 cwd="/",
                 close_fds=True,
                 start_new_session=True,

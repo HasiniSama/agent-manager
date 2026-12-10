@@ -81,6 +81,8 @@ def of(out: dict, name: str) -> List[dict]:
         (body([{**custom_code("C", "return 1"), "kind": "shell"}]), "a custom evaluator needs"),
         (body([{**custom_code("C", "return 1"), "level": "span"}]), "a custom evaluator needs"),
         (body([SPEED], judge={"baseUrl": "file:///etc/passwd", "apiKey": KEY}), "http or https"),
+        (body([SPEED], judge={"baseUrl": "http://x", "model": "gpt-4o-mini"}), "judge.apiKey"),
+        (body([SPEED], judge={"baseUrl": "http://x", "apiKey": " "}), "judge.apiKey"),
         (body([SPEED], judge={"baseUrl": "http://x", "apiKey": KEY, "apiKeyHeader": "X\r\nEvil: 1"}), "header name"),
         (body([{**SPEED, "config": []}]), "config an object"),
     ],

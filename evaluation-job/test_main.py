@@ -74,6 +74,20 @@ def test_a_batch_is_scored_by_the_scorer_process(serve):
     assert status == 200 and out["scores"][0]["score"] == 1.0 and out["errors"] == []
 
 
+def test_the_scorer_gets_only_the_runner_settings_from_the_environment(tmp_path, monkeypatch):
+    fake = tmp_path / "env.py"
+    fake.write_text(
+        "import json, os, sys\nsys.stdin.read()\nprint(json.dumps({'status': 200, 'body': dict(os.environ)}))\n"
+    )
+    monkeypatch.setattr(main, "SCORER", str(fake))
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-the-container")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-from-the-container")
+    monkeypatch.setenv("EVALUATION_RUNNER_MAX_TRACES", "7")
+    status, env = runner().score(b"{}")
+    assert status == 200 and env["EVALUATION_RUNNER_MAX_TRACES"] == "7" and "PATH" in env
+    assert not [name for name in env if "KEY" in name]
+
+
 def test_a_bad_batch_is_400(serve):
     assert call(serve(runner()), "POST", "/v1/score", "{}")[0] == 400
 
