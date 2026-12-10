@@ -72,4 +72,4 @@ Config: **ruff/black** line-length 120; **mypy** ignores missing imports for dee
 - LLM-judge built-ins need LLM config via the `any-llm` extra; `semantic_similarity` needs `expected_output` on the task.
 - The dataset loader auto-generates task IDs when missing.
 
-Consumed as a dependency by `../../evaluation-job/AGENTS.md` (the K8s job that runs Monitor evaluations).
+Consumed as a dependency by `../../evaluation-job/AGENTS.md` (evaluation-runner, which scores monitor runs).
