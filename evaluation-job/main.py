@@ -63,8 +63,6 @@ class Runner:
             self.custom_code_off = "the harness can't make its memory unreadable (PR_SET_DUMPABLE)"
         elif not self.cfg.custom_code:
             self.custom_code_off = "turned off by EVALUATION_RUNNER_CUSTOM_CODE"
-        elif self.cfg.limits_error:
-            self.custom_code_off = self.cfg.limits_error
         else:
             self.custom_code_off = self.sandbox.check()
         if self.custom_code_off:

@@ -50,8 +50,6 @@ class Settings:
     batch_seconds: int = 600
     judge_timeout_seconds: int = 60
     limits: Limits = field(default_factory=Limits)
-    # Why a sandbox limit can't be used; custom code is off while it is set.
-    limits_error: str = ""
 
 
 _LIMIT_NAMES: Dict[str, str] = {
@@ -81,22 +79,15 @@ def _positive(env: Mapping[str, str], name: str, default: int) -> int:
 
 
 def load(env: Optional[Mapping[str, str]] = None) -> Settings:
-    """Reads the settings; a bad runner setting raises, a bad sandbox limit only turns custom code off."""
+    """Reads the settings; raises ValueError for any bad one, which stops the runner."""
     env = os.environ if env is None else env
     defaults = Settings()
     runner = {key: _positive(env, name, getattr(defaults, key)) for key, name in _RUNNER_NAMES.items()}
+    limits = {key: _positive(env, name, getattr(defaults.limits, key)) for key, name in _LIMIT_NAMES.items()}
     switch = env.get(PREFIX + "CUSTOM_CODE", "on").strip().lower()
     if switch not in ("on", "off"):
         raise ValueError(f"{PREFIX}CUSTOM_CODE must be on or off, not {switch[:40]!r}")
-    limits_error = ""
-    values = {}
-    for key, name in _LIMIT_NAMES.items():
-        try:
-            values[key] = _positive(env, name, getattr(defaults.limits, key))
-        except ValueError as e:
-            limits_error = limits_error or str(e)
-            values[key] = getattr(defaults.limits, key)
-    return Settings(custom_code=switch == "on", limits=Limits(**values), limits_error=limits_error, **runner)
+    return Settings(custom_code=switch == "on", limits=Limits(**limits), **runner)
 
 
 def hide_memory() -> bool:

@@ -152,7 +152,6 @@ def test_a_scorer_that_breaks_the_sandbox_turns_custom_code_off(tmp_path, monkey
     "env, check, reason",
     [
         ({"EVALUATION_RUNNER_CUSTOM_CODE": "off"}, "", "turned off by EVALUATION_RUNNER_CUSTOM_CODE"),
-        ({"EVALUATION_RUNNER_SANDBOX_CPU_SECONDS": "x"}, "", "EVALUATION_RUNNER_SANDBOX_CPU_SECONDS must be"),
         ({}, "the lock-down could not be applied", "the lock-down could not be applied"),
         ({}, "", ""),
     ],

@@ -90,7 +90,7 @@ At start the runner checks that all of this holds. If it doesn't, custom code is
 | `EVALUATION_RUNNER_SANDBOX_WALL_SECONDS` | `30` | Time for one custom code call |
 | `LOG_LEVEL` | `INFO` | Log level |
 
-A bad sandbox limit turns custom code off; any other bad setting stops the runner.
+Any bad setting stops the runner at start. A limit the kernel refuses turns custom code off.
 
 ## Running it
 

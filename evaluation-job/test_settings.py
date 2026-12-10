@@ -24,7 +24,7 @@ import settings
 
 def test_defaults_are_the_architecture_limits():
     cfg = settings.load({})
-    assert cfg.custom_code and not cfg.limits_error
+    assert cfg.custom_code
     assert (cfg.max_traces, cfg.batch_seconds, cfg.port) == (20, 600, 8080)
     assert cfg.limits == settings.Limits(memory_mb=512, processes=32, cpu_seconds=20, file_mb=16, wall_seconds=30)
 
@@ -43,16 +43,11 @@ def test_each_limit_is_a_setting():
     assert cfg.max_traces == 5
 
 
+@pytest.mark.parametrize("name", ["SANDBOX_MEMORY_MB", "SANDBOX_WALL_SECONDS", "MAX_TRACES", "PORT"])
 @pytest.mark.parametrize("value", ["0", "-1", "lots", "1.5"])
-def test_a_bad_limit_turns_custom_code_off(value):
-    cfg = settings.load({"EVALUATION_RUNNER_SANDBOX_MEMORY_MB": value})
-    assert "EVALUATION_RUNNER_SANDBOX_MEMORY_MB" in cfg.limits_error
-    assert cfg.limits.memory_mb == 512
-
-
-def test_a_bad_runner_setting_stops_the_runner():
-    with pytest.raises(ValueError, match="EVALUATION_RUNNER_MAX_TRACES"):
-        settings.load({"EVALUATION_RUNNER_MAX_TRACES": "none"})
+def test_any_bad_setting_stops_the_runner(name, value):
+    with pytest.raises(ValueError, match=f"EVALUATION_RUNNER_{name} must be"):
+        settings.load({f"EVALUATION_RUNNER_{name}": value})
 
 
 def test_custom_code_switch():
