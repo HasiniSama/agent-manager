@@ -23,6 +23,7 @@ calls it during a monitor run. See [README.md](README.md) for the routes, the JS
 - Prompts are never evaluated: no `eval`, `exec`, `compile` or `str.format` on user text. Trace content is fenced with `fence_untrusted`.
 - Logs carry only the runner's own records (`settings.configure_logging`): never the judge key, custom code source or trace content.
 - If the lock-down can't be applied, custom code is off and `/healthz` says why; built-ins still run.
+- After each call the harness kills the sandbox user's processes as root before the cleaner runs as that user. If the sandbox can't be cleaned, the runner answers the batch and exits with status 1; it never keeps serving with processes left.
 
 ## Commands
 

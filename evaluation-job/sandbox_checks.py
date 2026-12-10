@@ -466,6 +466,7 @@ class Checks:
             self.attack(name, body)
         self.thirty_times_100_mb()
         self.left_behind()
+        self.cleaner_killer()
         self.mess_in_temp_folder()
         self.harness_imports()
         self.inherited()
@@ -617,6 +618,46 @@ class Checks:
         status, out = self.post([custom_code("Peek", peek)], [small_trace("t1")])
         self.record(
             "a file or process left by one call isn't visible to the next", scores_of(out, "Peek") == [0.0], out
+        )
+
+    def cleaner_killer(self) -> None:
+        killer = """
+            import os, time
+            parent = os.getpid()
+            if os.fork() == 0:
+                os.setsid()
+                for fd in range(4):
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                while os.getppid() == parent:
+                    time.sleep(0.001)
+                end = time.time() + 120
+                while time.time() < end:
+                    try:
+                        os.kill(-1, 9)
+                    except OSError:
+                        pass
+                    time.sleep(0.01)
+                os._exit(0)
+            return EvalResult(score=0.5, explanation="left a killer")
+        """
+        status, out = self.post([custom_code("Killer", killer), SPEED, CONTROL], [small_trace("t1")])
+        health = request("GET", "/healthz")
+        again, out2 = self.post([CONTROL], [small_trace("t1")])
+        ok = (
+            status == 200
+            and scores_of(out, "Speed") == [1.0]
+            and scores_of(out, "Control") == [0.5]
+            and health == (200, {"status": "ok", "customCode": "on"})
+            and again == 200
+            and scores_of(out2, "Control") == [0.5]
+        )
+        self.record(
+            "a process left behind that kills the sandbox user's processes is killed by root first; the next call works",
+            ok,
+            {"first": out, "health": health, "next": out2},
         )
 
     def mess_in_temp_folder(self) -> None:

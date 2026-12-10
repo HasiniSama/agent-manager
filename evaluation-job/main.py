@@ -21,7 +21,8 @@ evaluation-runner: scores one batch of traces at a time and holds nothing.
   GET  /healthz    alive, and whether custom code can run
 
 Each batch is scored by scorer.py in a process of its own, killed if it runs past its time.
-A second batch while one is scored gets 503 "busy".
+A second batch while one is scored gets 503 "busy". If the sandbox can't be cleaned after a batch,
+the runner answers that batch, then exits with status 1 so the container restarts clean.
 """
 
 import json
@@ -56,6 +57,8 @@ class Runner:
         self.lock = threading.Lock()
         self.custom_code_off = ""
         self.sandbox = Sandbox(cfg.limits)
+        # Why the sandbox couldn't be cleaned; once set, the runner stops.
+        self.broken = ""
 
     def start_up(self) -> None:
         """Turns custom code off, and says why, when the sandbox can't be locked down here (rule R3)."""
@@ -70,15 +73,16 @@ class Runner:
         else:
             self.logger.info("custom code is on", extra={"fields": {"limits": self.cfg.limits.__dict__}})
 
-    def health(self) -> dict:
+    def health(self) -> Tuple[int, dict]:
+        if self.broken:
+            return 503, {"status": "broken", "reason": self.broken}
         if self.custom_code_off:
-            return {"status": "ok", "customCode": "off", "reason": self.custom_code_off}
-        return {"status": "ok", "customCode": "on"}
+            return 200, {"status": "ok", "customCode": "off", "reason": self.custom_code_off}
+        return 200, {"status": "ok", "customCode": "on"}
 
     def score(self, body: bytes) -> Tuple[int, dict]:
         """Scores one batch in a scorer process, then makes sure the sandbox is empty. The caller holds the lock."""
-        off = self.custom_code_off
-        options = json.dumps({"customCodeOff": off, "seconds": self.cfg.batch_seconds}).encode()
+        options = json.dumps({"customCodeOff": self.custom_code_off, "seconds": self.cfg.batch_seconds}).encode()
         status, payload = 500, {"error": "the batch could not be scored"}
         try:
             scorer = subprocess.Popen(
@@ -97,19 +101,18 @@ class Runner:
             out, _ = scorer.communicate(options + b"\n" + body, timeout=self.cfg.batch_seconds)
             answer = json.loads(out)
             status, payload = int(answer["status"]), answer["body"]
-            if answer.get("customCodeOff") and not off:
-                off = str(answer["customCodeOff"])
         except subprocess.TimeoutExpired:
             scorer.kill()
             scorer.communicate()
             status, payload = 504, {"error": f"the batch took longer than {self.cfg.batch_seconds} s"}
         except (ValueError, KeyError, TypeError):
             self.logger.error("the scorer gave no answer", extra={"fields": {"exit": scorer.returncode}})
-        if not off:
-            off = self.sandbox.clean()
-        if off and not self.custom_code_off:
-            self.custom_code_off = off
-            self.logger.warning("custom code is now off", extra={"fields": {"reason": off}})
+        if not self.custom_code_off:
+            self.broken = self.sandbox.clean()
+            if self.broken:
+                self.logger.error(
+                    "the sandbox can't be cleaned; the runner stops", extra={"fields": {"reason": self.broken}}
+                )
         return status, payload
 
 
@@ -146,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == HEALTH_PATH:
-            self.reply(200, self.runner.health())
+            self.reply(*self.runner.health())
         else:
             self.reply(404, {"error": "not found"})
 
@@ -157,8 +160,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self.read_body()
         if body is None:
             return
-        if not self.runner.lock.acquire(blocking=False):
-            self.reply(503, {"error": "busy"})
+        if self.runner.broken or not self.runner.lock.acquire(blocking=False):
+            self.reply(503, {"error": "the runner is stopping" if self.runner.broken else "busy"})
             return
         try:
             status, payload = self.runner.score(body)
@@ -166,6 +169,8 @@ class Handler(BaseHTTPRequestHandler):
             self.runner.lock.release()
         del body
         self.reply(status, payload)
+        if self.runner.broken:
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
 
     def read_body(self) -> Optional[bytes]:
         limit = self.runner.cfg.max_body_mb << 20
@@ -199,6 +204,8 @@ def main() -> None:
     server = Server(("", cfg.port), Handler)
     logger.info("listening", extra={"fields": {"port": cfg.port}})
     server.serve_forever()
+    logger.error("stopped", extra={"fields": {"reason": runner.broken}})
+    sys.exit(1)
 
 
 if __name__ == "__main__":

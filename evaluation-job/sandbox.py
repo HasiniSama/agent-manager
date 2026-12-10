@@ -19,9 +19,11 @@ The sandbox that runs custom code, behind one small interface: Sandbox.run takes
 items and gives one result for each item, or one error. A stronger sandbox can replace this class.
 
 Each call starts sandbox_child.py as the sandbox user, in the sandbox folder, with an empty
-environment. After each call every process of that user is killed and the folder is emptied.
+environment. After each call the harness, as root, kills every process of that user; only then does
+a cleaner, run as that user, empty the folder.
 """
 
+import contextlib
 import dataclasses
 import json
 import math
@@ -48,16 +50,12 @@ LINE_LIMIT = 256 * 1024
 PRINT_LIMIT = 1 << 20
 ANSWER_LIMIT = 64 << 20
 CHECK_SECONDS = 60
+CLEAN_SECONDS = 60
+STOP_SECONDS = 10
 
-# Runs as the sandbox user after a call: kills its processes, then empties the folder without following links.
+# Runs as the sandbox user once none of its processes is left: empties the folder without following links.
 CLEAN_CODE = r"""
-import os, signal, sys, time
-for _ in range(200):
-    try:
-        os.kill(-1, signal.SIGKILL)
-    except ProcessLookupError:
-        break
-    time.sleep(0.01)
+import os, sys
 root = sys.argv[1]
 os.chmod(root, 0o755)
 fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -202,9 +200,13 @@ class Sandbox:
                 child, job, min(len(items) * LINE_LIMIT + 1, ANSWER_LIMIT), PRINT_LIMIT, self.limits.wall_seconds
             )
         finally:
-            child.kill()
-            child.wait()
+            with contextlib.suppress(PermissionError):
+                child.kill()
             self.broken = self.clean()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                child.wait(5)
+        if child.returncode is None:
+            return Outcome(error=self.broken or "the sandbox child could not be stopped")
         if why:
             return Outcome(error=why)
         if child.returncode == LOCKDOWN_FAILED:
@@ -219,43 +221,74 @@ class Sandbox:
 
     def processes(self) -> List[int]:
         """Live processes of the sandbox user."""
-        found = []
-        for name in os.listdir("/proc"):
-            if not name.isdigit():
-                continue
+        return [int(name) for name in os.listdir("/proc") if name.isdigit() and self._owns(int(name))]
+
+    def _owns(self, pid: int) -> bool:
+        try:
+            with open(f"/proc/{pid}/status", encoding="utf-8", errors="replace") as f:
+                fields = dict(line.split(":", 1) for line in f if ":" in line)
+        except OSError:
+            return False
+        if fields.get("State", "").split()[:1] == ["Z"]:
+            return False
+        return str(self.uid) in fields.get("Uid", "").split()
+
+    def stop_processes(self) -> str:
+        """As root, stops and then kills every process of the sandbox user until none is left; says why not, or ''."""
+        deadline = time.monotonic() + STOP_SECONDS
+        while time.monotonic() < deadline:
+            found = self.processes()
+            if not found:
+                return ""
             try:
-                with open(f"/proc/{name}/status", encoding="utf-8", errors="replace") as f:
-                    fields = dict(line.split(":", 1) for line in f if ":" in line)
-            except OSError:
-                continue
-            if fields.get("State", "").split()[:1] == ["Z"]:
-                continue
-            if str(self.uid) in fields.get("Uid", "").split():
-                found.append(int(name))
-        return found
+                for sig in (signal.SIGSTOP, signal.SIGKILL):
+                    for pid in found:
+                        self._signal(pid, sig)
+            except PermissionError:
+                return "the harness can't kill sandbox processes: the container needs the KILL capability"
+            except OSError as e:
+                return f"the harness can't kill sandbox processes: {type(e).__name__}"
+            time.sleep(0.01)
+        return f"{len(self.processes())} sandbox processes are still running"
+
+    def _signal(self, pid: int, sig: int) -> None:
+        """Sends sig through a pidfd, so a PID that another process has taken since is never signalled."""
+        try:
+            fd = os.pidfd_open(pid)
+        except ProcessLookupError:
+            return
+        try:
+            if self._owns(pid):
+                signal.pidfd_send_signal(fd, sig)
+        except ProcessLookupError:
+            pass
+        finally:
+            os.close(fd)
 
     def clean(self) -> str:
-        """Kills every process of the sandbox user and empties the folder; says why it couldn't, or ''."""
+        """Kills every process of the sandbox user, then empties the folder; says why it couldn't, or ''."""
         why = ""
         for _ in range(3):
-            try:
-                cleaner = self._start([self.folder], CLEAN_CODE, "/")
-                _, err, why = exchange(cleaner, b"", 1, 64 * 1024, 60)
-                cleaner.kill()
-                cleaner.wait()
-            except (OSError, subprocess.SubprocessError) as e:
-                why = f"the sandbox cleaner could not start: {type(e).__name__}"
-                continue
-            if not why and cleaner.returncode != 0:
-                why = "the sandbox cleaner failed: " + (err.decode("utf-8", "replace").strip().splitlines() or [""])[-1]
-            left = self.processes()
-            if left:
-                why = f"{len(left)} sandbox processes are still running"
-            elif not why:
-                why = self._left_files()
+            why = self.stop_processes() or self._wipe()
             if not why:
                 return ""
         return why
+
+    def _wipe(self) -> str:
+        """Empties the folder with the cleaner, which runs as the sandbox user when no other process of it is left."""
+        try:
+            cleaner = self._start([self.folder], CLEAN_CODE, "/")
+        except (OSError, subprocess.SubprocessError) as e:
+            return f"the sandbox cleaner could not start: {type(e).__name__}"
+        _, err, why = exchange(cleaner, b"", 1, 64 * 1024, CLEAN_SECONDS)
+        why = why or self.stop_processes()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            cleaner.wait(5)
+        if why:
+            return why
+        if cleaner.returncode != 0:
+            return "the sandbox cleaner failed: " + (err.decode("utf-8", "replace").strip().splitlines() or [""])[-1]
+        return self._left_files()
 
     def _left_files(self) -> str:
         try:
@@ -284,9 +317,11 @@ class Sandbox:
         try:
             out, err, why = exchange(child, b"", 64 * 1024, 64 * 1024, CHECK_SECONDS)
         finally:
-            child.kill()
-            child.wait()
             left = self.clean()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                child.wait(5)
+        if child.returncode is None:
+            return left or "the sandbox check could not be stopped"
         if why:
             return f"the sandbox check failed: {why}"
         if child.returncode == LOCKDOWN_FAILED:

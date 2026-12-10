@@ -134,18 +134,22 @@ def test_a_batch_past_its_time_is_killed(tmp_path, monkeypatch):
     assert r.score(b"{}") == (504, {"error": "the batch took longer than 1 s"})
 
 
-def test_a_scorer_that_breaks_the_sandbox_turns_custom_code_off(tmp_path, monkeypatch):
+def test_a_sandbox_that_cannot_be_cleaned_stops_the_runner(tmp_path, monkeypatch):
     fake = tmp_path / "fake.py"
-    answer = {
-        "status": 200,
-        "body": {"scores": [], "errors": []},
-        "customCodeOff": "1 sandbox processes are still running",
-    }
-    fake.write_text(f"import sys\nsys.stdin.read()\nprint({json.dumps(json.dumps(answer))})\n")
+    fake.write_text('import sys\nsys.stdin.read()\nprint(\'{"status": 200, "body": {"scores": []}}\')\n')
     monkeypatch.setattr(main, "SCORER", str(fake))
     r = runner(off="")
-    assert r.score(b"{}")[0] == 200
-    assert r.health()["reason"] == "1 sandbox processes are still running"
+    monkeypatch.setattr(r.sandbox, "clean", lambda: "1 sandbox processes are still running")
+    handler = type("TestHandler", (main.Handler,), {"runner": r})
+    server = main.Server(("127.0.0.1", 0), handler)
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    port = server.server_address[1]
+    assert call(port, "POST", "/v1/score", "{}") == (200, {"scores": []})
+    serving.join(10)
+    server.server_close()
+    assert not serving.is_alive()
+    assert r.health() == (503, {"status": "broken", "reason": "1 sandbox processes are still running"})
 
 
 @pytest.mark.parametrize(

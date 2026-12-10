@@ -44,6 +44,7 @@ FULL_CHECKS = [
     *[f"attack: {name}" for name in ATTACKS],
     "30 processes of 100 MB: the kernel kills sandbox processes, the harness stays up, the next call works",
     "a file or process left by one call isn't visible to the next",
+    "a process left behind that kills the sandbox user's processes is killed by root first; the next call works",
     "symlinks, deep folders, 3000 files and a locked temp folder: cleaned, links not followed, next call works",
     "files and pickles custom code writes are never imported or unpickled by the harness",
     "the child inherits only pipes, an empty environment, its own session and its temp folder",

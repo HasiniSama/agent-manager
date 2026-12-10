@@ -19,8 +19,8 @@ Scores one batch. The front starts this file in a process of its own for each re
 judge key lives only as long as the batch, and a batch that runs too long can be killed.
 
 stdin is one line of options as JSON, then the request body. The answer is one JSON object
-{"status", "body", "customCodeOff"} on the stdout the process started with. Built-in evaluators
-and judges run here; custom code runs in the sandbox. Only the runner's own log lines reach stderr.
+{"status", "body"} on the stdout the process started with. Built-in evaluators and judges run
+here; custom code runs in the sandbox. Only the runner's own log lines reach stderr.
 """
 
 import json
@@ -399,7 +399,7 @@ class Scorer:
 
 
 def answer(options: dict, body: bytes, cfg: runner_settings.Settings) -> Tuple[int, dict, str]:
-    """The status and body for one request, and why custom code must be off from now on, if it must."""
+    """The status and body for one request, and why the sandbox stopped running code during it, if it did."""
     off = str(options.get("customCodeOff") or "")
     sandbox = None if off else Sandbox(cfg.limits)
     scorer = Scorer(cfg, off, sandbox, float(options.get("seconds") or cfg.batch_seconds))
@@ -436,8 +436,8 @@ def main() -> None:
         fields.update(scores=len(payload["scores"]), errors=len(payload["errors"]))
     logger.info("scored a batch", extra={"fields": fields})
     if off:
-        logger.warning("custom code is now off", extra={"fields": {"reason": off}})
-    results.write(json.dumps({"status": status, "body": payload, "customCodeOff": off}))
+        logger.warning("custom code is off for the rest of the batch", extra={"fields": {"reason": off}})
+    results.write(json.dumps({"status": status, "body": payload}))
     results.flush()
     os._exit(0)
 
