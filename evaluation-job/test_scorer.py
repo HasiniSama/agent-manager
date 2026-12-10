@@ -160,6 +160,18 @@ def test_a_sandbox_error_is_one_error_for_that_evaluator_only():
     assert not of(out, "Slow") and len(of(out, "Speed")) == 2
 
 
+def test_a_sandbox_error_keeps_the_rows_that_did_not_need_the_code():
+    failed = small_trace("t1")
+    failed["spans"][0]["status"] = "ERROR"
+    box = FakeSandbox(Outcome(error="the code ran longer than 30 s"))
+    out = score(body([custom_code("Slow", "return 1")], [failed, small_trace("t2"), {"traceId": "t3"}]), box)
+    assert out["errors"] == [{"evaluator": "Slow", "error": "the code ran longer than 30 s"}]
+    assert [(e["traceId"], e.get("skipReason", "error" in e)) for e in of(out, "Slow")] == [
+        ("t1", "Request failed"),
+        ("t3", True),
+    ]
+
+
 def test_custom_code_off_runs_nothing():
     box = FakeSandbox(Outcome(results=[]))
     out = score(body([custom_code("Code", "return 1"), SPEED]), box, off="turned off by EVALUATION_RUNNER_CUSTOM_CODE")

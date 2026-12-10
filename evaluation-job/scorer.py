@@ -359,20 +359,19 @@ class Scorer:
                 plan.extend((trace_id, s, index) for s, index in probe.plan(trace))
             except Exception as e:
                 plan.append((trace_id, f"the trace could not be read: {type(e).__name__}", None))
-        results: List[dict] = []
+        results: Optional[List[dict]] = []
         if probe.items:
             outcome = self.sandbox.run(spec.identifier, spec.source, spec.config, spec.level, probe.items)
             if outcome.results is None:
                 batch.error(spec, outcome.error)
-                return
             results = outcome.results
         for trace_id, s, index in plan:
             if isinstance(s, str):
                 batch.add(spec, spec.level, trace_id, None, {"error": s})
-            elif index is not None:
-                batch.add(spec, spec.level, trace_id, s.span_context, results[index])
-            else:
+            elif index is None:
                 batch.add(spec, spec.level, trace_id, s.span_context, _result(s))
+            elif results is not None:
+                batch.add(spec, spec.level, trace_id, s.span_context, results[index])
 
 
 def answer(options: dict, body: bytes, cfg: runner_settings.Settings) -> Tuple[int, dict, str]:
