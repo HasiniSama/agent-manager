@@ -352,17 +352,13 @@ func (h handlers) runScores(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	page, err := scores.RunScores(r.Context(), scopeFrom(r.Context()), runID, store.ScorePageQuery{Limit: limit, Cursor: query.Get("cursor")})
+	page, err := scores.RunScores(r.Context(), scopeFrom(r.Context()), monitorID, runID, store.ScorePageQuery{Limit: limit, Cursor: query.Get("cursor")})
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	resp := RunScoresResponse{MonitorID: monitorID, RunID: runID, Scores: []RunScore{}, Pagination: ScorePagination{Limit: limit, NextCursor: page.NextCursor}}
 	for _, sc := range page.Scores {
-		// A run belongs to one monitor; another monitor's score is never shown under this one.
-		if sc.MonitorID != monitorID {
-			continue
-		}
 		resp.Scores = append(resp.Scores, RunScore{
 			ScoreValue: scoreValue(sc), TraceID: sc.TraceID, SpanID: sc.SpanID, SpanLabel: sc.SpanLabel,
 			TraceStartTime: formatTime(sc.TraceStart),

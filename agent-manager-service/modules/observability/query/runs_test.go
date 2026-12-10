@@ -334,7 +334,7 @@ func (s *syncBuffer) String() string {
 // runScores are a run's stored scores in botScope.
 func runScores(t *testing.T, m *memory.Store, runID string) []store.Score {
 	t.Helper()
-	page, err := m.RunScores(context.Background(), botScope, runID, store.ScorePageQuery{})
+	page, err := m.RunScores(context.Background(), botScope, "mon-1", runID, store.ScorePageQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
