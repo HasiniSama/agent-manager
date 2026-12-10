@@ -26,7 +26,8 @@ LABEL org.opencontainers.image.description="AMP evaluation runner: scores agent 
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 
 # libseccomp for the sandbox's system call filter; tini reaps what the sandbox leaves behind.
-RUN apk add --no-cache libseccomp tini 'ca-certificates>=20261020' 'ca-certificates-bundle>=20261020'
+RUN apk add --no-cache libseccomp=2.6.2-r0 tini=0.19.0-r3 \
+    ca-certificates=20261020-r0 ca-certificates-bundle=20261020-r0
 
 COPY libs/amp-evaluation/pyproject.toml libs/amp-evaluation/README.md /build/sdk/
 COPY libs/amp-evaluation/src/ /build/sdk/src/
