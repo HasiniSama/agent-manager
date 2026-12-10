@@ -20,6 +20,7 @@
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, List
 
@@ -31,6 +32,7 @@ from sandbox import Outcome
 from sandbox_checks import INJECTION, FakeLLM, custom_code, custom_judge, small_trace
 
 KEY = "sk-unit-test-key-1234"
+CFG = settings.load({})
 SPEED = {"name": "Speed", "identifier": "latency_performance", "builtin": True, "config": {"max_latency_ms": 30000}}
 
 
@@ -208,6 +210,23 @@ def test_a_trace_that_cannot_be_read_is_an_error_for_that_trace():
     broken = {"traceId": "t9", "spans": "nope"}
     out = score(body([SPEED], [broken, small_trace("t1")]))
     assert [(e["traceId"], "error" in e) for e in out["scores"]] == [("t9", True), ("t1", False)]
+
+
+def test_a_judge_that_stalls_ends_by_the_stop_mark_and_the_batch_keeps_its_scores():
+    stalled = FakeLLM(stall=30)
+    judge = {"baseUrl": stalled.url, "model": "gpt-4o-mini", "apiKey": KEY}
+    helpful = {"name": "Helpful", "identifier": "helpfulness", "builtin": True}
+    request = body([SPEED, custom_judge("Polite", "Rate: {trace.output}"), helpful], judge=judge)
+    started = time.monotonic()
+    try:
+        status, out, _ = scorer.answer({"customCodeOff": "off", "seconds": 4}, json.dumps(request).encode(), CFG)
+    finally:
+        stalled.close()
+    assert status == 200 and time.monotonic() - started < 4
+    assert len(of(out, "Speed")) == 2 and len(stalled.requests) == 1
+    assert "timed out" in of(out, "Polite")[0]["skipReason"]
+    assert of(out, "Polite")[1]["error"] == "the batch ran out of time before this trace"
+    assert out["errors"] == [{"evaluator": "Helpful", "error": "the batch ran out of time before this evaluator"}]
 
 
 def test_a_batch_out_of_time_says_so():

@@ -99,7 +99,7 @@ def small_trace(trace_id: str = "t1", output: str = "Paris is the capital of Fra
 class FakeLLM:
     """An OpenAI-style chat server on 127.0.0.1 that gives every judge the same score and keeps each request."""
 
-    def __init__(self, score: float = 0.75):
+    def __init__(self, score: float = 0.75, stall: float = 0):
         self.requests: List[Tuple[Dict[str, str], dict]] = []
         fake = self
 
@@ -110,6 +110,9 @@ class FakeLLM:
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 fake.requests.append(({k.lower(): v for k, v in self.headers.items()}, body))
+                if stall:
+                    time.sleep(stall)
+                    return
                 content = json.dumps({"explanation": "fake judge", "score": score})
                 data = json.dumps(
                     {

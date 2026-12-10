@@ -81,8 +81,8 @@ At start the runner checks that all of this holds. If it doesn't, custom code is
 | `EVALUATION_RUNNER_CUSTOM_CODE` | `on` | `off` turns custom code off |
 | `EVALUATION_RUNNER_MAX_TRACES` | `20` | Traces in one batch |
 | `EVALUATION_RUNNER_MAX_BODY_MB` | `8` | Size of one request |
-| `EVALUATION_RUNNER_BATCH_SECONDS` | `600` | Time for one batch; the scorer is killed after it |
-| `EVALUATION_RUNNER_JUDGE_TIMEOUT_SECONDS` | `60` | Wait for one judge answer |
+| `EVALUATION_RUNNER_BATCH_SECONDS` | `600` | Time for one batch. Nothing new starts after 80% of it, and the scorer is killed after it |
+| `EVALUATION_RUNNER_JUDGE_TIMEOUT_SECONDS` | `60` | Wait for one judge answer, and never past the batch's time |
 | `EVALUATION_RUNNER_SANDBOX_MEMORY_MB` | `512` | Address space of each sandbox process |
 | `EVALUATION_RUNNER_SANDBOX_PROCESSES` | `32` | Processes and threads of the sandbox user |
 | `EVALUATION_RUNNER_SANDBOX_CPU_SECONDS` | `20` | CPU time of each sandbox process |

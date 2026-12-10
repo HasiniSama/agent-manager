@@ -32,7 +32,7 @@ import time
 import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import settings as runner_settings
 from sandbox import Sandbox
@@ -63,6 +63,10 @@ def _shown(c: str) -> bool:
 
 class BadRequest(ValueError):
     """The request can't be scored as sent."""
+
+
+class OutOfTime(Exception):
+    """The batch has no time left for another judge call."""
 
 
 @dataclass
@@ -298,6 +302,20 @@ class Scorer:
     def late(self) -> bool:
         return time.monotonic() > self.stop_at
 
+    def judge_call(self, attempts: int) -> Callable[[str], dict]:
+        """The library's settings for one judge call, with no SDK retries and a timeout that ends by the stop mark."""
+        from amp_evaluation.evaluators.base import LLMAsJudgeEvaluator
+
+        def kwargs(model: str) -> dict:
+            left = self.stop_at - time.monotonic()
+            if left < 1:
+                raise OutOfTime()
+            found = LLMAsJudgeEvaluator._gateway_kwargs(model)
+            timeout = min(float(self.cfg.judge_timeout_seconds), left / attempts)
+            return {**found, "client_args": {**found.get("client_args", {}), "max_retries": 0, "timeout": timeout}}
+
+        return kwargs
+
     def score(self, request: Any) -> Batch:
         from amp_evaluation.trace import parse_trace_for_evaluation
         from amp_evaluation.trace.fetcher import _parse_trace
@@ -321,12 +339,16 @@ class Scorer:
         return batch
 
     def in_process(self, spec: Spec, judge: Optional[Judge], traces: List[Tuple[str, Any]], batch: Batch) -> None:
+        from amp_evaluation.evaluators.base import LLMAsJudgeEvaluator
+
         try:
             instance = build(spec, judge)
             level = instance.level.value
         except Exception as e:
             batch.error(spec, f"the evaluator could not be set up: {type(e).__name__}: {e}")
             return
+        if isinstance(instance, LLMAsJudgeEvaluator):
+            instance._gateway_kwargs = self.judge_call(instance.max_retries + 1)  # type: ignore[method-assign]
         for trace_id, trace in traces:
             if isinstance(trace, str):
                 batch.add(spec, level, trace_id, None, {"error": trace})
@@ -336,6 +358,8 @@ class Scorer:
                 try:
                     for s in instance.run(trace):
                         batch.add(spec, level, trace_id, s.span_context, _result(s))
+                except OutOfTime:
+                    batch.add(spec, level, trace_id, None, {"error": "the batch ran out of time before this trace"})
                 except Exception as e:
                     batch.add(spec, level, trace_id, None, {"error": f"{type(e).__name__}: {e}"})
 
