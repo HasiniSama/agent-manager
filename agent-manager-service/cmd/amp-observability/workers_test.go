@@ -175,12 +175,14 @@ func TestRunnerSettings(t *testing.T) {
 	if cfg, err := runnerSettings(config(map[string]string{"query.runner-batch-traces": "0"})); err != nil || cfg.URL != "" {
 		t.Errorf("no runner = %+v, %v; want no runner and no check of the rest", cfg, err)
 	}
-	for key, v := range map[string]string{
-		"query.runner-url":             "http://u:p@evaluation-runner:8080",
-		"query.runner-batch-traces":    "0",
-		"query.runner-batch-mb":        "65",
-		"query.runner-timeout-seconds": "ten",
+	for _, bad := range [][2]string{
+		{"query.runner-url", "http://u:p@evaluation-runner:8080"},
+		{"query.runner-batch-traces", "0"},
+		{"query.runner-batch-traces", "21"},
+		{"query.runner-batch-mb", "65"},
+		{"query.runner-timeout-seconds", "ten"},
 	} {
+		key, v := bad[0], bad[1]
 		values := map[string]string{"query.runner-url": "http://evaluation-runner:8080", key: v}
 		_, err := runnerSettings(config(values))
 		if err == nil || !strings.Contains(err.Error(), "MODULE_OBSERVABILITY_"+strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(key))) {

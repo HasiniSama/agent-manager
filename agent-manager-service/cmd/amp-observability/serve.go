@@ -170,7 +170,7 @@ func runnerSettings(config func(string) string) (query.RunnerSettings, error) {
 	if err := query.CheckRunnerURL(cfg.URL); err != nil {
 		return cfg, fmt.Errorf("observability: %s %w", backends.EnvName("query.runner-url"), err)
 	}
-	traces, err := intSetting(config, "query.runner-batch-traces", query.DefaultRunnerBatchTraces, 100)
+	traces, err := intSetting(config, "query.runner-batch-traces", query.DefaultRunnerBatchTraces, 20)
 	if err != nil {
 		return cfg, err
 	}
