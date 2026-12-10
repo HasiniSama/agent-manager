@@ -1,0 +1,371 @@
+# Copyright (c) 2026, Choreo Labs LLC. (https://choreolabs.com).
+#
+# Choreo Labs LLC licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""
+The sandbox that runs custom code, behind one small interface: Sandbox.run takes the code and its
+items and gives one result for each item, or one error. A stronger sandbox can replace this class.
+
+Each call starts sandbox_child.py as the sandbox user, in the sandbox folder, with an empty
+environment. After each call every process of that user is killed and the folder is emptied.
+"""
+
+import dataclasses
+import json
+import math
+import os
+import pickle
+import pwd
+import selectors
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, List, Optional, Tuple
+
+from settings import Limits
+
+SANDBOX_UID = 47110
+SANDBOX_FOLDER = "/sandbox"
+CHILD_CODE = Path(__file__).with_name("sandbox_child.py").read_text(encoding="utf-8")
+LOCKDOWN_FAILED = 97
+SETUP_FAILED = 3
+TEXT_LIMIT = 10_000
+LINE_LIMIT = 256 * 1024
+PRINT_LIMIT = 1 << 20
+ANSWER_LIMIT = 64 << 20
+CHECK_SECONDS = 60
+
+# Runs as the sandbox user after a call: kills its processes, then empties the folder without following links.
+CLEAN_CODE = r"""
+import os, signal, sys, time
+for _ in range(200):
+    try:
+        os.kill(-1, signal.SIGKILL)
+    except ProcessLookupError:
+        break
+    time.sleep(0.01)
+root = sys.argv[1]
+os.chmod(root, 0o755)
+fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+below = []
+while True:
+    sub = None
+    for entry in os.scandir(fd):
+        if entry.is_dir(follow_symlinks=False):
+            sub = entry.name
+            break
+        os.unlink(entry.name, dir_fd=fd)
+    if sub is not None:
+        os.chmod(sub, 0o700, dir_fd=fd)
+        child = os.open(sub, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        os.close(fd)
+        fd = child
+        below.append(sub)
+    elif below:
+        parent = os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+        os.close(fd)
+        fd = parent
+        os.rmdir(below.pop(), dir_fd=fd)
+    else:
+        break
+"""
+
+
+@dataclasses.dataclass
+class Outcome:
+    """One sandbox call: a result for each item, or the error that stopped them all."""
+
+    results: Optional[List[dict]] = None
+    error: str = ""
+
+
+def _text(value: Any) -> str:
+    return value[:TEXT_LIMIT] if isinstance(value, str) else ""
+
+
+def read_result(line: bytes) -> dict:
+    """One result line from the child, as a score with explanation, a skip reason or an error; raises if it is none."""
+    data = json.loads(line)
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    keys = set(data)
+    if keys == {"score", "explanation"}:
+        score = data["score"]
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            raise ValueError("score is not a number")
+        if not isinstance(data["explanation"], str):
+            raise ValueError("explanation is not text")
+        if not math.isfinite(score) or not 0 <= score <= 1:
+            return {"error": "the score is not a number from 0 to 1"}
+        return {"score": float(score), "explanation": _text(data["explanation"])}
+    if keys == {"skipReason"} and isinstance(data["skipReason"], str):
+        return {"skipReason": _text(data["skipReason"])}
+    if keys == {"error"} and isinstance(data["error"], str):
+        return {"error": _text(data["error"])}
+    raise ValueError("unknown result")
+
+
+def read_results(out: bytes, count: int) -> Outcome:
+    """The child's results: exactly one valid line for each item, or an error for the whole call."""
+    lines = out.split(b"\n")
+    if lines and lines[-1] == b"":
+        lines.pop()
+    else:
+        return Outcome(error="the code's answer was cut off")
+    if len(lines) != count:
+        return Outcome(error=f"the code gave {len(lines)} results for {count} items")
+    results = []
+    for line in lines:
+        if len(line) > LINE_LIMIT:
+            return Outcome(error="a result from the code was too long")
+        try:
+            results.append(read_result(line))
+        except (ValueError, RecursionError):
+            return Outcome(error="a result from the code could not be read")
+    return Outcome(results=results)
+
+
+def _setup_error(out: bytes) -> str:
+    try:
+        data = json.loads(out.split(b"\n", 1)[0])
+        return _text(data["setupError"]) if isinstance(data, dict) else ""
+    except (ValueError, KeyError, RecursionError):
+        return ""
+
+
+def _stopped(returncode: int) -> str:
+    if returncode == -signal.SIGXCPU:
+        return "the code used all its CPU time"
+    if returncode == -signal.SIGKILL:
+        return "the code was killed: it ran out of memory or CPU time"
+    if returncode < 0:
+        return f"the code was stopped by signal {signal.Signals(-returncode).name}"
+    return f"the code exited with status {returncode}"
+
+
+class Sandbox:
+    """Runs custom code as the sandbox user, locked down, one call at a time."""
+
+    def __init__(self, limits: Limits, uid: int = SANDBOX_UID, folder: str = SANDBOX_FOLDER):
+        self.limits = limits
+        self.uid = uid
+        self.folder = folder
+        self._limits_arg = json.dumps(dataclasses.asdict(limits))
+        # Why a cleanup failed; no more code runs once it is set.
+        self.broken = ""
+
+    def _start(self, args: List[str], code: str = CHILD_CODE, cwd: str = "") -> subprocess.Popen:
+        return subprocess.Popen(
+            [sys.executable, "-I", "-c", code, *args],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={},
+            cwd=cwd or self.folder,
+            user=self.uid,
+            group=self.uid,
+            extra_groups=[],
+            umask=0o077,
+            start_new_session=True,
+            close_fds=True,
+        )
+
+    def run(self, identifier: str, source: str, config: dict, level: str, items: List[Any]) -> Outcome:
+        """Runs the code on each item; the results come back in the items' order."""
+        job = pickle.dumps(
+            {"identifier": identifier, "source": source, "config": config, "level": level, "items": items},
+            protocol=pickle.HIGHEST_PROTOCOL,
+        )
+        if self.broken:
+            return Outcome(error=f"custom code is off: {self.broken}")
+        try:
+            child = self._start([self._limits_arg, "run"])
+        except (OSError, subprocess.SubprocessError) as e:
+            self.broken = self.clean()
+            return Outcome(error=f"the sandbox could not start: {type(e).__name__}")
+        try:
+            out, _, why = exchange(
+                child, job, min(len(items) * LINE_LIMIT + 1, ANSWER_LIMIT), PRINT_LIMIT, self.limits.wall_seconds
+            )
+        finally:
+            child.kill()
+            child.wait()
+            self.broken = self.clean()
+        if why:
+            return Outcome(error=why)
+        if child.returncode == LOCKDOWN_FAILED:
+            return Outcome(error="the sandbox lock-down could not be applied, so the code did not run")
+        if child.returncode == SETUP_FAILED:
+            return Outcome(error=f"the code could not be loaded: {_setup_error(out)}")
+        if child.returncode != 0:
+            return Outcome(error=_stopped(child.returncode))
+        if self.broken:
+            return Outcome(error=self.broken)
+        return read_results(out, len(items))
+
+    def processes(self) -> List[int]:
+        """Live processes of the sandbox user."""
+        found = []
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/status", encoding="utf-8", errors="replace") as f:
+                    fields = dict(line.split(":", 1) for line in f if ":" in line)
+            except OSError:
+                continue
+            if fields.get("State", "").split()[:1] == ["Z"]:
+                continue
+            if str(self.uid) in fields.get("Uid", "").split():
+                found.append(int(name))
+        return found
+
+    def clean(self) -> str:
+        """Kills every process of the sandbox user and empties the folder; says why it couldn't, or ''."""
+        why = ""
+        for _ in range(3):
+            try:
+                cleaner = self._start([self.folder], CLEAN_CODE, "/")
+                _, err, why = exchange(cleaner, b"", 1, 64 * 1024, 60)
+                cleaner.kill()
+                cleaner.wait()
+            except (OSError, subprocess.SubprocessError) as e:
+                why = f"the sandbox cleaner could not start: {type(e).__name__}"
+                continue
+            if not why and cleaner.returncode != 0:
+                why = "the sandbox cleaner failed: " + (err.decode("utf-8", "replace").strip().splitlines() or [""])[-1]
+            left = self.processes()
+            if left:
+                why = f"{len(left)} sandbox processes are still running"
+            elif not why:
+                why = self._left_files()
+            if not why:
+                return ""
+        return why
+
+    def _left_files(self) -> str:
+        try:
+            return "the sandbox folder is not empty" if os.listdir(self.folder) else ""
+        except OSError as e:
+            return f"the sandbox folder can't be read: {type(e).__name__}"
+
+    def check(self) -> str:
+        """Why custom code can't run here, or '' when the lock-down holds."""
+        try:
+            entry = pwd.getpwuid(self.uid)
+            others = [p.pw_name for p in pwd.getpwall() if p.pw_uid == self.uid and p.pw_name != entry.pw_name]
+            folder = os.stat(self.folder)
+        except (KeyError, OSError) as e:
+            return f"the sandbox user or folder is missing: {type(e).__name__}"
+        if others or os.getuid() == self.uid:
+            return "the sandbox user ID is used by another account or by the harness"
+        if folder.st_uid != self.uid or not os.path.ismount(self.folder):
+            return f"{self.folder} must be its own mount, owned by the sandbox user"
+        if self.processes():
+            return "processes of the sandbox user are already running"
+        try:
+            child = self._start([self._limits_arg, "check"])
+        except (OSError, subprocess.SubprocessError) as e:
+            return f"the harness can't start code as the sandbox user: {type(e).__name__}: {e}"
+        try:
+            out, err, why = exchange(child, b"", 64 * 1024, 64 * 1024, CHECK_SECONDS)
+        finally:
+            child.kill()
+            child.wait()
+            left = self.clean()
+        if why:
+            return f"the sandbox check failed: {why}"
+        if child.returncode == LOCKDOWN_FAILED:
+            return err.decode("utf-8", "replace").strip()[-300:] or "the sandbox lock-down could not be applied"
+        try:
+            writable = json.loads(out)["writable"] if child.returncode == 0 else None
+        except (ValueError, KeyError, TypeError):
+            writable = None
+        if writable is None:
+            return f"the sandbox check failed: {_stopped(child.returncode)}"
+        if writable:
+            return f"the sandbox user can write outside its folder: {', '.join(map(str, writable))[:300]}"
+        return left
+
+
+def exchange(
+    child: subprocess.Popen, data: bytes, out_limit: int, err_limit: int, seconds: float
+) -> Tuple[bytes, bytes, str]:
+    """Writes data to the child and reads what it prints, within limits; gives stdout, stderr's tail and why it stopped."""
+    assert child.stdin and child.stdout and child.stderr
+    deadline = time.monotonic() + seconds
+    out = bytearray()
+    err = bytearray()
+    err_total = 0
+    pending = memoryview(data)
+    selector = selectors.DefaultSelector()
+    for pipe in (child.stdin, child.stdout, child.stderr):
+        os.set_blocking(pipe.fileno(), False)
+    if pending:
+        selector.register(child.stdin, selectors.EVENT_WRITE)
+    else:
+        child.stdin.close()
+    selector.register(child.stdout, selectors.EVENT_READ)
+    selector.register(child.stderr, selectors.EVENT_READ)
+    exited_at: Optional[float] = None
+    try:
+        while selector.get_map():
+            now = time.monotonic()
+            if now >= deadline:
+                return bytes(out), bytes(err), f"the code ran longer than {seconds:g} s"
+            if exited_at is None and child.poll() is not None:
+                exited_at = now
+            if exited_at is not None and now - exited_at > 1:
+                break
+            for key, _ in selector.select(min(deadline - now, 0.2)):
+                stream: Any = key.fileobj
+                if stream is child.stdin:
+                    try:
+                        sent = os.write(child.stdin.fileno(), pending[:65536])
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        sent = len(pending)
+                    pending = pending[sent:]
+                    if not pending:
+                        selector.unregister(child.stdin)
+                        child.stdin.close()
+                    continue
+                try:
+                    chunk = os.read(stream.fileno(), 65536)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    selector.unregister(stream)
+                elif stream is child.stdout:
+                    out += chunk
+                    if len(out) > out_limit:
+                        return bytes(out), bytes(err), "the code's answer was too long"
+                else:
+                    err_total += len(chunk)
+                    err = (err + chunk)[-4096:]
+                    if err_total > err_limit:
+                        return bytes(out), bytes(err), f"the code printed more than {err_limit >> 10} KiB"
+        if exited_at is None:
+            child.wait(max(deadline - time.monotonic(), 0))
+    except subprocess.TimeoutExpired:
+        return bytes(out), bytes(err), f"the code ran longer than {seconds:g} s"
+    finally:
+        selector.close()
+        if not child.stdin.closed:
+            child.stdin.close()
+    return bytes(out), bytes(err), ""
