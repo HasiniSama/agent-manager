@@ -922,6 +922,44 @@ func TestRunRefusesAHugeRow(t *testing.T) {
 	}
 }
 
+// Spans stored twice, as a retried export leaves them, are sent once, so an
+// honest answer stays within the batch's bound.
+func TestRunSendsASpanStoredTwiceOnce(t *testing.T) {
+	f, s, _ := newFakeCore(t)
+	traces := memory.New()
+	lease := testRunLease()
+	lease.Evaluators = lease.Evaluators[1:]
+	for i := range DefaultRunnerBatchTraces {
+		id := fmt.Sprintf("t%02d", i)
+		start := runStart.Add(time.Duration(i) * time.Second)
+		var spans []store.SpanDetails
+		for k := range 5 {
+			sp := store.SpanDetails{
+				SpanID: fmt.Sprintf("llm-%s-%d", id, k), SpanName: "chat gpt-4o-mini", StartTime: start, EndTime: start.Add(time.Second),
+				Attributes: map[string]any{"gen_ai.request.model": "gpt-4o-mini"},
+			}
+			spans = append(spans, sp, sp)
+		}
+		traces.Add(botScope, store.Trace{TraceID: id, StartTime: start}, spans...)
+	}
+	q := newRunQueue(f, lease)
+	runner := newFakeRunner(t)
+	w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
+	if !w.once(context.Background()) {
+		t.Fatal("the run was not reported")
+	}
+	if rep := onlyReport(t, q); rep.State != obsproto.RunSuccess || rep.Error != "" {
+		t.Errorf("report = %+v, want success", rep)
+	}
+	sent := 0
+	for _, tr := range runner.sent()[0].Traces {
+		sent += len(tr.Spans)
+	}
+	if n := len(runScores(t, traces, "run-1")); sent != 100 || n != 100 {
+		t.Errorf("sent %d spans and stored %d scores, want 100 and 100", sent, n)
+	}
+}
+
 // A runner that answers 500 fails that batch only, with no retry, and the run goes on.
 func TestRunGoesOnWhenTheRunnerFailsABatch(t *testing.T) {
 	f, s, _ := newFakeCore(t)

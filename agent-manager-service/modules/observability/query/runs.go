@@ -529,6 +529,10 @@ func (w *RunWorker) chunk(ctx context.Context, lease obsproto.RunLease, s store.
 		full := FullTrace{TraceOverview: overview(tr), Spans: []Span{}}
 		if p := pages[tr.TraceID]; p != nil {
 			for _, sp := range p.Spans {
+				// A span stored twice, as by a retried export, is sent and scored once.
+				if sent.spans[sp.SpanID] {
+					continue
+				}
 				full.Spans = append(full.Spans, toSpan(tr.TraceID, store.SpanDetails(sp)))
 				sent.spans[sp.SpanID] = true
 			}
