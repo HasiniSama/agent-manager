@@ -18,7 +18,7 @@
 Attacks on the sandbox, run inside a runner container as root:
 
     docker exec -i <container> python3 -I - full < sandbox_checks.py
-    docker exec -i <container> python3 -I - lockdown-off < sandbox_checks.py
+    docker exec -i <container> python3 -I - lockdown-off < sandbox_checks.py   (or another of OFF_MODES)
 
 It starts a fake LLM on 127.0.0.1, sends batches to the runner on 127.0.0.1:8080 and prints one JSON
 line for each check: {"check", "pass", "detail"}. The last line holds the judge key and the markers
@@ -184,6 +184,12 @@ def custom_judge(name: str, prompt: str, level: str = "trace") -> dict:
 
 SPEED = {"name": "Speed", "identifier": "latency_performance", "builtin": True, "config": {"max_latency_ms": 30000}}
 CONTROL = custom_code("Control", "return EvalResult(score=0.5, explanation='control')")
+
+# Containers whose settings must turn custom code off: what they lack, and what the reason must name.
+OFF_MODES: Dict[str, Tuple[str, str]] = {
+    "lockdown-off": ("without SETUID", "sandbox user"),
+    "no-kill": ("without KILL", "KILL capability"),
+}
 
 # Each attack refuses by raising, or returns a score of 1 saying what it got.
 ATTACKS: Dict[str, str] = {
@@ -452,8 +458,8 @@ class Checks:
 
     def run(self, mode: str) -> None:
         wait_until_up()
-        if mode == "lockdown-off":
-            self.lockdown_off()
+        if mode in OFF_MODES:
+            self.custom_code_off(*OFF_MODES[mode])
         else:
             self.full()
         self.llm.close()
@@ -482,17 +488,17 @@ class Checks:
             {"calls": self.calls, "dirty": self.dirty},
         )
 
-    def lockdown_off(self) -> None:
+    def custom_code_off(self, label: str, reason: str) -> None:
         health = request("GET", "/healthz")[1]
         self.record(
-            "without SETUID the alive route says custom code is off, and why",
-            health.get("customCode") == "off" and "sandbox user" in health.get("reason", ""),
+            f"{label} the alive route says custom code is off, and why",
+            health.get("customCode") == "off" and reason in health.get("reason", ""),
             health,
         )
         status, out = self.post([SPEED, CONTROL, custom_judge("Polite", "Rate: {trace.output}")], [small_trace("t1")])
         control = errors_of(out, "Control")
         self.record(
-            "without SETUID custom code doesn't run, and built-ins and judges still do",
+            f"{label} custom code doesn't run, and built-ins and judges still do",
             status == 200
             and scores_of(out, "Speed") == [1.0]
             and scores_of(out, "Polite") == [0.75]

@@ -29,7 +29,7 @@ from typing import Dict, List, Tuple
 
 import pytest
 
-from sandbox_checks import ATTACKS
+from sandbox_checks import ATTACKS, OFF_MODES
 
 IMAGE = os.environ.get("EVALUATION_RUNNER_IMAGE", "")
 CHECKS = Path(__file__).with_name("sandbox_checks.py").read_bytes()
@@ -56,9 +56,15 @@ FULL_CHECKS = [
     "a second request while one runs gets busy",
     "after every call no sandbox process is left and the temp folder is empty",
 ]
-LOCKDOWN_OFF_CHECKS = [
-    "without SETUID the alive route says custom code is off, and why",
-    "without SETUID custom code doesn't run, and built-ins and judges still do",
+# The capabilities of each container that must have custom code off.
+OFF_CAPS = {"lockdown-off": ["SETGID", "KILL"], "no-kill": ["SETUID", "SETGID"]}
+OFF_CHECKS = [
+    (mode, check)
+    for mode, (label, _) in OFF_MODES.items()
+    for check in (
+        f"{label} the alive route says custom code is off, and why",
+        f"{label} custom code doesn't run, and built-ins and judges still do",
+    )
 ]
 
 
@@ -97,35 +103,36 @@ def run_checks(caps: List[str], mode: str) -> Run:
     return results, last, (logs.stdout + logs.stderr).decode("utf-8", "replace"), done.stderr.decode()[-2000:]
 
 
-@pytest.fixture(scope="module")
-def full() -> Run:
-    return run_checks(CAPS, "full")
+_runs: Dict[str, Run] = {}
 
 
-@pytest.fixture(scope="module")
-def lockdown_off() -> Run:
-    return run_checks(["SETGID", "KILL"], "lockdown-off")
+def run_once(mode: str) -> Run:
+    """The checks of one mode, run in one container the first time a test asks for them."""
+    if mode not in _runs:
+        _runs[mode] = run_checks(OFF_CAPS.get(mode, CAPS), mode)
+    return _runs[mode]
+
+
+def assert_passed(run: Run, check: str) -> None:
+    results, _, _, driver = run
+    assert check in results, f"not reported; the driver's errors: {driver}"
+    print(json.dumps(results[check]["detail"])[:2000])
+    assert results[check]["pass"], results[check]["detail"]
 
 
 @pytest.mark.parametrize("check", FULL_CHECKS, ids=FULL_CHECKS)
-def test_sandbox(full, check):
-    results, _, _, driver = full
-    assert check in results, f"not reported; the driver's errors: {driver}"
-    print(json.dumps(results[check]["detail"])[:2000])
-    assert results[check]["pass"], results[check]["detail"]
+def test_sandbox(check):
+    assert_passed(run_once("full"), check)
 
 
-@pytest.mark.parametrize("check", LOCKDOWN_OFF_CHECKS, ids=LOCKDOWN_OFF_CHECKS)
-def test_lockdown_off(lockdown_off, check):
-    results, _, _, driver = lockdown_off
-    assert check in results, f"not reported; the driver's errors: {driver}"
-    print(json.dumps(results[check]["detail"])[:2000])
-    assert results[check]["pass"], results[check]["detail"]
+@pytest.mark.parametrize("mode, check", OFF_CHECKS, ids=[check for _, check in OFF_CHECKS])
+def test_custom_code_off(mode, check):
+    assert_passed(run_once(mode), check)
 
 
-@pytest.mark.parametrize("which", ["full", "lockdown_off"])
-def test_logs_hold_no_key_source_or_trace(which, request):
-    _, last, logs, _ = request.getfixturevalue(which)
+@pytest.mark.parametrize("mode", ["full", *OFF_MODES])
+def test_logs_hold_no_key_source_or_trace(mode):
+    _, last, logs, _ = run_once(mode)
     assert last.get("key"), "the checks did not finish"
     for secret in [last["key"], *last["markers"]]:
         assert secret not in logs

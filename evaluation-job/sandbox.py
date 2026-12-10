@@ -296,6 +296,21 @@ class Sandbox:
         except OSError as e:
             return f"the sandbox folder can't be read: {type(e).__name__}"
 
+    def _can_kill(self) -> str:
+        """Starts a process as the sandbox user and kills it as after a call; says why that failed, or ''."""
+        try:
+            waiter = self._start([], "import sys; sys.stdin.read()", "/")
+        except (OSError, subprocess.SubprocessError) as e:
+            return f"the harness can't start code as the sandbox user: {type(e).__name__}: {e}"
+        why = self.stop_processes()
+        try:
+            waiter.communicate(timeout=CHECK_SECONDS)
+        except subprocess.TimeoutExpired:
+            return why or "a sandbox process outlived the kill check"
+        if not why and waiter.returncode != -signal.SIGKILL:
+            why = "the harness could not kill a sandbox process"
+        return why
+
     def check(self) -> str:
         """Why custom code can't run here, or '' when the lock-down holds."""
         try:
@@ -310,6 +325,9 @@ class Sandbox:
             return f"{self.folder} must be its own mount, owned by the sandbox user"
         if self.processes():
             return "processes of the sandbox user are already running"
+        why = self._can_kill()
+        if why:
+            return why
         try:
             child = self._start([self._limits_arg, "check"])
         except (OSError, subprocess.SubprocessError) as e:

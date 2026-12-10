@@ -141,6 +141,15 @@ def test_a_child_that_fails_is_one_error(code, error):
     assert outcome.results is None and error in outcome.error
 
 
+def test_results_are_read_when_the_harness_may_not_kill_the_child(monkeypatch):
+    def refused(child):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(subprocess.Popen, "kill", refused)
+    box = LocalSandbox("import sys; sys.stdout.write('" + OK.decode().strip() + "\\n')")
+    assert box.run("x", "", {}, "trace", [1]) == Outcome(results=[{"score": 0.5, "explanation": "fine"}])
+
+
 def test_a_failed_cleanup_stops_custom_code():
     box = LocalSandbox("import sys; sys.stdout.write('" + OK.decode().strip() + "\\n')")
     box.clean = lambda: "2 sandbox processes are still running"  # type: ignore[method-assign]
