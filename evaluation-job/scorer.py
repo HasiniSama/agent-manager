@@ -348,7 +348,7 @@ class Scorer:
             batch.error(spec, f"the evaluator could not be set up: {type(e).__name__}: {e}")
             return
         if isinstance(instance, LLMAsJudgeEvaluator):
-            instance._gateway_kwargs = self.judge_call(instance.max_retries + 1)  # type: ignore[method-assign]
+            instance._gateway_kwargs = self.judge_call(instance.max_retries + 1)  # type: ignore[assignment]
         for trace_id, trace in traces:
             if isinstance(trace, str):
                 batch.add(spec, level, trace_id, None, {"error": trace})
