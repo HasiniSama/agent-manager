@@ -26,6 +26,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -801,6 +802,47 @@ func TestRunReportsWhatFailed(t *testing.T) {
 
 // TestRunRefusesBadAnswers: an answer that is not the expected JSON, or is
 // over the size limit, fails its batch only.
+// A lying runner's answer of almost 30 MiB of tiny rows fails its batch at
+// the batch's row bound, quickly and in little memory.
+func TestRunReadsAHugeAnswerInLittleMemory(t *testing.T) {
+	for name, row := range map[string]string{"numbers": "1", "objects": "{}"} {
+		t.Run(name, func(t *testing.T) {
+			f, s, _ := newFakeCore(t)
+			traces := memory.New()
+			for i := range DefaultRunnerBatchTraces {
+				addRunTrace(traces, botScope, fmt.Sprintf("t%02d", i), runStart.Add(time.Duration(i)*time.Second))
+			}
+			q := newRunQueue(f, testRunLease())
+			var b bytes.Buffer
+			b.WriteString(`{"scores":[` + row)
+			for b.Len() < 30<<20 {
+				b.WriteString("," + row)
+			}
+			b.WriteString(`],"errors":[]}`)
+			body := b.Bytes()
+			runner := newFakeRunner(t)
+			runner.answer = func(_ int, _ batchSent, w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }
+			w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			start := time.Now()
+			if !w.once(context.Background()) {
+				t.Fatal("the run was not reported")
+			}
+			took := time.Since(start)
+			runtime.ReadMemStats(&after)
+			rep := onlyReport(t, q)
+			if rep.State != obsproto.RunFailed || !strings.Contains(rep.Error, "had more results than the batch can have") {
+				t.Errorf("report = %+v, want failed for too many results", rep)
+			}
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 256<<20 || took > 5*time.Second {
+				t.Errorf("reading the answer allocated %d MiB in %s, want under 256 MiB and 5 s", alloc>>20, took)
+			}
+		})
+	}
+}
+
 // A runner that answers 500 fails that batch only, with no retry, and the run goes on.
 func TestRunGoesOnWhenTheRunnerFailsABatch(t *testing.T) {
 	f, s, _ := newFakeCore(t)
@@ -866,6 +908,10 @@ func TestRunRefusesBadAnswers(t *testing.T) {
 		"not JSON":        []byte(`{"scores":[`),
 		"scores a number": []byte(`{"scores":5,"errors":[]}`),
 		"too large":       append(append([]byte(`{"scores":[],"errors":[],"pad":"`), bytes.Repeat([]byte("x"), maxRunnerAnswer)...), `"}`...),
+		"null":            []byte(`null`),
+		"trailing data":   []byte(`{"scores":[],"errors":[]} {}`),
+		// One trace with two spans and two evaluators has at most 2 × (1 + 2 + 1) rows.
+		"too many rows": []byte(`{"scores":[{},{},{},{},{},{},{},{},{}],"errors":[]}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, s, _ := newFakeCore(t)

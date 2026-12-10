@@ -66,8 +66,10 @@ const (
 	maxRunError = 1000
 	// maxLoggedError caps an evaluator's error in the log.
 	maxLoggedError = 500
-	// maxRunnerAnswer caps a runner answer.
+	// maxRunnerAnswer caps any runner answer; a batch's own cap is its rows times maxRunnerRow.
 	maxRunnerAnswer = 32 << 20
+	// maxRunnerRow is the most one result row can take: two texts of 10,000 characters, \u-escaped.
+	maxRunnerRow = 256 << 10
 	// busyWait is the wait after a busy answer without Retry-After; maxBusyWait caps any.
 	busyWait    = 5 * time.Second
 	maxBusyWait = 30 * time.Second
@@ -428,10 +430,10 @@ type runnerJudge struct {
 	APIKey  string `json:"apiKey"`
 }
 
-// runnerAnswer is a 200 answer; each row is read on its own, so one bad row fails only itself.
+// runnerAnswer is a 200 answer's rows; each is read on its own, so one bad row fails only itself.
 type runnerAnswer struct {
-	Scores []json.RawMessage `json:"scores"`
-	Errors []json.RawMessage `json:"errors"`
+	Scores []json.RawMessage
+	Errors []json.RawMessage
 }
 
 // runnerRow is one score, skip or error the runner gave.
@@ -564,7 +566,13 @@ func (w *RunWorker) batch(ctx context.Context, lease obsproto.RunLease, s store.
 	if err != nil {
 		return err
 	}
-	ans, err := w.send(ctx, body, log)
+	spans := 0
+	for _, g := range group {
+		spans += len(g.spans)
+	}
+	// An honest answer has at most a row for each trace and span per evaluator, and one error per evaluator.
+	maxRows := len(lease.Evaluators) * (len(group) + spans + 1)
+	ans, err := w.send(ctx, body, maxRows, log)
 	var be batchError
 	isBatchErr := errors.As(err, &be)
 	if err != nil && !isBatchErr && !errors.Is(err, errRunnerDown) {
@@ -613,10 +621,10 @@ func (w *RunWorker) batch(ctx context.Context, lease obsproto.RunLease, s store.
 // busy, retries one that doesn't answer (or answers 502 or 404) downWaits
 // times and then gives errRunnerDown; an answer that fails only this batch,
 // a 500 among them, is a batchError.
-func (w *RunWorker) send(ctx context.Context, body []byte, log *slog.Logger) (*runnerAnswer, error) {
+func (w *RunWorker) send(ctx context.Context, body []byte, rows int, log *slog.Logger) (*runnerAnswer, error) {
 	downs, busy := 0, false
 	for {
-		status, retryAfter, ans, err := w.post(ctx, body)
+		status, retryAfter, ans, err := w.post(ctx, body, rows)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -655,8 +663,9 @@ func (w *RunWorker) send(ctx context.Context, body []byte, log *slog.Logger) (*r
 	}
 }
 
-// post sends a batch body once: the status, a busy answer's wait, and a 200 answer read with its size limit.
-func (w *RunWorker) post(ctx context.Context, body []byte) (int, time.Duration, *runnerAnswer, error) {
+// post sends a batch body once: the status, a busy answer's wait, and a 200
+// answer of at most rows rows, read under rows times maxRunnerRow bytes.
+func (w *RunWorker) post(ctx context.Context, body []byte, rows int) (int, time.Duration, *runnerAnswer, error) {
 	rctx, cancel := context.WithTimeout(ctx, w.cfg.Timeout)
 	defer cancel()
 	timedOut := func() bool { return ctx.Err() == nil && rctx.Err() != nil }
@@ -677,20 +686,79 @@ func (w *RunWorker) post(ctx context.Context, body []byte) (int, time.Duration, 
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return resp.StatusCode, retryAfter(resp.Header.Get("Retry-After")), nil, nil
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxRunnerAnswer+1))
+	limit := min(maxRunnerAnswer, rows*maxRunnerRow)
+	b, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	switch {
 	case err != nil && timedOut():
 		return 0, 0, nil, batchError{fmt.Sprintf("the runner didn't answer a batch within %s", w.cfg.Timeout)}
 	case err != nil:
 		return 0, 0, nil, batchError{"the runner's answer to a batch could not be read"}
-	case len(b) > maxRunnerAnswer:
-		return 0, 0, nil, batchError{"the runner's answer to a batch was over 32 MiB"}
+	case len(b) > limit:
+		return 0, 0, nil, batchError{"the runner's answer to a batch was larger than the batch's results can be"}
 	}
-	var ans runnerAnswer
-	if err := json.Unmarshal(quoteNonFinite(b), &ans); err != nil {
-		return 0, 0, nil, batchError{"the runner's answer to a batch was not the expected JSON"}
+	ans, err := readAnswer(quoteNonFinite(b), rows)
+	if err != nil {
+		return 0, 0, nil, err
 	}
-	return http.StatusOK, 0, &ans, nil
+	return http.StatusOK, 0, ans, nil
+}
+
+// readAnswer reads a 200 answer, {"scores":[...],"errors":[...]}, a row at a
+// time, and fails the batch as soon as it has more than rows rows.
+func readAnswer(b []byte, rows int) (*runnerAnswer, error) {
+	bad := batchError{"the runner's answer to a batch was not the expected JSON"}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, bad
+	}
+	ans, n := &runnerAnswer{}, 0
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, bad
+		}
+		var list *[]json.RawMessage
+		switch tok {
+		case "scores":
+			list = &ans.Scores
+		case "errors":
+			list = &ans.Errors
+		default:
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return nil, bad
+			}
+			continue
+		}
+		switch tok, err := dec.Token(); {
+		case err != nil:
+			return nil, bad
+		case tok == nil:
+			continue
+		case tok != json.Delim('['):
+			return nil, bad
+		}
+		for dec.More() {
+			if n++; n > rows {
+				return nil, batchError{"the runner's answer to a batch had more results than the batch can have"}
+			}
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return nil, bad
+			}
+			*list = append(*list, raw)
+		}
+		if _, err := dec.Token(); err != nil {
+			return nil, bad
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, bad
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, bad
+	}
+	return ans, nil
 }
 
 // retryAfter is a busy answer's wait in seconds: 1 to 30, or busyWait when not given.
