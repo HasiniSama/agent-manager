@@ -39,13 +39,29 @@ const (
 	// minRetry and maxRetry bound the wait after a failed heartbeat.
 	minRetry = 2 * time.Second
 	maxRetry = time.Minute
-	// maxResponseBytes caps a body read from the core.
-	maxResponseBytes = 64 << 10
+	// maxResponseBytes caps a body read from the core; a run lease carries custom evaluators' source.
+	maxResponseBytes = 8 << 20
 )
 
 // errStandBy is a call the core refused because the session has no live
 // token, the module is disabled, or the token was refused.
 var errStandBy = errors.New("standing by: the core refused the call")
+
+// callError is a core answer outside 2xx other than 401.
+type callError struct {
+	endpoint string
+	status   int
+}
+
+func (e *callError) Error() string {
+	return fmt.Sprintf("the core answered %s with %d", e.endpoint, e.status)
+}
+
+// conflicted reports whether err is the core's 409: a lease the caller no longer holds.
+func conflicted(err error) bool {
+	var ce *callError
+	return errors.As(err, &ce) && ce.status == http.StatusConflict
+}
 
 // Session keeps observability-query registered with the core: it heartbeats
 // with its credential and keeps the short-lived token and the endpoint URLs
@@ -167,7 +183,7 @@ func (s *Session) Call(ctx context.Context, endpoint string, in, out any) error 
 		s.standBy()
 		return errStandBy
 	case status/100 != 2:
-		return fmt.Errorf("the core answered %s with %d", endpoint, status)
+		return &callError{endpoint: endpoint, status: status}
 	}
 	return nil
 }
