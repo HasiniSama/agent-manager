@@ -610,8 +610,9 @@ func (w *RunWorker) batch(ctx context.Context, lease obsproto.RunLease, s store.
 }
 
 // send posts one batch and reads the answer. It waits while the runner is
-// busy, retries one that doesn't answer downWaits times and then gives
-// errRunnerDown; an answer that fails only this batch is a batchError.
+// busy, retries one that doesn't answer (or answers 502 or 404) downWaits
+// times and then gives errRunnerDown; an answer that fails only this batch,
+// a 500 among them, is a batchError.
 func (w *RunWorker) send(ctx context.Context, body []byte, log *slog.Logger) (*runnerAnswer, error) {
 	downs, busy := 0, false
 	for {
@@ -638,6 +639,8 @@ func (w *RunWorker) send(ctx context.Context, body []byte, log *slog.Logger) (*r
 			return nil, batchError{"a batch was too large for the runner"}
 		case err == nil && status == http.StatusGatewayTimeout:
 			return nil, batchError{"the runner ran out of time on a batch"}
+		case err == nil && status == http.StatusInternalServerError:
+			return nil, batchError{"the runner could not score a batch"}
 		default:
 			if downs >= len(w.downWaits) {
 				log.Warn("observability-query: the evaluation runner didn't answer", "status", status, "error", err)

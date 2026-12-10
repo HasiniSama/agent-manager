@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -800,6 +801,66 @@ func TestRunReportsWhatFailed(t *testing.T) {
 
 // TestRunRefusesBadAnswers: an answer that is not the expected JSON, or is
 // over the size limit, fails its batch only.
+// A runner that answers 500 fails that batch only, with no retry, and the run goes on.
+func TestRunGoesOnWhenTheRunnerFailsABatch(t *testing.T) {
+	f, s, _ := newFakeCore(t)
+	traces := memory.New()
+	for i := range 2 {
+		addRunTrace(traces, botScope, fmt.Sprintf("t%d", i), runStart.Add(time.Duration(i)*time.Minute))
+	}
+	q := newRunQueue(f, testRunLease())
+	runner := newFakeRunner(t)
+	runner.answer = func(n int, b batchSent, w http.ResponseWriter, _ *http.Request) {
+		if n == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":"the batch could not be scored"}`))
+			return
+		}
+		writeAnswer(w, honest(b), nil)
+	}
+	w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
+	w.cfg.BatchTraces = 1
+	if !w.once(context.Background()) {
+		t.Fatal("the run was not reported")
+	}
+	rep := onlyReport(t, q)
+	if rep.State != obsproto.RunSuccess || !strings.Contains(rep.Error, "1 of 2 batches failed (the runner could not score a batch)") {
+		t.Errorf("report = %+v, want success saying one batch could not be scored", rep)
+	}
+	want := map[string]string{"helpful": "total=2 skipped=0 failed=1 mean=0.80", "llm-cost": "total=2 skipped=0 failed=1 mean=0.40"}
+	if got := totalsOf(rep); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("totals = %v, want %v", got, want)
+	}
+	if n := len(runner.sent()); n != 2 {
+		t.Errorf("the runner got %d batches, want 2: a 500 is not retried", n)
+	}
+}
+
+// A runner that answers 502 or 404 is down, as one that doesn't answer is.
+func TestRunWhenTheRunnerAnswersDown(t *testing.T) {
+	for _, status := range []int{http.StatusBadGateway, http.StatusNotFound} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			f, s, _ := newFakeCore(t)
+			traces := memory.New()
+			addRunTrace(traces, botScope, "t1", runStart)
+			q := newRunQueue(f, testRunLease())
+			q.runs[0].attempts = obsproto.MaxRunAttempts - 1
+			runner := newFakeRunner(t)
+			runner.answer = func(_ int, _ batchSent, w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }
+			w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
+			if !w.once(context.Background()) {
+				t.Fatal("the last attempt was not reported")
+			}
+			if rep := onlyReport(t, q); rep.State != obsproto.RunFailed || !strings.Contains(rep.Error, "the evaluation runner could not be reached") {
+				t.Errorf("report = %+v, want failed: the runner could not be reached", rep)
+			}
+			if n := len(runner.sent()); n != 3 {
+				t.Errorf("the runner got %d tries, want 3", n)
+			}
+		})
+	}
+}
+
 func TestRunRefusesBadAnswers(t *testing.T) {
 	for name, body := range map[string][]byte{
 		"not JSON":        []byte(`{"scores":[`),
