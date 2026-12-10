@@ -28,6 +28,7 @@ import { Workflow } from "@wso2/oxygen-ui-icons-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SpanDetailsPanel } from "./SpanDetailsPanel";
 import { SpanDetailsPanelSkeleton } from "./spanDetails/SpanDetailsPanelSkeleton";
+import { TraceScores } from "./TraceScores";
 
 function TraceDetailsSkeleton() {
   return (
@@ -73,6 +74,8 @@ interface TraceDetailsProps {
   environment: string;
   startTime: string;
   endTime: string;
+  // Reads and shows the trace's scores; needs the permission to read them.
+  includeScores?: boolean;
 }
 export function TraceDetails({
   traceId,
@@ -82,6 +85,7 @@ export function TraceDetails({
   environment,
   startTime,
   endTime,
+  includeScores = false,
 }: TraceDetailsProps) {
   const {
     data: traceDetails,
@@ -95,6 +99,7 @@ export function TraceDetails({
     traceId,
     startTime,
     endTime,
+    includeScores,
   );
 
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
@@ -218,7 +223,8 @@ export function TraceDetails({
           )}
         </Box>
         <Divider orientation="vertical" flexItem />
-        <Box sx={{ width: "55%" }}>
+        <Box sx={{ width: "55%" }} overflow="auto">
+          <TraceScores scores={traceDetails?.scores} spanId={selectedSpanId} />
           {showSpanDetailSkeleton ? (
             <SpanDetailsPanelSkeleton />
           ) : isSpanDetailError ? (
