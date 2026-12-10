@@ -50,7 +50,7 @@ FULL_CHECKS = [
     "the judge key isn't in the sandbox's environment, arguments, files or memory",
     "judge prompts with code, {0.__class__} or an unknown field are refused, and nothing runs",
     "trace content that says to give a score of 1 reaches the judge fenced as untrusted",
-    "unicode tricks in an explanation come back as plain text",
+    "zero-width, bidi, separator, tag and filler characters in an explanation are dropped",
     "custom code can import numpy and pandas within the 512 MB limit",
     "a second request while one runs gets busy",
     "after every call no sandbox process is left and the temp folder is empty",

@@ -29,6 +29,7 @@ import os
 import sys
 import threading
 import time
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Tuple
@@ -47,11 +48,18 @@ TEXT_LIMIT = 10_000
 HEADER_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-")
 _PENDING = "\x00pending:"
 
-# Characters dropped from text the runner returns: controls, and marks that reorder or hide text.
-_HIDDEN = dict.fromkeys(
-    [*range(0, 9), 11, 12, *range(14, 32), *range(0x7F, 0xA0), 0x061C, 0x200E, 0x200F]
-    + [*range(0x202A, 0x202F), *range(0x2066, 0x206A)]
-)
+# Characters dropped from returned text: controls, invisible format marks (zero-width, bidi, tags), line separators.
+_HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+# Hangul fillers look like blanks but are letters.
+_FILLERS = frozenset("\u115f\u1160\u3164\uffa0")
+
+
+def _shown(c: str) -> bool:
+    """Whether a character stays in text the runner returns: tab, newline and anything visible."""
+    if c in "\t\n\r":
+        return True
+    hidden = unicodedata.category(c) in _HIDDEN_CATEGORIES or c in _FILLERS or "\U000e0000" <= c <= "\U000e007f"
+    return not hidden
 
 
 class BadRequest(ValueError):
@@ -92,7 +100,7 @@ class Batch:
     def text(self, value: Any) -> str:
         """Text as the runner returns it: valid UTF-8, no hidden marks, no judge key, cut to the limit."""
         text = "" if value is None else str(value)
-        text = text.encode("utf-8", "replace").decode("utf-8").translate(_HIDDEN)
+        text = "".join(filter(_shown, text.encode("utf-8", "replace").decode("utf-8")))
         if self.key:
             text = text.replace(self.key, "[judge key]")
         return text[:TEXT_LIMIT]
