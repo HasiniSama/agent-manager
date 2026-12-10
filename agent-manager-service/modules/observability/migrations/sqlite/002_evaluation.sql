@@ -138,9 +138,9 @@ CREATE TABLE mod_observability_locks (
 INSERT INTO mod_observability_locks (name) VALUES ('scheduler');
 
 CREATE TABLE mod_observability_runner_reports (
-    instance TEXT NOT NULL,
     org_id TEXT NOT NULL,
+    instance TEXT NOT NULL,
     runner TEXT NOT NULL,
     reported_at TIMESTAMP NOT NULL,
-    CONSTRAINT pk_mod_observability_runner_reports PRIMARY KEY (instance)
+    CONSTRAINT pk_mod_observability_runner_reports PRIMARY KEY (org_id, instance)
 );

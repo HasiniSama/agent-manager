@@ -153,6 +153,28 @@ func TestRunnerStateIsTheOrgs(t *testing.T) {
 	assert.Equal(t, RunnerUnknown, state("org-b"))
 }
 
+// TestRunnerStateOfSameNamedInstances: an instance of one organization named
+// like another organization's keeps its own row and leaves the other's state.
+func TestRunnerStateOfSameNamedInstances(t *testing.T) {
+	db := queueDB(t)
+	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler)}
+	put := func(org, runner string) {
+		t.Helper()
+		require.Equal(t, http.StatusNoContent, reportFor(h, QueryWorkload, "observability-query", org, obsproto.Report{Store: "clickhouse", Runner: runner}))
+	}
+	put("org-a", obsproto.RunnerConnected)
+	put("org-b", "")
+	put("org-b", obsproto.RunnerUnreachable)
+	for org, want := range map[string]string{"org-a": RunnerConnected, "org-b": RunnerUnreachable} {
+		s, err := runnerState(db, org, time.Now().UTC())
+		require.NoError(t, err)
+		assert.Equal(t, want, s, org)
+	}
+	var n int64
+	require.NoError(t, db.Model(&runnerReport{}).Count(&n).Error)
+	assert.EqualValues(t, 2, n, "one row per organization's instance")
+}
+
 func TestHealthShowsTheNewestReport(t *testing.T) {
 	db := queueDB(t)
 	h := reports{db: func() *gorm.DB { return db }, log: slog.New(slog.DiscardHandler)}

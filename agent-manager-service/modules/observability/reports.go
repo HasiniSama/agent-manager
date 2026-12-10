@@ -81,11 +81,11 @@ type healthReport struct {
 func (healthReport) TableName() string { return "mod_observability_reports" }
 
 // runnerReport is what observability-query's last report said of the
-// evaluation runner, one row per instance, with the organization the
-// instance serves (empty for every organization).
+// evaluation runner, one row per instance of the organization it serves
+// (empty for every organization).
 type runnerReport struct {
+	OrgID      string    `gorm:"column:org_id;primaryKey"`
 	Instance   string    `gorm:"column:instance;primaryKey"`
-	OrgID      string    `gorm:"column:org_id"`
 	Runner     string    `gorm:"column:runner"`
 	ReportedAt time.Time `gorm:"column:reported_at"`
 }
@@ -147,9 +147,8 @@ func (h reports) report(w http.ResponseWriter, r *http.Request) {
 	})
 	if err == nil {
 		_, err = dbx.Upsert(db, &runner, func(db *gorm.DB) error {
-			return db.Model(&runnerReport{}).Where("instance = ?", runner.Instance).Updates(map[string]any{
-				"org_id": runner.OrgID, "runner": runner.Runner, "reported_at": runner.ReportedAt,
-			}).Error
+			return db.Model(&runnerReport{}).Where("org_id = ? AND instance = ?", runner.OrgID, runner.Instance).
+				Updates(map[string]any{"runner": runner.Runner, "reported_at": runner.ReportedAt}).Error
 		})
 	}
 	if err != nil {
