@@ -244,7 +244,7 @@ func (w *RunWorker) work(ctx context.Context, lease obsproto.RunLease, asked tim
 		case ctx.Err() != nil:
 			err = context.Canceled
 		case context.Cause(runCtx) != nil:
-			err = errLeaseLost
+			err = context.Cause(runCtx)
 		default:
 			err = errRunDeadline
 		}
@@ -257,6 +257,9 @@ func (w *RunWorker) work(ctx context.Context, lease obsproto.RunLease, asked tim
 		return false
 	case errors.Is(err, errLeaseLost):
 		log.Warn("observability-query: a run's lease was lost; the run is left to the core")
+		return false
+	case errors.Is(err, errStandBy):
+		log.Warn("observability-query: amp-api refused the session during a run; the run is left to the core")
 		return false
 	case errors.Is(err, errRunDeadline):
 		tally.stopped = fmt.Sprintf("the run reached its deadline after %d traces", tally.traces)
@@ -293,6 +296,9 @@ func (w *RunWorker) report(ctx context.Context, lease obsproto.RunLease, t *runT
 			return false
 		case refused(err):
 			log.Error("observability-query: the core refused a run's report", "error", err)
+			return false
+		case errors.Is(err, errStandBy):
+			log.Warn("observability-query: amp-api refused the session before a run's report; the run is left to the core")
 			return false
 		case i == 0:
 			log.Warn("observability-query: reporting a run failed; trying again until its deadline", "error", err)
@@ -382,7 +388,8 @@ func (h *runHold) left() time.Duration {
 }
 
 // keep extends the lease until ctx ends. While the core can't be reached it
-// tries again within the lease's time, and stops the run once that runs out.
+// tries again within the lease's time, and stops the run once that runs out
+// or the core refuses the session.
 func (h *runHold) keep(ctx context.Context, stop context.CancelCauseFunc) {
 	wait := h.w.keepEvery
 	for sleep(ctx, wait) {
@@ -391,6 +398,9 @@ func (h *runHold) keep(ctx context.Context, stop context.CancelCauseFunc) {
 		switch {
 		case err == nil:
 		case ctx.Err() != nil:
+			return
+		case errors.Is(err, errStandBy):
+			stop(errStandBy)
 			return
 		case errors.Is(err, errLeaseLost) || h.left() <= 0:
 			stop(errLeaseLost)
@@ -403,16 +413,16 @@ func (h *runHold) keep(ctx context.Context, stop context.CancelCauseFunc) {
 }
 
 // renew extends the lease before a score write and gives the write's time:
-// what the lease has left, at most scoreWriteTimeout. Only a 409 or a lease
-// that has run out stops the run; while the core can't be reached the write
-// goes on within the lease's time.
+// what the lease has left, at most scoreWriteTimeout. A 409, a refused
+// session or a lease that has run out stops the run; while the core can't be
+// reached the write goes on within the lease's time.
 func (h *runHold) renew(ctx context.Context) (time.Duration, error) {
 	ectx, cancel := context.WithTimeout(ctx, max(h.left(), 0))
 	err := h.extend(ectx)
 	cancel()
 	switch {
-	case errors.Is(err, errLeaseLost):
-		return 0, errLeaseLost
+	case errors.Is(err, errLeaseLost), errors.Is(err, errStandBy):
+		return 0, err
 	case err != nil && ctx.Err() != nil:
 		return 0, ctx.Err()
 	case err != nil:
@@ -572,6 +582,10 @@ func (w *RunWorker) chunk(ctx context.Context, lease obsproto.RunLease, s store.
 func (w *RunWorker) batch(ctx context.Context, lease obsproto.RunLease, s store.Scope, hold *runHold,
 	req runnerRequest, group []sentTrace, t *runTally, log *slog.Logger,
 ) error {
+	// The module turned off or the credential revoked: no more batches.
+	if !w.session.ready() {
+		return errStandBy
+	}
 	req.Traces = make([]json.RawMessage, len(group))
 	for i, g := range group {
 		req.Traces[i] = g.body

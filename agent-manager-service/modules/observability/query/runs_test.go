@@ -1223,6 +1223,60 @@ func TestRunStopsWhenTheLeaseRunsOut(t *testing.T) {
 	}
 }
 
+// When amp-api refuses the session mid-run (the module turned off), the run
+// stops: no more batches, no score written and no report, however it learns
+// of it.
+func TestRunStopsWhenTheSessionStandsBy(t *testing.T) {
+	for _, when := range []string{"between batches", "at the write", "during a batch", "before the report"} {
+		t.Run(when, func(t *testing.T) {
+			f, s, _ := newFakeCore(t)
+			traces := memory.New()
+			for i := range 3 {
+				addRunTrace(traces, botScope, fmt.Sprintf("t%d", i), runStart.Add(time.Duration(i)*time.Minute))
+			}
+			lease := testRunLease()
+			q := newRunQueue(f, lease)
+			runner := newFakeRunner(t)
+			runner.answer = func(_ int, b batchSent, w http.ResponseWriter, r *http.Request) {
+				switch when {
+				case "between batches":
+					s.standBy()
+					writeAnswer(w, nil, nil)
+				case "at the write":
+					f.set(http.StatusUnauthorized, http.StatusUnauthorized)
+					writeAnswer(w, honest(b), nil)
+				case "during a batch":
+					f.set(http.StatusUnauthorized, http.StatusUnauthorized)
+					<-r.Context().Done()
+				default:
+					f.set(http.StatusUnauthorized, http.StatusUnauthorized)
+					writeAnswer(w, nil, nil)
+				}
+			}
+			w, _ := newTestRunWorker(t, s, traces, runner.srv.URL)
+			w.cfg.BatchTraces = 1
+			if when == "before the report" {
+				w.cfg.BatchTraces = 3
+			}
+			if when != "during a batch" {
+				w.keepEvery = time.Hour
+			}
+			if w.once(context.Background()) {
+				t.Fatal("the run was reported")
+			}
+			if n := len(runner.sent()); n != 1 {
+				t.Errorf("the runner got %d batches, want 1", n)
+			}
+			if n := len(runScores(t, traces, "run-1")); n != 0 {
+				t.Errorf("stored %d scores", n)
+			}
+			if reports, _, _ := q.state(); len(reports) != 0 {
+				t.Errorf("reports = %+v, want none", reports)
+			}
+		})
+	}
+}
+
 func TestRunRefusesABadLease(t *testing.T) {
 	good := testRunLease()
 	good.Deadline = runStart.Add(time.Hour)
